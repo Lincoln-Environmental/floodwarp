@@ -23,7 +23,7 @@ class FullSWESolver:
                  device="cpu", gravity=9.81, dry_depth=1.e-4, cfl=.4,
                  maximum_dt=1., minimum_dt=0., stage_boundary_momentum='velocity_extrapolation',
                  flux_scheme=DEFAULT_FULL_SWE_FLUX, execution_mode='sparse', tile_size=8,
-                 dense_fraction=.65, structures=()):
+                 dense_fraction=.65, structures=(), bed_reconstruction="constant"):
         """Prescribed stages use an explicitly selected ghost momentum closure.
 
         Finite-velocity extrapolation is the default. Historical discharge
@@ -49,6 +49,10 @@ class FullSWESolver:
         Optional structures are disjoint circular culverts with conservative
         post-surface exchange and zero resolved inlet jet momentum. Geometry,
         hydraulic parameters and flow history participate in checkpoint identity.
+
+        :param bed_reconstruction: Use "constant" for historical FV1 or
+            "limited_linear" for limited bed and surface traces with
+            backward-Euler Manning drag.
         """
         modes = ('discharge_extrapolation','velocity_extrapolation','characteristic')
         if stage_boundary_momentum not in modes:
@@ -60,6 +64,12 @@ class FullSWESolver:
             raise ValueError('flux_scheme must be one of '+', '.join(flux_schemes))
         self.flux_scheme = flux_scheme
         self._flux_mode = -1 if flux_scheme == "low_froude_hll" else flux_schemes.index(flux_scheme)
+        if bed_reconstruction not in ("constant", "limited_linear"):
+            raise ValueError("FV1 bed_reconstruction requires constant or limited_linear")
+        self.bed_reconstruction = bed_reconstruction
+        self._linear_bed = int(bed_reconstruction == "limited_linear")
+        if self._linear_bed and (self._flux_mode >= 2 or getattr(self, "method_name", "fv1") != "fv1"):
+            raise ValueError("Limited-linear bed reconstruction requires uniform FV1 with an endpoint HLL flux")
         if not np.isfinite([nx, ny, dx, dy, gravity, dry_depth, cfl, maximum_dt, minimum_dt]).all():
             raise ValueError("Finite numerical parameters required")
         if nx < 1 or ny < 1 or min(dx, dy, gravity, maximum_dt) <= 0:
@@ -231,7 +241,7 @@ class FullSWESolver:
         common = [self.nx, self.ny]
         wp.launch(kernels.begin_step, dim=1, inputs=[self.ctrl, self._rain_times, self._rain_rates, len(self._times)], device=self.device)
         wp.launch(kernels.cfl_reduce, dim=self.nx * self.ny,
-            inputs=[self.q, f["active"], f["rain"], f["multiplier"], f["bed"], f["types_x"], f["types_y"], f["stages_x"], f["stages_y"], self.nx, self.ctrl, self.dx, self.dy, self.gravity, self.dry_depth, self.cfl,self._stage_momentum_mode], device=self.device)
+            inputs=[self.q, f["active"], f["rain"], f["multiplier"], f["bed"], f["types_x"], f["types_y"], f["stages_x"], f["stages_y"], self.nx, self.ctrl, self.dx, self.dy, self.gravity, self.dry_depth, self.cfl,self._stage_momentum_mode,self._linear_bed], device=self.device)
         if self._flux_mode >= 2:
             wp.launch(kernels.star_cfl_reduce,dim=self.nx*self.ny,
                 inputs=[self.q,f['active'],f['bed'],f['rain'],f['multiplier'],f['infil'],f['f0'],f['fd'],
@@ -260,14 +270,14 @@ class FullSWESolver:
         common = [self.nx, self.ny]
         for axis, index in (("x", 0), ("y", 1)):
             wp.launch(kernels.faces, dim=f["flux_" + axis].size,
-                inputs=[self.q, f["bed"], f["active"], f["types_" + axis], f["stages_" + axis], f["flux_" + axis], f["pressure_" + axis], *common, index, self.gravity, self.dry_depth,self._stage_momentum_mode,self.ctrl,self._flux_mode], device=self.device)
+                inputs=[self.q, f["bed"], f["active"], f["types_" + axis], f["stages_" + axis], f["flux_" + axis], f["pressure_" + axis], *common, index, self.gravity, self.dry_depth,self._stage_momentum_mode,self.ctrl,self._flux_mode,self._linear_bed], device=self.device)
         wp.launch(kernels.draining, dim=self.nx * self.ny,
             inputs=[self.q, f["flux_x"], f["flux_y"], f["theta"], self.ctrl, self.nx, self.dx, self.dy], device=self.device)
         for axis, index, width in (("x", 0, self.dy), ("y", 1, self.dx)):
             wp.launch(kernels.limit_faces, dim=f["flux_" + axis].size,
                 inputs=[f["flux_" + axis], f["theta"], f["active"], f["volume_" + axis], self.ctrl, *common, index, width], device=self.device)
         wp.launch(kernels.update, dim=self.nx * self.ny,
-            inputs=[self.q, f["flux_x"], f["flux_y"], f["pressure_x"], f["pressure_y"], f["active"], f["manning"], f["maximum"], f["inflow"], f["outflow"], self.ctrl, *common, self.dx, self.dy, self.gravity, self.dry_depth], device=self.device)
+            inputs=[self.q, f["flux_x"], f["flux_y"], f["pressure_x"], f["pressure_y"], f["active"], f["manning"], f["maximum"], f["inflow"], f["outflow"], self.ctrl, *common, self.dx, self.dy, self.gravity, self.dry_depth,self._linear_bed], device=self.device)
 
     def _enqueue_step(self):
         if self._culverts is not None:
@@ -438,6 +448,8 @@ class FullSWESolver:
         configuration = dict(nx=self.nx, ny=self.ny, dx=self.dx, dy=self.dy, gravity=self.gravity,
                     dry_depth=self.dry_depth, cfl=self.cfl, maximum_dt=self.maximum_dt, minimum_dt=self.minimum_dt,
                     stage_boundary_momentum=self.stage_boundary_momentum,flux_scheme=self.flux_scheme)
+        if self._linear_bed:
+            configuration["bed_reconstruction"] = self.bed_reconstruction
         if self._culverts is not None:
             configuration['culverts'] = dict(version='fv1_disjoint_circular_v1', sha256=self._culverts.identity,
                 momentum='proportional_withdrawal_zero_jet_mixing', splitting='after_surface',

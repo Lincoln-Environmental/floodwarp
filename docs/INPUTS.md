@@ -43,6 +43,16 @@ returns per-call face and fallback counts for these two schemes. Tracking
 adds device atomics and should be disabled for timing. See the
 [Riemann investigation](../validation/fv1_riemann_review/REPORT.md).
 
+Use `solver_method="fv1", bed_reconstruction="limited_linear"` to select
+the steep-slope correction with an endpoint HLL flux. It reconstructs
+limited bed and water-surface traces, continues the wet interior slope at
+a FREE outlet, and solves the implicit Manning drag update for the new
+momentum. It works with dense and sparse uniform FV1. The historical
+`bed_reconstruction="constant"` default preserves existing FV1 results
+and checkpoint identity. A corrected run must start from its physical
+initial state or a checkpoint with matching numerics. See the
+[Manning plane verification](../validation/targeted_solver_review/FV1.md).
+
 v0.1.1 FV1 defaults to exact-zero sparse execution on the same uniform grid,
 with dense FP64 state, 8×8 tiles and a 0.65 dense-indexing fallback fraction.
 Native and factory constructors accept `execution_mode='dense'` to use the

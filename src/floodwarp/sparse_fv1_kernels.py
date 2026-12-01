@@ -163,7 +163,7 @@ def sparse_faces(q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
                  stages: wp.array(dtype=wp.float64), flux: wp.array(dtype=wp.vec3d),
                  pressure: wp.array(dtype=wp.vec2d), nx: int, ny: int, axis: int,
                  g: wp.float64, dry: wp.float64, stage_momentum_mode: int,
-                 ctrl: wp.array(dtype=wp.float64), flux_mode: int,
+                 ctrl: wp.array(dtype=wp.float64), flux_mode: int, linear_bed: int,
                  work: wp.array(dtype=wp.int32), count: wp.array(dtype=wp.int32),
                  tile_size: int, tiles_x: int, dense_cutoff: int, stride: int):
     for index in range(wp.tid(), work_size(count, nx, ny, tile_size, dense_cutoff), stride):
@@ -175,13 +175,13 @@ def sparse_faces(q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
             if axis == 0:
                 face = j * (nx + 1) + i
             faces_at(face, q, bed, active, types, stages, flux, pressure, nx, ny, axis,
-                     g, dry, stage_momentum_mode, ctrl, flux_mode)
+                     g, dry, stage_momentum_mode, ctrl, flux_mode, linear_bed)
             if axis == 0 and i == nx - 1:
                 faces_at(face + 1, q, bed, active, types, stages, flux, pressure, nx, ny,
-                         axis, g, dry, stage_momentum_mode, ctrl, flux_mode)
+                         axis, g, dry, stage_momentum_mode, ctrl, flux_mode, linear_bed)
             if axis == 1 and j == ny - 1:
                 faces_at(face + nx, q, bed, active, types, stages, flux, pressure, nx, ny,
-                         axis, g, dry, stage_momentum_mode, ctrl, flux_mode)
+                         axis, g, dry, stage_momentum_mode, ctrl, flux_mode, linear_bed)
 
 
 @wp.kernel
@@ -225,10 +225,11 @@ def sparse_update(q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d), fy:
                   maximum: wp.array(dtype=wp.float64), inflow: wp.array(dtype=wp.float64),
                   outflow: wp.array(dtype=wp.float64), ctrl: wp.array(dtype=wp.float64),
                   nx: int, ny: int, dx: wp.float64, dy: wp.float64, g: wp.float64, dry: wp.float64,
+                  linear_bed: int,
                   work: wp.array(dtype=wp.int32), count: wp.array(dtype=wp.int32),
                   tile_size: int, tiles_x: int, dense_cutoff: int, stride: int):
     for index in range(wp.tid(), work_size(count, nx, ny, tile_size, dense_cutoff), stride):
         k = work_cell(index, work, count, nx, ny, tile_size, tiles_x, dense_cutoff)
         if k >= 0:
             update_at(k, q, fx, fy, px, py, active, manning, maximum, inflow, outflow,
-                      ctrl, nx, ny, dx, dy, g, dry)
+                      ctrl, nx, ny, dx, dy, g, dry, linear_bed)

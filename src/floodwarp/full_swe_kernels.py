@@ -278,7 +278,8 @@ def cfl_reduce(q: wp.array(dtype=wp.vec3d), active: wp.array(dtype=wp.int32),
                by: wp.array(dtype=wp.int32), sx: wp.array(dtype=wp.float64),
                sy: wp.array(dtype=wp.float64), nx: int,
                ctrl: wp.array(dtype=wp.float64), dx: wp.float64, dy: wp.float64,
-               g: wp.float64, dry: wp.float64, cfl: wp.float64, stage_momentum_mode: int):
+               g: wp.float64, dry: wp.float64, cfl: wp.float64, stage_momentum_mode: int,
+               linear_bed: int):
     k = wp.tid()
     if active[k] != 0:
         u = wp.float64(0.0)
@@ -287,7 +288,12 @@ def cfl_reduce(q: wp.array(dtype=wp.vec3d), active: wp.array(dtype=wp.int32),
             u = q[k][1] / q[k][0]
             v = q[k][2] / q[k][0]
         # Use the immutable cap, not the concurrently reduced dt.
-        wave = wp.sqrt(g * (q[k][0] + ctrl[8] * (rain[k] + multiplier[k] * ctrl[12])))
+        depth = q[k][0] + ctrl[8] * (rain[k] + multiplier[k] * ctrl[12])
+        if linear_bed != 0:
+            # The positivity-limited face depth is bounded by twice the cell
+            # depth, and the trace retains the cell velocity.
+            depth *= wp.float64(2.0)
+        wave = wp.sqrt(g * depth)
         ax = wp.abs(u) + wave
         ay = wp.abs(v) + wave
         j = k / nx
@@ -573,12 +579,76 @@ def reconstruct(q: wp.vec3d, z: wp.float64, top: wp.float64, dry: wp.float64):
 
 
 @wp.func
+def fv1_minmod(a: wp.float64, b: wp.float64):
+    """Limit a directional increment to the smaller same-sign difference."""
+    zero = wp.float64(0.0)
+    if a > zero and b > zero:
+        return wp.min(a, b)
+    if a < zero and b < zero:
+        return wp.max(a, b)
+    return zero
+
+
+@wp.func
+def fv1_terrain_increment(
+    k: int, q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
+    active: wp.array(dtype=wp.int32), types: wp.array(dtype=wp.int32),
+    nx: int, ny: int, axis: int, dry: wp.float64,
+):
+    """Return limited surface and bed increments across one wet cell.
+
+    Interior slopes use adjacent active wet cells. A FREE face can continue
+    the single wet interior difference. At wet/dry interfaces and other
+    boundaries the affected cell retains its constant traces.
+    """
+    zero = wp.float64(0.0)
+    flat = wp.vec2d(zero)
+    h = q[k][0]
+    if h <= dry:
+        return flat
+    stride = wp.where(axis == 0, 1, nx)
+    position = wp.where(axis == 0, k % nx, k / nx)
+    length = wp.where(axis == 0, nx, ny)
+    face_lo = wp.where(axis == 0, k + k / nx, k)
+    lo = k - stride
+    hi = k + stride
+    wet_lo = position > 0 and active[lo] != 0 and q[lo][0] > dry
+    wet_hi = position + 1 < length and active[hi] != 0 and q[hi][0] > dry
+    dz = zero
+    deta = zero
+    if wet_lo and wet_hi:
+        dz_lo = bed[k] - bed[lo]
+        dz_hi = bed[hi] - bed[k]
+        dz = fv1_minmod(dz_lo, dz_hi)
+        deta = fv1_minmod((h - q[lo][0]) + dz_lo, (q[hi][0] - h) + dz_hi)
+    elif wet_lo and types[face_lo + stride] == 2:
+        dz = bed[k] - bed[lo]
+        deta = (h - q[lo][0]) + dz
+    elif wet_hi and types[face_lo] == 2:
+        dz = bed[hi] - bed[k]
+        deta = (q[hi][0] - h) + dz
+    if wp.float64(0.5) * wp.abs(deta - dz) >= h - dry:
+        return flat
+    return wp.vec2d(deta, dz)
+
+
+@wp.func
+def fv1_terrain_trace(q: wp.vec3d, increment: wp.vec2d, half_side: wp.float64, dry: wp.float64):
+    """Trace depth and keep the cell velocity in both momentum components."""
+    if q[0] <= dry:
+        return q
+    h = q[0] + half_side * (increment[0] - increment[1])
+    scale = h / q[0]
+    return wp.vec3d(h, q[1] * scale, q[2] * scale)
+
+
+@wp.func
 def faces_at(k: int, q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
           active: wp.array(dtype=wp.int32), types: wp.array(dtype=wp.int32),
           stages: wp.array(dtype=wp.float64), flux: wp.array(dtype=wp.vec3d),
           pressure: wp.array(dtype=wp.vec2d), nx: int, ny: int, axis: int,
           g: wp.float64, dry: wp.float64, stage_momentum_mode: int,
-          ctrl: wp.array(dtype=wp.float64), flux_mode: int):
+          ctrl: wp.array(dtype=wp.float64), flux_mode: int, linear_bed: int):
     if ctrl[7] < wp.float64(0.0):
         return
     left = int(-1)
@@ -619,6 +689,25 @@ def faces_at(k: int, q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64
     if ar:
         qr = q[right]
         zr = bed[right]
+    correction = wp.vec2d(wp.float64(0.0))
+    if linear_bed != 0:
+        half = wp.float64(0.5)
+        inc_l = wp.vec2d(wp.float64(0.0))
+        inc_r = wp.vec2d(wp.float64(0.0))
+        if al:
+            inc_l = fv1_terrain_increment(left, q, bed, active, types, nx, ny, axis, dry)
+        if ar:
+            inc_r = fv1_terrain_increment(right, q, bed, active, types, nx, ny, axis, dry)
+        # Allocate -g h d(eta) to the two momentum flux residuals. The
+        # shared Riemann flux remains the sole conservative mass transport.
+        correction = half * g * wp.vec2d(-ql[0] * inc_l[0], qr[0] * inc_r[0])
+        ql = fv1_terrain_trace(ql, inc_l, half, dry)
+        qr = fv1_terrain_trace(qr, inc_r, -half, dry)
+        if al and ar:
+            # Work in a face-local datum so sub-cell increments are applied
+            # after the subtraction of potentially large terrain elevations.
+            zl = (zl - zr) + half * inc_l[1]
+            zr = -half * inc_r[1]
     if axis == 1:
         ql = wp.vec3d(ql[0], ql[2], ql[1])
         qr = wp.vec3d(qr[0], qr[2], qr[1])
@@ -645,14 +734,20 @@ def faces_at(k: int, q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64
         zl = zin
         zr = zin
     top = wp.max(zl, zr)
-    ls = reconstruct(ql, zl, top, dry)
-    rs = reconstruct(qr, zr, top, dry)
+    ls = wp.vec3d(wp.float64(0.0))
+    rs = wp.vec3d(wp.float64(0.0))
+    if linear_bed != 0:
+        ls = reconstruct(ql, zl - top, wp.float64(0.0), dry)
+        rs = reconstruct(qr, zr - top, wp.float64(0.0), dry)
+    else:
+        ls = reconstruct(ql, zl, top, dry)
+        rs = reconstruct(qr, zr, top, dry)
     # Apply this only after constructing boundary ghosts: a wet prescribed
     # stage can inundate an otherwise dry pair. No dry-depth tolerance is
     # used; every nonzero reconstructed depth retains the full HLL operator.
     if ls[0] == wp.float64(0.0) and rs[0] == wp.float64(0.0):
         flux[k] = wp.vec3d(wp.float64(0.0))
-        pressure[k] = wp.vec2d(wp.float64(0.0))
+        pressure[k] = correction
         return
     f = wp.vec3d(wp.float64(0.0))
     if flux_mode < 4:
@@ -677,6 +772,8 @@ def faces_at(k: int, q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64
         f = wp.vec3d(f[0], f[2], f[1])
     flux[k] = f
     pressure[k] = wp.vec2d(wp.float64(0.5) * g * ls[0] * ls[0], wp.float64(0.5) * g * rs[0] * rs[0])
+    if linear_bed != 0:
+        pressure[k] += correction
 
 
 @wp.kernel
@@ -685,8 +782,8 @@ def faces(q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
           stages: wp.array(dtype=wp.float64), flux: wp.array(dtype=wp.vec3d),
           pressure: wp.array(dtype=wp.vec2d), nx: int, ny: int, axis: int,
           g: wp.float64, dry: wp.float64, stage_momentum_mode: int,
-          ctrl: wp.array(dtype=wp.float64), flux_mode: int):
-    faces_at(wp.tid(), q, bed, active, types, stages, flux, pressure, nx, ny, axis, g, dry, stage_momentum_mode, ctrl, flux_mode)
+          ctrl: wp.array(dtype=wp.float64), flux_mode: int, linear_bed: int):
+    faces_at(wp.tid(), q, bed, active, types, stages, flux, pressure, nx, ny, axis, g, dry, stage_momentum_mode, ctrl, flux_mode, linear_bed)
 
 
 @wp.func
@@ -752,7 +849,8 @@ def update_at(k: int, q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d),
            active: wp.array(dtype=wp.int32), manning: wp.array(dtype=wp.float64),
            maximum: wp.array(dtype=wp.float64), inflow: wp.array(dtype=wp.float64),
            outflow: wp.array(dtype=wp.float64), ctrl: wp.array(dtype=wp.float64),
-           nx: int, ny: int, dx: wp.float64, dy: wp.float64, g: wp.float64, dry: wp.float64):
+           nx: int, ny: int, dx: wp.float64, dy: wp.float64, g: wp.float64, dry: wp.float64,
+           linear_bed: int):
     if active[k] != 0 and ctrl[7] >= wp.float64(0.0):
         j = k / nx
         i = k % nx
@@ -775,8 +873,14 @@ def update_at(k: int, q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d),
         hv = wp.float64(0.0)
         if depth > dry:
             drag = dt * g * manning[k] * manning[k] * wp.sqrt(value[1] * value[1] + value[2] * value[2]) / wp.pow(depth, wp.float64(7.0) / wp.float64(3.0))
-            hu = value[1] / (wp.float64(1.0) + drag)
-            hv = value[2] / (wp.float64(1.0) + drag)
+            denominator = wp.float64(1.0) + drag
+            if linear_bed != 0:
+                # Solve the backward-Euler vector Manning equation for the
+                # new momentum magnitude. This preserves a steady balance
+                # with the preceding bed acceleration at finite timestep.
+                denominator = wp.float64(0.5) * (wp.float64(1.0) + wp.sqrt(wp.float64(1.0) + wp.float64(4.0) * drag))
+            hu = value[1] / denominator
+            hv = value[2] / denominator
         q[k] = wp.vec3d(depth, hu, hv)
         maximum[k] = wp.max(maximum[k], depth)
         bw = bool(i == 0)
@@ -813,8 +917,9 @@ def update(q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d), fy: wp.arr
            active: wp.array(dtype=wp.int32), manning: wp.array(dtype=wp.float64),
            maximum: wp.array(dtype=wp.float64), inflow: wp.array(dtype=wp.float64),
            outflow: wp.array(dtype=wp.float64), ctrl: wp.array(dtype=wp.float64),
-           nx: int, ny: int, dx: wp.float64, dy: wp.float64, g: wp.float64, dry: wp.float64):
-    update_at(wp.tid(), q, fx, fy, px, py, active, manning, maximum, inflow, outflow, ctrl, nx, ny, dx, dy, g, dry)
+           nx: int, ny: int, dx: wp.float64, dy: wp.float64, g: wp.float64, dry: wp.float64,
+           linear_bed: int):
+    update_at(wp.tid(), q, fx, fy, px, py, active, manning, maximum, inflow, outflow, ctrl, nx, ny, dx, dy, g, dry, linear_bed)
 
 
 @wp.kernel

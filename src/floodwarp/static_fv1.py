@@ -90,6 +90,8 @@ class StaticBlockFV1Solver(FullSWESolver):
     @classmethod
     def from_solver(cls, *, solver, block_size, protected, surface_tolerance,
                     momentum_tolerance, geometry_tolerance, source_tolerance, requested_roots=None):
+        if solver.bed_reconstruction != "constant":
+            raise ValueError("Static block FV1 requires constant FV1 bed reconstruction")
         state = solver.capture_state()
         mesh = build_mesh(state=state, block_size=block_size, protected=protected,
             surface_tolerance=surface_tolerance, momentum_tolerance=momentum_tolerance,
