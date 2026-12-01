@@ -2,6 +2,10 @@
 
 New models on dev select adaptive MUSCL–Hancock. See the [development default qualification](hancock_default_review/REPORT.md) for analytical, GPU, regression and cross-version restart results.
 
+The [targeted solver review](targeted_solver_review/REPORT.md) covers the
+optional FV1 steep-slope correction and the Hancock dry-domain and
+mixed-Manning performance comparisons.
+
 The v0.1.2 candidate starts from release baseline
 `bce98b103beca066cd0c9afdeec0fc330576182a` on main. The owner's subsequent
 README/COPYRIGHT commits through `731cf6d1c3a69eb1267875c90f67965e9f72c193`
