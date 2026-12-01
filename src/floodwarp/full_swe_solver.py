@@ -15,7 +15,7 @@ import numpy as np
 import warp as wp
 
 from floodwarp import full_swe_kernels as kernels
-from floodwarp.solver_defaults import DEFAULT_FULL_SWE_FLUX
+from floodwarp.solver_defaults import DEFAULT_FULL_SWE_FLUX, FV1_ENDPOINT_FLUXES
 
 
 class FullSWESolver:
@@ -68,7 +68,7 @@ class FullSWESolver:
             raise ValueError("FV1 bed_reconstruction requires constant or limited_linear")
         self.bed_reconstruction = bed_reconstruction
         self._linear_bed = int(bed_reconstruction == "limited_linear")
-        if self._linear_bed and (self._flux_mode >= 2 or getattr(self, "method_name", "fv1") != "fv1"):
+        if self._linear_bed and (flux_scheme not in FV1_ENDPOINT_FLUXES or getattr(self, "method_name", "fv1") != "fv1"):
             raise ValueError("Limited-linear bed reconstruction requires uniform FV1 with an endpoint HLL flux")
         if not np.isfinite([nx, ny, dx, dy, gravity, dry_depth, cfl, maximum_dt, minimum_dt]).all():
             raise ValueError("Finite numerical parameters required")

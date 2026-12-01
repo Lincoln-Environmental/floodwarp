@@ -23,7 +23,18 @@ Rasterio is imported only when these IO functions are called.
 
 ## Solvers and initial state
 
-New `create_model(terrain=...)` and `create_overland_solver(...)` calls on dev select `fv1_hancock`, `limiter="adaptive"` and `flux_scheme="contact_hll"`. The short alias `hancock` records the canonical method. FV1, MUSCL–Euler, FV2 and LI remain explicitly selectable. For a stored Python options dictionary, use `create_model_from_config(terrain=terrain, options=options)` from `floodwarp.model`. An omitted stored solver means historical FV1. An explicit historical `fv1_hancock` without a limiter means MC. Store both method and limiter when saving a new configuration. For older LI configurations explicitly specify `li`. `initial_depth` or `initial_stage` accepts a scalar or spatial field;
+New `create_model(terrain=...)` and `create_overland_solver(...)` calls on dev
+select adaptive `fv1_hancock` with contact-HLL and
+`manning_precision="fp32_power"`. The short alias `hancock` records the
+canonical method. FV1, MUSCL–Euler, FV2 and LI remain explicitly selectable.
+Use `create_model_from_config(terrain=terrain, options=options)` to restore
+saved Python options. A saved configuration without a solver selects
+historical FV1. An explicit historical `fv1_hancock` without a limiter uses MC.
+Omitted bed and Manning arithmetic options in saved configurations resolve
+to constant-bed FV1 and FP64 Hancock. Store the resolved method, limiter and
+arithmetic options when saving a fresh configuration. For older LI
+configurations explicitly specify `li`. `initial_depth` or `initial_stage`
+accepts a scalar or spatial field;
 they are mutually exclusive. Stages require `stage_datum` matching terrain.
 Native `LocalInertialSolver` and `FullSWESolver` remain public for advanced
 array control. LI's ordinary omitted profile resolves to `physical_candidate`.
@@ -43,14 +54,14 @@ returns per-call face and fallback counts for these two schemes. Tracking
 adds device atomics and should be disabled for timing. See the
 [Riemann investigation](../validation/fv1_riemann_review/REPORT.md).
 
-Use `solver_method="fv1", bed_reconstruction="limited_linear"` to select
-the steep-slope correction with an endpoint HLL flux. It reconstructs
-limited bed and water-surface traces, continues the wet interior slope at
-a FREE outlet, and solves the implicit Manning drag update for the new
-momentum. It works with dense and sparse uniform FV1. The historical
-`bed_reconstruction="constant"` default preserves existing FV1 results
-and checkpoint identity. A corrected run must start from its physical
-initial state or a checkpoint with matching numerics. See the
+New factory models selecting `solver_method="fv1"` use
+`bed_reconstruction="limited_linear"` with endpoint HLL fluxes. It uses
+limited bed and water-surface traces, a one-sided slope at a FREE outlet,
+and an implicit Manning solve for the new momentum. Dense and sparse uniform
+FV1 support the correction. Use `bed_reconstruction="constant"` for a
+historical FV1 checkpoint. The advanced `FullSWESolver` constructor and
+the alternative star-bound, Roe and HLLC fluxes retain constant-bed FV1 by
+default. See the
 [Manning plane verification](../validation/targeted_solver_review/FV1.md).
 
 v0.1.1 FV1 defaults to exact-zero sparse execution on the same uniform grid,
@@ -205,6 +216,14 @@ The 32 × 4 tile schedule includes active sources, positive depth, prescribed-st
 faces and a stencil halo. The solver rebuilds it on device for every trial.
 Dense, static-mask sparse and dynamic face scheduling remain selectable.
 The public Hancock default continues to use dense execution.
+
+The factory default `manning_precision="fp32_power"` evaluates the depth
+power in the Hancock Manning denominator in FP32 over its normal range.
+Conservative state, terrain differences, momentum norm, CFL and water
+accounting use FP64. Select `manning_precision="fp64"` for the historical
+arithmetic and its checkpoints. The advanced `HancockSolver` constructor
+continues to default to FP64. See the
+[targeted solver review](../validation/targeted_solver_review/REPORT.md).
 
 Hancock also accepts `cfl_policy="directional"` for experimental runs.
 It uses the same CFL coefficient with the sum of the maximum x and y signal

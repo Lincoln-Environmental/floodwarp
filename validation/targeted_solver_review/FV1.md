@@ -58,8 +58,9 @@ dry shoreline, positivity, conservation, and dense-to-sparse restart.
 [Analytical measurements](fv1_sheet.json) ·
 [Regression tests](../../tests/test_fv1_linear_bed.py)
 
-The limited-linear option is explicit on `dev`. Its checkpoint identity
-includes the choice. The CFL coefficient is unchanged, and wave speed
-bounds account for the largest positive trace depth. The uniform plane
-isolates the defect. Irregular terrain with unresolved steps and wetting
-fronts still needs application-specific hydraulic validation.
+New factory FV1 models on `dev` select the correction when using an endpoint
+HLL flux. `bed_reconstruction="constant"` replays the historical operator.
+The correction is recorded in checkpoint identity, and the existing CFL
+coefficient accounts for the largest positive trace depth through the wave
+speed bound. The uniform plane isolates the bed-step defect. Additional
+checks measure how much unsteady diffusion remains. [Diffusion controls](DIFFUSION.md)

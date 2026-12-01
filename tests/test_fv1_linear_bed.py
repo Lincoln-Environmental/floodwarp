@@ -44,7 +44,7 @@ def uniform_sheet(*, spacing, extension, direction, datum, device, mode, maximum
         along_flow = along_flow[:, ::-1]
     along_flow[:, -1] = 2
     model = create_model(
-        terrain=terrain, solver_method="fv1", bed_reconstruction="limited_linear",
+        terrain=terrain, solver_method="fv1",
         device=device, execution_mode=mode, boundary_qx=bx, boundary_qy=by,
         manning_n=manning, gravity=gravity, initial_depth=depth,
         explicit_maximum_dt=maximum_dt,
@@ -116,6 +116,6 @@ def test_fv1_linear_bed_preserves_partly_dry_lake_and_restart():
     np.testing.assert_array_equal(dense.get_conservative_state(), sparse.get_conservative_state())
     np.testing.assert_allclose(dense.get_conservative_state().reshape(-1, 3), initial["arrays"]["q"],
                                rtol=0.0, atol=1.0e-14)
-    historical = create_model(**options).solver
+    historical = create_model(**options, bed_reconstruction="constant").solver
     with pytest.raises(ValueError, match="configuration"):
         historical.restore_state(state=initial)

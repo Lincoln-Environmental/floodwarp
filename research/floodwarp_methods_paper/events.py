@@ -20,9 +20,9 @@ def numerical(*, method):
     if method=="li":
         return "li","native",dict(track_cumulative_face_volumes=True,track_absolute_face_volumes=False,track_max_water_depth=True)
     if method in ("fv1","low_froude_hll"):
-        return "fv1","sparse",dict(flux_scheme="contact_hll" if method=="fv1" else "low_froude_hll")
+        return "fv1","sparse",dict(flux_scheme="contact_hll" if method=="fv1" else "low_froude_hll", bed_reconstruction="constant")
     if method in ("hancock_adaptive","hancock_dense"):
-        return "hancock","dense" if method=="hancock_dense" else "tiles",dict(limiter="adaptive")
+        return "hancock","dense" if method=="hancock_dense" else "tiles",dict(limiter="adaptive", manning_precision="fp64")
     if method=="adaptive": return "fv2","dense",dict(limiter="adaptive")
     if method=="euler_mc": return "fv1_muscl_euler","dense",dict(limiter="mc")
     raise ValueError(method)

@@ -36,6 +36,8 @@ def test_fv2_oracle_and_restart(device, limiter, tmp_path, method, integration):
         explicit_maximum_dt=0.01,
         device=device,
     )
+    if method == "fv1_hancock":
+        args["manning_precision"] = "fp64"
     s = create_overland_solver(**args)
     s.set_water_depth(depth=h)
     s.set_momentum(hu=q[..., 1], hv=q[..., 2])

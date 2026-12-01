@@ -39,7 +39,9 @@ def measure(*, settings, dx, extension, method, face, dt, device="cpu", executio
         raise ValueError(
             "A supercritical section outside the upstream domain of dependence is required"
         )
-    options = {} if method == "fv1" else dict(limiter="adaptive")
+    options = dict(bed_reconstruction="constant") if method == "fv1" else dict(limiter="adaptive")
+    if method == "hancock":
+        options["manning_precision"] = "fp64"
     model = create_model(
         terrain=terrain,
         solver_method=method,

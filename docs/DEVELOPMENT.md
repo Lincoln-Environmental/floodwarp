@@ -1,6 +1,9 @@
 # Development
 
-New full-SWE models on dev select adaptive MUSCL–Hancock. Explicit FV1 uses the verified sparse path, also the default in v0.1.3. See the [default qualification](../validation/hancock_default_review/REPORT.md).
+New full-SWE factory models on dev select adaptive MUSCL–Hancock with FP32
+Manning depth power and FP64 state. New endpoint-HLL FV1 models use limited
+bed and water-surface traces with the verified sparse schedule. See the
+[targeted qualification](../validation/targeted_solver_review/REPORT.md).
 
 The 6-hour synthetic storm study includes explicit tiled Hancock execution,
 an optional directional CFL control and transactional hydraulic structures.
@@ -48,7 +51,7 @@ The reference module is excluded from the production import graph.
 
 ## Numerical constraints
 
-Preserve physical LI defaults, FV1 contact_hll/velocity_extrapolation, FP64,
+Preserve physical LI defaults, FV1 contact_hll/velocity_extrapolation, FP64 state and ledgers,
 CFL bounds, wet/dry tolerances, reference arrays and restart identity guards.
 Source-compatible profile choices are explicit. Never replace operators with
 LISFLOOD code or tune roughness to improve comparison scores. Treat native

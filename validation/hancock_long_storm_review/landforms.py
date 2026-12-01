@@ -115,6 +115,10 @@ def storm_model(
     )
     if directional:
         options["cfl_policy"] = "directional"
+    if method in ("hancock", "fv1_hancock"):
+        options["manning_precision"] = "fp64"
+    if method == "fv1":
+        options["bed_reconstruction"] = "constant"
     if method == "fv2":
         options["limiter"] = "adaptive"
     m = create_model(

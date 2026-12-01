@@ -1,5 +1,12 @@
 """Public selection of the standalone hydraulic methods."""
-from floodwarp.solver_defaults import DEFAULT_SOLVER_METHOD, canonical_solver_method
+from floodwarp.solver_defaults import (
+    DEFAULT_FULL_SWE_FLUX,
+    DEFAULT_FV1_BED_RECONSTRUCTION,
+    DEFAULT_HANCOCK_MANNING_PRECISION,
+    DEFAULT_SOLVER_METHOD,
+    FV1_ENDPOINT_FLUXES,
+    canonical_solver_method,
+)
 from floodwarp.local_inertial_solver import LocalInertialSolver
 from floodwarp.full_swe_solver import FullSWESolver
 
@@ -22,7 +29,11 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, ny, nx, dx, d
         if solver_method != "fv1":
             from floodwarp.fv2_solver import FV2Solver, HancockSolver, MUSCLEulerSolver
             methods = {"fv2": FV2Solver, "fv1_muscl_euler": MUSCLEulerSolver, "fv1_hancock": HancockSolver}
+            if solver_method == "fv1_hancock":
+                options.setdefault("manning_precision", DEFAULT_HANCOCK_MANNING_PRECISION)
             return methods[solver_method](**common, structures=structures, **options)
+        if options.get("flux_scheme", DEFAULT_FULL_SWE_FLUX) in FV1_ENDPOINT_FLUXES:
+            options.setdefault("bed_reconstruction", DEFAULT_FV1_BED_RECONSTRUCTION)
         return FullSWESolver(**common, structures=structures, **options)
     if solver_method in ("explicit", "li"):
         return LocalInertialSolver(**common, validation_profile=validation_profile,

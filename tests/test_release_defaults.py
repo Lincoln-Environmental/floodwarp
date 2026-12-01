@@ -41,9 +41,11 @@ def test_default_factories_and_cross_formulation_restart(tmp_path):
     default = create_model(terrain=terrain, rainfall=.001)
     assert isinstance(default.solver, HancockSolver)
     assert default.solver.limiter == 'adaptive' and default.solver.flux_scheme == 'contact_hll'
+    assert default.solver.numerical_configuration()['manning_precision'] == 'fp32_power'
     baseline = create_model(terrain=terrain, solver_method='fv1')
     assert type(baseline.solver) is FullSWESolver
     assert baseline.solver.execution_diagnostics()['execution'] == 'sparse_uniform'
+    assert baseline.solver.numerical_configuration()['bed_reconstruction'] == 'limited_linear'
     dense = create_model(terrain=terrain, solver_method='fv1', execution_mode='dense')
     assert dense.solver.execution_diagnostics()['execution'] == 'dense_uniform'
     li = create_model(terrain=terrain, solver_method='li', rainfall=.001)
@@ -68,6 +70,8 @@ def test_default_factories_and_cross_formulation_restart(tmp_path):
     ({"solver_method": "fv1_hancock"}, "fv1_hancock", "mc"),
     ({"solver_method": "hancock"}, "fv1_hancock", "adaptive"),
     ({"solver_method": "fv1_hancock", "limiter": "adaptive"}, "fv1_hancock", "adaptive"),
+    ({"solver_method": "hancock", "manning_precision": "fp32_power"}, "fv1_hancock", "adaptive"),
+    ({"solver_method": "fv1", "bed_reconstruction": "limited_linear"}, "fv1", None),
 ])
 def test_saved_direct_options_retain_historical_method(options, method, limiter):
     terrain = terrain_from_array(elevation=np.zeros((3, 4)), dx=2., dy=2.,
@@ -75,6 +79,10 @@ def test_saved_direct_options_retain_historical_method(options, method, limiter)
     model = create_model_from_config(terrain=terrain, options=options)
     config = model.solver.numerical_configuration()
     assert (config["solver_method"], config.get("limiter")) == (method, limiter)
+    if method == "fv1":
+        assert model.solver.bed_reconstruction == options.get("bed_reconstruction", "constant")
+    if method == "fv1_hancock":
+        assert model.solver.manning_precision == options.get("manning_precision", "fp64")
 
 
 def test_default_rejects_unsupported_structures_and_sgs():

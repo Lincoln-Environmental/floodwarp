@@ -92,5 +92,6 @@ def numerical_options(*, profile):
         return {}
     if profile == 'orton_bradley_matched':
         return dict(explicit_minimum_dt=1.e-6, explicit_maximum_dt=1., gravity=9.80665,
-            dry_depth=.0001, cfl=.4, stage_boundary_momentum='discharge_extrapolation')
+            dry_depth=.0001, cfl=.4, stage_boundary_momentum='discharge_extrapolation',
+            bed_reconstruction='constant')
     raise ValueError('Choose ordinary or orton_bradley_matched numerical profile')

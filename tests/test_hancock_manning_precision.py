@@ -24,8 +24,8 @@ def test_hancock_manning_fp32_power_on_shallow_high_datum_plane(device):
         terrain=terrain, solver_method="hancock", manning_n=manning, device=device,
         initial_depth=depth, explicit_maximum_dt=0.02, boundary_qx=bx, boundary_qy=by,
     )
-    reference = create_model(**options).solver
-    mixed = create_model(**options, manning_precision="fp32_power").solver
+    reference = create_model(**options, manning_precision="fp64").solver
+    mixed = create_model(**options).solver
     moment = depth ** (5.0 / 3.0) * np.sqrt(grade) / manning
     for solver in (reference, mixed):
         solver.set_momentum(hu=moment, hv=0.0)
