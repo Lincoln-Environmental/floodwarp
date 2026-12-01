@@ -78,6 +78,10 @@ def test_runner_direct_api_and_exact_final_time(inputs, tmp_path, duration, meth
     assert status['state'] == 'completed'
     metrics = json.loads((output/'metrics.json').read_text())
     assert metrics['solver'] == direct.solver.numerical_configuration()['solver_method']
+    expected_power = 'float32' if method == 'fv1_hancock' else 'float64'
+    assert metrics['precision']['state_storage'] == 'float64'
+    assert metrics['precision']['manning_depth_power'] == expected_power
+    assert metrics['precision'] == result['resolved']['precision'] == samples[-1]['precision']
     assert metrics['accepted_steps'] == direct.solver.steps
     assert metrics['actual_time_s'] == duration
     assert metrics['dt_mean_s'] == pytest.approx(duration/direct.solver.steps)

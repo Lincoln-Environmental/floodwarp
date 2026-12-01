@@ -19,7 +19,10 @@ from floodwarp.inputs import (boundary_faces, read_active_mask, read_aligned_fie
 from floodwarp.model import advance, create_model, diagnostics, model_time, save_checkpoint
 from floodwarp.sampling import sample_targets
 from floodwarp.run_metrics import new_run_metrics, accumulate_advance, finish_run_metrics
-from floodwarp.solver_defaults import DEFAULT_SOLVER_METHOD, DEFAULT_HANCOCK_LIMITER, canonical_solver_method
+from floodwarp.solver_defaults import (
+    DEFAULT_HANCOCK_LIMITER, DEFAULT_HANCOCK_MANNING_PRECISION, DEFAULT_SOLVER_METHOD,
+    canonical_solver_method, full_swe_precision,
+)
 from floodwarp.ui_fields import aligned_coefficient, active_range, rate_factor, read_boundary_csv, numerical_options
 
 
@@ -316,7 +319,10 @@ def prepare_run(*, config):
     limiter = DEFAULT_HANCOCK_LIMITER if method == 'fv1_hancock' else None
     if method in ('fv2', 'fv1_muscl_euler'):
         limiter = 'mc'
-    summary = dict(inputs=identities, solver=method, limiter=limiter, precision='float64',
+    precision = full_swe_precision(
+        manning_precision=DEFAULT_HANCOCK_MANNING_PRECISION if method == 'fv1_hancock' else 'fp64',
+    )
+    summary = dict(inputs=identities, solver=method, limiter=limiter, precision=precision,
         execution='sparse' if method == 'fv1' else 'dense',
         numerical_defaults=numerical_defaults(profile=config.numerical_profile), numerical_profile=config.numerical_profile,
         device=resolve_device(requested=config.device), boundary=config.boundary,
@@ -404,6 +410,8 @@ def execute_run(*, config, output, expected_inputs=None):
         metrics = new_run_metrics(version=__version__, source=resolved['source'], duration_s=config.duration_s,
             device=prepared.summary['device'], solver_method=model.solver.numerical_configuration()['solver_method'],
             numerical_profile=config.numerical_profile)
+        metrics['precision'] = model.solver.numerical_precision()
+        resolved['resolved']['precision'] = metrics['precision']
         metrics['preparation_seconds'] = time.monotonic()-started
         resolved['metrics_file'] = 'metrics.json'
         write_json(path=output/'run_config.json', value=resolved)

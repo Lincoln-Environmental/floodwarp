@@ -1,0 +1,4939 @@
+{
+  "baseline": "609970b5bbbce7fe18947e53203a69425e7a277b",
+  "threshold_m": [
+    0.01,
+    0.05,
+    0.1
+  ],
+  "measurements": {
+    "dry": {
+      "corrected": {
+        "case": "dry",
+        "run_constructor": "CorrectedFV1",
+        "archived_id": "17bbb1c627dd8e8f64460ef5",
+        "end_s": 187200,
+        "cells": 1048576,
+        "runtime_s": 47.5269792189938,
+        "loading_s": 0.17109036998590454,
+        "loop_s": 47.096331947133876,
+        "steps": 51708,
+        "initial_m3": 0.0,
+        "peak_m3s": [
+          10.626482281816473,
+          0.0
+        ],
+        "peak_end_s": [
+          29400,
+          300
+        ],
+        "gauge_volumes_m3": [
+          345677.0622129363,
+          0.0
+        ],
+        "maximum_extent_cells": [
+          246825,
+          100280,
+          0
+        ],
+        "balance": {
+          "rain": 873209.7096502205,
+          "infiltration": 873209.7096502188,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 0.0,
+          "storage": 0.0,
+          "residual": 1.6298145055770874e-09
+        },
+        "live_pool_bytes": 273015568,
+        "configuration": {
+          "solver_method": "fv1",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "bed_reconstruction": "limited_linear"
+        },
+        "storage_m3": 0.0,
+        "maximum_extent_km2": [
+          24.6825,
+          10.028,
+          0.0
+        ]
+      },
+      "historical": {
+        "archive_id": "ba94c2d0c9ab1c0b2569a4bf",
+        "hydraulic_s": 35.73789175518323,
+        "steps": 48849,
+        "residual_m3": 1.7462298274040222e-09,
+        "peak_m3s": [
+          11.93474949742619,
+          0.0
+        ],
+        "peak_end_s": [
+          28800,
+          300
+        ],
+        "storage_m3": 0.0,
+        "maximum_extent_cells": [
+          256039,
+          90761,
+          0
+        ],
+        "maximum_extent_km2": [
+          25.6039,
+          9.0761,
+          0.0
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.0,
+            "maximum_abs_m": 0.0,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.0018796767657868311,
+            "maximum_abs_m": 0.039135266751228706,
+            "relative_l2": 0.07837866344140187,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 14530,
+                "mismatch_fraction": 0.013856887817382812,
+                "jaccard": 0.9438339060754474
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 9519,
+                "mismatch_fraction": 0.009078025817871094,
+                "jaccard": 0.9050757877941763
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          }
+        },
+        "common_intervals": 336,
+        "common_hydrograph_nrmse": [
+          0.05624223416647043,
+          0.0
+        ]
+      },
+      "hancock": {
+        "case": "dry",
+        "archived_id": "17bbb1c627dd8e8f64460ef5",
+        "cells": 1048576,
+        "end_s": 187200,
+        "interval_s": 300,
+        "model_loading_s": 0.17059513099957258,
+        "runtime_s": 30.152527399011888,
+        "hydraulic_s": 18.753593315079343,
+        "steps": 41683,
+        "owned_bytes": 470983176,
+        "peak_pool_bytes": 471119248,
+        "peak_m3s": [
+          10.642947517627181,
+          0.0
+        ],
+        "peak_bin_end_s": [
+          29400,
+          300
+        ],
+        "volume_m3": [
+          346342.0449079867,
+          0.0
+        ],
+        "balance": {
+          "rain": 873209.709650227,
+          "infiltration": 873209.7096502271,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 0.0,
+          "storage": 0.0,
+          "residual": -1.1641532182693481e-10
+        },
+        "extent_final": [
+          169920,
+          0,
+          0
+        ],
+        "extent_max": [
+          232764,
+          100438,
+          0
+        ],
+        "schedule": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "storage_m3": 0.0,
+        "maximum_extent_cells": [
+          248525,
+          100438,
+          0
+        ],
+        "maximum_extent_km2": [
+          24.8525,
+          10.0438,
+          0.0
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.0,
+            "maximum_abs_m": 0.0,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.00020707295602748261,
+            "maximum_abs_m": 0.008009703785932631,
+            "relative_l2": 0.008634517287072154,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 1808,
+                "mismatch_fraction": 0.0017242431640625,
+                "jaccard": 0.9927266583259245
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 326,
+                "mismatch_fraction": 0.0003108978271484375,
+                "jaccard": 0.9967569288314996
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          }
+        },
+        "common_intervals": 336,
+        "common_hydrograph_nrmse": [
+          0.000555909454624123,
+          0.0
+        ]
+      },
+      "envelope": {
+        "case": "dry",
+        "run_constructor": "EnvelopeFV1",
+        "archived_id": "17bbb1c627dd8e8f64460ef5",
+        "end_s": 187200,
+        "cells": 1048576,
+        "runtime_s": 41.67306527099572,
+        "loading_s": 0.1643590579915326,
+        "loop_s": 41.2596026971587,
+        "steps": 37285,
+        "initial_m3": 0.0,
+        "peak_m3s": [
+          10.626924268880927,
+          0.0
+        ],
+        "peak_end_s": [
+          29400,
+          300
+        ],
+        "gauge_volumes_m3": [
+          345679.67564868263,
+          0.0
+        ],
+        "maximum_extent_cells": [
+          246834,
+          100284,
+          0
+        ],
+        "balance": {
+          "rain": 873209.709650225,
+          "infiltration": 873209.7096502241,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 0.0,
+          "storage": 0.0,
+          "residual": 9.313225746154785e-10
+        },
+        "live_pool_bytes": 289792784,
+        "configuration": {
+          "solver_method": "fv1",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "bed_reconstruction": "limited_linear",
+          "cfl_depth_bound": "trace_envelope"
+        },
+        "storage_m3": 0.0,
+        "maximum_extent_km2": [
+          24.6834,
+          10.0284,
+          0.0
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.0,
+            "maximum_abs_m": 0.0,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 1.19218362372569e-05,
+            "maximum_abs_m": 0.0010540911063575357,
+            "relative_l2": 0.0004971161037106935,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 11,
+                "mismatch_fraction": 1.049041748046875e-05,
+                "jaccard": 0.999955435817449
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 4,
+                "mismatch_fraction": 3.814697265625e-06,
+                "jaccard": 0.9999601132782897
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          }
+        },
+        "common_intervals": 336,
+        "common_hydrograph_nrmse": [
+          1.82477536802707e-05,
+          0.0
+        ]
+      },
+      "hancock_fp64": {
+        "case": "dry",
+        "archived_id": "17bbb1c627dd8e8f64460ef5",
+        "cells": 1048576,
+        "end_s": 187200,
+        "interval_s": 300,
+        "model_loading_s": 0.17508100801205728,
+        "runtime_s": 33.747797604009975,
+        "hydraulic_s": 20.77009441917471,
+        "steps": 41683,
+        "owned_bytes": 470983176,
+        "peak_m3s": [
+          10.642945008411576,
+          0.0
+        ],
+        "peak_bin_end_s": [
+          29400,
+          300
+        ],
+        "volume_m3": [
+          346341.98622904846,
+          0.0
+        ],
+        "balance": {
+          "rain": 873209.7096502235,
+          "infiltration": 873209.7096502127,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 0.0,
+          "storage": 0.0,
+          "residual": 1.076841726899147e-08
+        },
+        "extent_final": [
+          169919,
+          0,
+          0
+        ],
+        "extent_max": [
+          232764,
+          100438,
+          0
+        ],
+        "schedule": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "storage_m3": 0.0,
+        "maximum_extent_cells": [
+          248525,
+          100438,
+          0
+        ],
+        "maximum_extent_km2": [
+          24.8525,
+          10.0438,
+          0.0
+        ]
+      },
+      "hancock_hll": {
+        "case": "dry",
+        "run_constructor": "WetHancock",
+        "archived_id": "17bbb1c627dd8e8f64460ef5",
+        "end_s": 187200,
+        "cells": 1048576,
+        "runtime_s": 28.024330577987712,
+        "loading_s": 0.16500748597900383,
+        "loop_s": 27.61003589077154,
+        "steps": 41683,
+        "initial_m3": 0.0,
+        "peak_m3s": [
+          10.642946692901557,
+          0.0
+        ],
+        "peak_end_s": [
+          29400,
+          300
+        ],
+        "gauge_volumes_m3": [
+          346342.0191104099,
+          0.0
+        ],
+        "maximum_extent_cells": [
+          248525,
+          100438,
+          0
+        ],
+        "balance": {
+          "rain": 873209.7096502226,
+          "infiltration": 873209.7096502173,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 0.0,
+          "storage": 0.0,
+          "residual": 5.238689482212067e-09
+        },
+        "live_pool_bytes": 471119232,
+        "configuration": {
+          "solver_method": "fv1_hancock",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "method": "fv1_hancock",
+          "limiter": "adaptive",
+          "reconstruction": "muscl_ordered_bed_velocity_v2",
+          "integration": "unsplit_hancock_strang_drag",
+          "stage_forcing": {
+            "x": null,
+            "y": null
+          },
+          "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
+          "free_boundary_reconstruction": "one_sided",
+          "manning_precision": "fp32_power",
+          "flux_precision": "fp32_wet"
+        },
+        "storage_m3": 0.0,
+        "maximum_extent_km2": [
+          24.8525,
+          10.0438,
+          0.0
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.0,
+            "maximum_abs_m": 0.0,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.0002070675015921456,
+            "maximum_abs_m": 0.00801013743735943,
+            "relative_l2": 0.00863428984831283,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 1808,
+                "mismatch_fraction": 0.0017242431640625,
+                "jaccard": 0.9927266583259245
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 326,
+                "mismatch_fraction": 0.0003108978271484375,
+                "jaccard": 0.9967569288314996
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          }
+        },
+        "common_intervals": 336,
+        "common_hydrograph_nrmse": [
+          0.0005558838098449748,
+          0.0
+        ],
+        "comparison_to_fp64": {
+          "depth": {
+            "rmse_m": 0.0,
+            "maximum_abs_m": 0.0,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 3.3028169152523116e-06,
+            "maximum_abs_m": 0.0005922535719574662,
+            "relative_l2": 0.00013754919974646337,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "common_intervals": 336,
+          "common_hydrograph_nrmse": [
+            1.9666676007394913e-07,
+            0.0
+          ]
+        },
+        "comparison_to_manning_fp32": {
+          "depth": {
+            "rmse_m": 0.0,
+            "maximum_abs_m": 0.0,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 3.302215532780839e-06,
+            "maximum_abs_m": 0.0005922535148260642,
+            "relative_l2": 0.00013752415155949676,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "common_intervals": 336,
+          "common_hydrograph_nrmse": [
+            2.2027733733402057e-07,
+            0.0
+          ]
+        }
+      }
+    },
+    "wet": {
+      "corrected": {
+        "case": "wet",
+        "run_constructor": "CorrectedFV1",
+        "archived_id": "25ee6682a20faff099d3918c",
+        "end_s": 115200,
+        "cells": 1048576,
+        "runtime_s": 361.2251557460113,
+        "loading_s": 0.16986548400018364,
+        "loop_s": 360.69209477311233,
+        "steps": 120147,
+        "initial_m3": 111179.20482189234,
+        "peak_m3s": [
+          73.240932414321,
+          112.5957363116516
+        ],
+        "peak_end_s": [
+          21600,
+          19200
+        ],
+        "gauge_volumes_m3": [
+          2501107.3386973254,
+          3789580.7645885265
+        ],
+        "maximum_extent_cells": [
+          1043456,
+          947412,
+          39780
+        ],
+        "balance": {
+          "rain": 8650752.000000056,
+          "infiltration": 4877485.680492455,
+          "boundary_inflow": 175221.94460519156,
+          "boundary_outflow": 3964802.7091937186,
+          "storage": 94864.7597409561,
+          "residual": 1.0273652151226997e-08
+        },
+        "live_pool_bytes": 273015568,
+        "configuration": {
+          "solver_method": "fv1",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "bed_reconstruction": "limited_linear"
+        },
+        "storage_m3": 94864.7597409561,
+        "maximum_extent_km2": [
+          104.3456,
+          94.7412,
+          3.978
+        ]
+      },
+      "historical": {
+        "archive_id": "14bcdde65be8c2ad53b68270",
+        "hydraulic_s": 183.91923504613806,
+        "steps": 85542,
+        "residual_m3": -1.0330404620617628e-07,
+        "peak_m3s": [
+          86.61205419822984,
+          131.7170506948194
+        ],
+        "peak_end_s": [
+          21600,
+          19200
+        ],
+        "storage_m3": 64521.25481115088,
+        "maximum_extent_cells": [
+          1033158,
+          913543,
+          39573
+        ],
+        "maximum_extent_km2": [
+          103.3158,
+          91.3543,
+          3.9573
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.0012982153836011612,
+            "maximum_abs_m": 0.017223150368045486,
+            "relative_l2": 0.22796363660866373,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 53582,
+                "mismatch_fraction": 0.05109977722167969,
+                "jaccard": 0.3187631906832456
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 6672,
+                "mismatch_fraction": 0.0063629150390625,
+                "jaccard": 0.7220231647362719
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 1291,
+                "mismatch_fraction": 0.0012311935424804688,
+                "jaccard": 0.6938581930282192
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 12,
+                "mismatch_fraction": 1.1444091796875e-05,
+                "jaccard": 0.8651685393258427
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.0035781612781347473,
+            "maximum_abs_m": 0.01109057247058591,
+            "relative_l2": 0.05024172671792809,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 10298,
+                "mismatch_fraction": 0.009820938110351562,
+                "jaccard": 0.9901308727919529
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 33869,
+                "mismatch_fraction": 0.03229999542236328,
+                "jaccard": 0.9642510333413552
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 2827,
+                "mismatch_fraction": 0.0026960372924804688,
+                "jaccard": 0.9311998053054271
+              }
+            ]
+          }
+        },
+        "common_intervals": 192,
+        "common_hydrograph_nrmse": [
+          0.08594862925835321,
+          0.08235074635949366
+        ]
+      },
+      "hancock": {
+        "case": "wet",
+        "archived_id": "25ee6682a20faff099d3918c",
+        "cells": 1048576,
+        "end_s": 115200,
+        "cadence_s": [
+          300,
+          900
+        ],
+        "stage_hold_s": 900,
+        "stage_hours": [
+          0,
+          2,
+          4,
+          6,
+          8,
+          24
+        ],
+        "stage_levels_m": [
+          0.015,
+          0.06,
+          0.16,
+          0.08,
+          0.015,
+          0.015
+        ],
+        "model_loading_s": 0.17515740400995128,
+        "runtime_s": 318.2681239139929,
+        "hydraulic_s": 317.7369838458544,
+        "steps": 93487,
+        "owned_bytes": 470983176,
+        "peak_pool_bytes": 470983548,
+        "peak_m3s": [
+          73.26078347845119,
+          112.55094566271
+        ],
+        "peak_bin_end_s": [
+          21600,
+          20100
+        ],
+        "volume_m3": [
+          2501782.722820553,
+          3785688.63397767
+        ],
+        "balance": {
+          "rain": 8650752.000000095,
+          "infiltration": 4876889.779945999,
+          "boundary_inflow": 174919.1484799963,
+          "boundary_outflow": 3960607.7824576655,
+          "storage": 99352.79089827348,
+          "residual": 4.492176230996847e-08
+        },
+        "extent_final": [
+          79081,
+          4961,
+          90
+        ],
+        "extent_max": [
+          1048576,
+          947234,
+          39798
+        ],
+        "terminal_m3s": [
+          0.0,
+          0.5624528643437143
+        ],
+        "archival_prefix_max_abs_error_m3s": [
+          7.706029563792072e-06,
+          1.1800541159345812e-05
+        ],
+        "storage_m3": 99352.79089827348,
+        "maximum_extent_cells": [
+          1043456,
+          947234,
+          39798
+        ],
+        "maximum_extent_km2": [
+          104.3456,
+          94.7234,
+          3.9798
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.00032427337418816275,
+            "maximum_abs_m": 0.0060963196886804,
+            "relative_l2": 0.056941658964354186,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 3627,
+                "mismatch_fraction": 0.0034589767456054688,
+                "jaccard": 0.9550451779229311
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 917,
+                "mismatch_fraction": 0.0008745193481445312,
+                "jaccard": 0.963125301592408
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 747,
+                "mismatch_fraction": 0.0007123947143554688,
+                "jaccard": 0.8494255190485789
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 9.5367431640625e-07,
+                "jaccard": 0.9888888888888889
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.0001495633998844625,
+            "maximum_abs_m": 0.003538519994203848,
+            "relative_l2": 0.0021000516410251053,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 178,
+                "mismatch_fraction": 0.0001697540283203125,
+                "jaccard": 0.9998121197536024
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 190,
+                "mismatch_fraction": 0.0001811981201171875,
+                "jaccard": 0.9952361849363153
+              }
+            ]
+          }
+        },
+        "common_intervals": 192,
+        "common_hydrograph_nrmse": [
+          0.00017114577493829495,
+          0.0017467055519580247
+        ]
+      },
+      "envelope": {
+        "case": "wet",
+        "run_constructor": "EnvelopeFV1",
+        "archived_id": "25ee6682a20faff099d3918c",
+        "end_s": 115200,
+        "cells": 1048576,
+        "runtime_s": 290.913468379993,
+        "loading_s": 0.164645530981943,
+        "loop_s": 290.40001771986135,
+        "steps": 86463,
+        "initial_m3": 111179.20482189234,
+        "peak_m3s": [
+          73.2407655147626,
+          112.59207419773311
+        ],
+        "peak_end_s": [
+          21600,
+          19200
+        ],
+        "gauge_volumes_m3": [
+          2501125.7348450087,
+          3789608.499781714
+        ],
+        "maximum_extent_cells": [
+          1043456,
+          947419,
+          39782
+        ],
+        "balance": {
+          "rain": 8650751.999999965,
+          "infiltration": 4877458.214116341,
+          "boundary_inflow": 175230.89840759675,
+          "boundary_outflow": 3964839.3981893114,
+          "storage": 94864.4909237438,
+          "residual": 5.717447493225336e-08
+        },
+        "live_pool_bytes": 289792784,
+        "configuration": {
+          "solver_method": "fv1",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "bed_reconstruction": "limited_linear",
+          "cfl_depth_bound": "trace_envelope"
+        },
+        "storage_m3": 94864.4909237438,
+        "maximum_extent_km2": [
+          104.3456,
+          94.7419,
+          3.9782
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 1.3227265053594703e-07,
+            "maximum_abs_m": 1.2290848531451353e-05,
+            "relative_l2": 2.322677332354362e-05,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 6,
+                "mismatch_fraction": 5.7220458984375e-06,
+                "jaccard": 0.9999237194401007
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 1.513176237332993e-06,
+            "maximum_abs_m": 9.889976158115182e-05,
+            "relative_l2": 2.124683072747846e-05,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 7,
+                "mismatch_fraction": 6.67572021484375e-06,
+                "jaccard": 0.9999926115055746
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 2,
+                "mismatch_fraction": 1.9073486328125e-06,
+                "jaccard": 0.9999497260067367
+              }
+            ]
+          }
+        },
+        "common_intervals": 192,
+        "common_hydrograph_nrmse": [
+          1.3469074432205038e-05,
+          6.270200579432975e-05
+        ]
+      },
+      "hancock_fp64": {
+        "case": "wet",
+        "archived_id": "25ee6682a20faff099d3918c",
+        "cells": 1048576,
+        "end_s": 115200,
+        "cadence_s": [
+          300,
+          900
+        ],
+        "stage_hold_s": 900,
+        "stage_hours": [
+          0,
+          2,
+          4,
+          6,
+          8,
+          24
+        ],
+        "stage_levels_m": [
+          0.015,
+          0.06,
+          0.16,
+          0.08,
+          0.015,
+          0.015
+        ],
+        "model_loading_s": 0.16367744200397283,
+        "runtime_s": 351.12491646400304,
+        "hydraulic_s": 350.6103324951546,
+        "steps": 93487,
+        "owned_bytes": 470983176,
+        "peak_pool_bytes": 470983548,
+        "peak_m3s": [
+          73.26077577242162,
+          112.55093386216885
+        ],
+        "peak_bin_end_s": [
+          21600,
+          20100
+        ],
+        "volume_m3": [
+          2501782.6139905164,
+          3785688.3456573477
+        ],
+        "balance": {
+          "rain": 8650751.999999994,
+          "infiltration": 4876890.156844168,
+          "boundary_inflow": 174919.14943593054,
+          "boundary_outflow": 3960607.4950932786,
+          "storage": 99352.70232055565,
+          "residual": -1.8575519789010286e-07
+        },
+        "extent_final": [
+          79080,
+          4961,
+          90
+        ],
+        "extent_max": [
+          1048576,
+          947234,
+          39798
+        ],
+        "terminal_m3s": [
+          0.0,
+          0.562453813825527
+        ],
+        "archival_prefix_max_abs_error_m3s": [
+          0.0,
+          0.0
+        ],
+        "storage_m3": 99352.70232055565,
+        "maximum_extent_cells": [
+          1043456,
+          947234,
+          39798
+        ],
+        "maximum_extent_km2": [
+          104.3456,
+          94.7234,
+          3.9798
+        ]
+      },
+      "hancock_hll": {
+        "case": "wet",
+        "run_constructor": "WetHancock",
+        "archived_id": "25ee6682a20faff099d3918c",
+        "end_s": 115200,
+        "cells": 1048576,
+        "runtime_s": 290.86537292198045,
+        "loading_s": 0.1611717559862882,
+        "loop_s": 290.3603335796215,
+        "steps": 93487,
+        "initial_m3": 111179.20482189234,
+        "peak_m3s": [
+          73.26078358808688,
+          112.55094578066084
+        ],
+        "peak_end_s": [
+          21600,
+          20100
+        ],
+        "gauge_volumes_m3": [
+          2501782.721234369,
+          3785688.630712547
+        ],
+        "maximum_extent_cells": [
+          1043456,
+          947234,
+          39798
+        ],
+        "balance": {
+          "rain": 8650752.000000032,
+          "infiltration": 4876889.714166532,
+          "boundary_inflow": 174919.14854153676,
+          "boundary_outflow": 3960607.7792540826,
+          "storage": 99352.859942852,
+          "residual": -6.9267116487026215e-09
+        },
+        "live_pool_bytes": 470983532,
+        "configuration": {
+          "solver_method": "fv1_hancock",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "method": "fv1_hancock",
+          "limiter": "adaptive",
+          "reconstruction": "muscl_ordered_bed_velocity_v2",
+          "integration": "unsplit_hancock_strang_drag",
+          "stage_forcing": {
+            "x": null,
+            "y": null
+          },
+          "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
+          "free_boundary_reconstruction": "one_sided",
+          "manning_precision": "fp32_power",
+          "flux_precision": "fp32_wet"
+        },
+        "storage_m3": 99352.859942852,
+        "maximum_extent_km2": [
+          104.3456,
+          94.7234,
+          3.9798
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.0003242779782779826,
+            "maximum_abs_m": 0.006096321606117018,
+            "relative_l2": 0.056942467431941195,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 3627,
+                "mismatch_fraction": 0.0034589767456054688,
+                "jaccard": 0.9550451779229311
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 917,
+                "mismatch_fraction": 0.0008745193481445312,
+                "jaccard": 0.963125301592408
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 747,
+                "mismatch_fraction": 0.0007123947143554688,
+                "jaccard": 0.8494255190485789
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 9.5367431640625e-07,
+                "jaccard": 0.9888888888888889
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.00014956340323036833,
+            "maximum_abs_m": 0.003538519841999599,
+            "relative_l2": 0.0021000516880056836,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 178,
+                "mismatch_fraction": 0.0001697540283203125,
+                "jaccard": 0.9998121197536024
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 190,
+                "mismatch_fraction": 0.0001811981201171875,
+                "jaccard": 0.9952361849363153
+              }
+            ]
+          }
+        },
+        "common_intervals": 192,
+        "common_hydrograph_nrmse": [
+          0.00017114611427278904,
+          0.0017467057572170788
+        ],
+        "comparison_to_fp64": {
+          "depth": {
+            "rmse_m": 3.010164820901966e-07,
+            "maximum_abs_m": 0.00010294503037907687,
+            "relative_l2": 5.1066787241834433e-05,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 9.5367431640625e-07,
+                "jaccard": 0.9999873547375476
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 1.2293687793755545e-09,
+            "maximum_abs_m": 3.2548947842547804e-09,
+            "relative_l2": 1.7259622307654052e-08,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "common_intervals": 192,
+          "common_hydrograph_nrmse": [
+            4.566338412639594e-08,
+            4.0046755193160437e-08
+          ]
+        },
+        "comparison_to_manning_fp32": {
+          "depth": {
+            "rmse_m": 3.7501363704418645e-08,
+            "maximum_abs_m": 1.7299100428576965e-05,
+            "relative_l2": 6.362014819649289e-06,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 2.952556458755079e-10,
+            "maximum_abs_m": 2.2041665020955392e-09,
+            "relative_l2": 4.145217490355493e-09,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "common_intervals": 192,
+          "common_hydrograph_nrmse": [
+            1.7188802954615816e-09,
+            1.613962572261176e-09
+          ]
+        }
+      }
+    },
+    "incised": {
+      "corrected": {
+        "case": "incised",
+        "run_constructor": "CorrectedFV1",
+        "archived_id": "5387121ea532142f66631a3f",
+        "end_s": 57600,
+        "cells": 1048576,
+        "runtime_s": 29.77263107401086,
+        "loading_s": 0.15399734801030718,
+        "loop_s": 28.946231702633668,
+        "steps": 24094,
+        "initial_m3": 399404.83437324734,
+        "peak_m3s": [
+          56.835302033171565,
+          48.00573800423493
+        ],
+        "peak_end_s": [
+          13260,
+          17340
+        ],
+        "gauge_volumes_m3": [
+          839553.2697364363,
+          794419.0866131524
+        ],
+        "maximum_extent_cells": [
+          364939,
+          14357,
+          0
+        ],
+        "balance": {
+          "rain": 873209.7096502264,
+          "infiltration": 478195.4574103192,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 794419.0866131524,
+          "storage": 0.0,
+          "residual": 2.0954757928848267e-09
+        },
+        "live_pool_bytes": 273015584,
+        "configuration": {
+          "solver_method": "fv1",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "bed_reconstruction": "limited_linear"
+        },
+        "storage_m3": 0.0,
+        "maximum_extent_km2": [
+          36.4939,
+          1.4357,
+          0.0
+        ]
+      },
+      "historical": {
+        "archive_id": "2c58ab9502fa9491c415fcf6",
+        "hydraulic_s": 38.37362131959526,
+        "steps": 48782,
+        "residual_m3": -1.1641532182693481e-09,
+        "peak_m3s": [
+          55.014581508357274,
+          48.37147920350641
+        ],
+        "peak_end_s": [
+          14400,
+          19440
+        ],
+        "storage_m3": 104.05421094816182,
+        "maximum_extent_cells": [
+          249435,
+          61042,
+          21934
+        ],
+        "maximum_extent_km2": [
+          24.9435,
+          6.1042,
+          2.1934
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.00021785860880540507,
+            "maximum_abs_m": 0.061066504288175935,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 26,
+                "mismatch_fraction": 2.47955322265625e-05,
+                "jaccard": 0.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 24,
+                "mismatch_fraction": 2.288818359375e-05,
+                "jaccard": 0.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 11,
+                "mismatch_fraction": 1.049041748046875e-05,
+                "jaccard": 0.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.01913705373946301,
+            "maximum_abs_m": 0.3356330683990146,
+            "relative_l2": 0.9331200206744716,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 120538,
+                "mismatch_fraction": 0.11495399475097656,
+                "jaccard": 0.671966167377863
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 74987,
+                "mismatch_fraction": 0.07151317596435547,
+                "jaccard": 0.002739616719641456
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 21934,
+                "mismatch_fraction": 0.020917892456054688,
+                "jaccard": 0.0
+              }
+            ]
+          }
+        },
+        "common_intervals": 960,
+        "common_hydrograph_nrmse": [
+          0.06442969633265663,
+          0.13720429865588904
+        ]
+      },
+      "hancock": {
+        "case": "incised",
+        "archived_id": "5387121ea532142f66631a3f",
+        "cells": 1048576,
+        "end_s": 57600,
+        "interval_s": 60,
+        "model_loading_s": 0.1523691449983744,
+        "runtime_s": 35.747540776996175,
+        "hydraulic_s": 34.91956804637448,
+        "steps": 34121,
+        "owned_bytes": 470983176,
+        "peak_pool_bytes": 471119264,
+        "peak_m3s": [
+          54.99706976812255,
+          47.18423286619363
+        ],
+        "peak_bin_end_s": [
+          13020,
+          17220
+        ],
+        "volume_m3": [
+          867699.3176183556,
+          869085.2309422151
+        ],
+        "balance": {
+          "rain": 873209.7096502238,
+          "infiltration": 403529.3130812598,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 869085.2309422151,
+          "storage": 0.0,
+          "residual": -3.725290298461914e-09
+        },
+        "extent_final": [
+          0,
+          0,
+          0
+        ],
+        "extent_max": [
+          412178,
+          11845,
+          0
+        ],
+        "schedule": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 0,
+          "total_tiles": 8481,
+          "evaluated_cells": 0,
+          "scheduling_bytes": 135700
+        },
+        "storage_m3": 0.0,
+        "maximum_extent_cells": [
+          358640,
+          11845,
+          0
+        ],
+        "maximum_extent_km2": [
+          35.864,
+          1.1845,
+          0.0
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.0,
+            "maximum_abs_m": 0.0,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.001370350748529586,
+            "maximum_abs_m": 0.018698988903378587,
+            "relative_l2": 0.06681810775095234,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 11239,
+                "mismatch_fraction": 0.010718345642089844,
+                "jaccard": 0.9694101124360046
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 3218,
+                "mismatch_fraction": 0.0030689239501953125,
+                "jaccard": 0.7812372535690006
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          }
+        },
+        "common_intervals": 960,
+        "common_hydrograph_nrmse": [
+          0.027828141390787247,
+          0.06367041524380694
+        ]
+      },
+      "envelope": {
+        "case": "incised",
+        "run_constructor": "EnvelopeFV1",
+        "archived_id": "5387121ea532142f66631a3f",
+        "end_s": 57600,
+        "cells": 1048576,
+        "runtime_s": 28.903512809978565,
+        "loading_s": 0.1512281979958061,
+        "loop_s": 28.092671565536875,
+        "steps": 19748,
+        "initial_m3": 399404.83437324734,
+        "peak_m3s": [
+          56.83654599322957,
+          48.00885598423192
+        ],
+        "peak_end_s": [
+          13260,
+          17340
+        ],
+        "gauge_volumes_m3": [
+          839564.7455766102,
+          794457.6623184313
+        ],
+        "maximum_extent_cells": [
+          364948,
+          14758,
+          0
+        ],
+        "balance": {
+          "rain": 873209.7096502235,
+          "infiltration": 478156.8817050392,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 794457.6623184313,
+          "storage": 0.0,
+          "residual": 4.656612873077393e-10
+        },
+        "live_pool_bytes": 289792800,
+        "configuration": {
+          "solver_method": "fv1",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "bed_reconstruction": "limited_linear",
+          "cfl_depth_bound": "trace_envelope"
+        },
+        "storage_m3": 0.0,
+        "maximum_extent_km2": [
+          36.4948,
+          1.4758,
+          0.0
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.0,
+            "maximum_abs_m": 0.0,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 5.51111944556841e-05,
+            "maximum_abs_m": 0.0015538597658715514,
+            "relative_l2": 0.002687214009533621,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 11,
+                "mismatch_fraction": 1.049041748046875e-05,
+                "jaccard": 0.9999698588021888
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 401,
+                "mismatch_fraction": 0.00038242340087890625,
+                "jaccard": 0.9728282965171432
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          }
+        },
+        "common_intervals": 960,
+        "common_hydrograph_nrmse": [
+          0.00017913006528044888,
+          0.00023481676681837916
+        ]
+      },
+      "hancock_fp64": {
+        "case": "incised",
+        "archived_id": "5387121ea532142f66631a3f",
+        "cells": 1048576,
+        "end_s": 57600,
+        "interval_s": 60,
+        "model_loading_s": 0.1476629749959102,
+        "runtime_s": 39.63162068199017,
+        "hydraulic_s": 38.827474895180785,
+        "steps": 34118,
+        "owned_bytes": 470983176,
+        "peak_m3s": [
+          54.996738988426905,
+          47.18405520383967
+        ],
+        "peak_bin_end_s": [
+          13020,
+          17220
+        ],
+        "volume_m3": [
+          867699.0640634393,
+          869085.719998892
+        ],
+        "balance": {
+          "rain": 873209.7096502197,
+          "infiltration": 403528.8240245774,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 869085.7199988919,
+          "storage": 0.0,
+          "residual": -2.3283064365386963e-09
+        },
+        "extent_final": [
+          0,
+          0,
+          0
+        ],
+        "extent_max": [
+          412175,
+          11838,
+          0
+        ],
+        "schedule": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 0,
+          "total_tiles": 8481,
+          "evaluated_cells": 0,
+          "scheduling_bytes": 135700
+        },
+        "storage_m3": 0.0,
+        "maximum_extent_cells": [
+          358641,
+          11838,
+          0
+        ],
+        "maximum_extent_km2": [
+          35.8641,
+          1.1838,
+          0.0
+        ]
+      },
+      "hancock_hll": {
+        "case": "incised",
+        "run_constructor": "WetHancock",
+        "archived_id": "5387121ea532142f66631a3f",
+        "end_s": 57600,
+        "cells": 1048576,
+        "runtime_s": 34.125329325004714,
+        "loading_s": 0.15411246998701245,
+        "loop_s": 33.307227449753555,
+        "steps": 34103,
+        "initial_m3": 399404.83437324734,
+        "peak_m3s": [
+          54.997152979759264,
+          47.18416116159545
+        ],
+        "peak_end_s": [
+          13020,
+          17220
+        ],
+        "gauge_volumes_m3": [
+          867699.1915671482,
+          869086.0347648191
+        ],
+        "maximum_extent_cells": [
+          358641,
+          11845,
+          0
+        ],
+        "balance": {
+          "rain": 873209.7096502209,
+          "infiltration": 403528.50925865286,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 869086.0347648191,
+          "storage": 0.0,
+          "residual": -3.725290298461914e-09
+        },
+        "live_pool_bytes": 471119248,
+        "configuration": {
+          "solver_method": "fv1_hancock",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "method": "fv1_hancock",
+          "limiter": "adaptive",
+          "reconstruction": "muscl_ordered_bed_velocity_v2",
+          "integration": "unsplit_hancock_strang_drag",
+          "stage_forcing": {
+            "x": null,
+            "y": null
+          },
+          "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
+          "free_boundary_reconstruction": "one_sided",
+          "manning_precision": "fp32_power",
+          "flux_precision": "fp32_wet"
+        },
+        "storage_m3": 0.0,
+        "maximum_extent_km2": [
+          35.8641,
+          1.1845,
+          0.0
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.0,
+            "maximum_abs_m": 0.0,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.001370345300709206,
+            "maximum_abs_m": 0.018698988674132718,
+            "relative_l2": 0.06681784211600483,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 11238,
+                "mismatch_fraction": 0.010717391967773438,
+                "jaccard": 0.9694128341984002
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 3218,
+                "mismatch_fraction": 0.0030689239501953125,
+                "jaccard": 0.7812372535690006
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          }
+        },
+        "common_intervals": 960,
+        "common_hydrograph_nrmse": [
+          0.027828112846400712,
+          0.06367047220211126
+        ],
+        "comparison_to_fp64": {
+          "depth": {
+            "rmse_m": 0.0,
+            "maximum_abs_m": 0.0,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 7.763446705445913e-06,
+            "maximum_abs_m": 0.0005783890614664347,
+            "relative_l2": 0.0003871612826488144,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 2,
+                "mismatch_fraction": 1.9073486328125e-06,
+                "jaccard": 0.9999944234083014
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 15,
+                "mismatch_fraction": 1.430511474609375e-05,
+                "jaccard": 0.9987340703856865
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "common_intervals": 960,
+          "common_hydrograph_nrmse": [
+            2.0737931563010225e-05,
+            7.868432710589031e-05
+          ]
+        },
+        "comparison_to_manning_fp32": {
+          "depth": {
+            "rmse_m": 0.0,
+            "maximum_abs_m": 0.0,
+            "relative_l2": null,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 4.008243080271161e-06,
+            "maximum_abs_m": 0.00043048496346358557,
+            "relative_l2": 0.00019989006917964109,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 9.5367431640625e-07,
+                "jaccard": 0.999997211696376
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "common_intervals": 960,
+          "common_hydrograph_nrmse": [
+            1.6129151484900502e-06,
+            5.61962658015183e-05
+          ]
+        }
+      }
+    },
+    "ponding": {
+      "corrected": {
+        "case": "ponding",
+        "run_constructor": "CorrectedFV1",
+        "archived_id": "0c5bb24b0f6e4a7db827966a",
+        "end_s": 100800,
+        "cells": 1048576,
+        "runtime_s": 282.4281509559951,
+        "loading_s": 0.17618535898509435,
+        "loop_s": 281.9741500770324,
+        "steps": 97177,
+        "initial_m3": 111179.20482189234,
+        "peak_m3s": [
+          111.72442712246634,
+          123.47766651322677
+        ],
+        "peak_end_s": [
+          21600,
+          21300
+        ],
+        "gauge_volumes_m3": [
+          2788372.122861827,
+          4694804.323944977
+        ],
+        "maximum_extent_cells": [
+          1040239,
+          897181,
+          5725
+        ],
+        "balance": {
+          "rain": 8650751.999999972,
+          "infiltration": 4050457.520175487,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 4694804.323944977,
+          "storage": 16669.360701412428,
+          "residual": -1.1641532182693481e-08
+        },
+        "live_pool_bytes": 273015568,
+        "configuration": {
+          "solver_method": "fv1",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "bed_reconstruction": "limited_linear"
+        },
+        "storage_m3": 16669.360701412428,
+        "maximum_extent_km2": [
+          104.0239,
+          89.7181,
+          0.5725
+        ]
+      },
+      "historical": {
+        "archive_id": "2916535abf4165ecd538ddf4",
+        "hydraulic_s": 138.19559200265212,
+        "steps": 74331,
+        "residual_m3": -1.0633812053129077e-08,
+        "peak_m3s": [
+          139.43753053488442,
+          141.05382204351793
+        ],
+        "peak_end_s": [
+          21600,
+          21600
+        ],
+        "storage_m3": 32308.87603661364,
+        "maximum_extent_cells": [
+          1014360,
+          826759,
+          18599
+        ],
+        "maximum_extent_km2": [
+          101.436,
+          82.6759,
+          1.8599
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.004397773695137559,
+            "maximum_abs_m": 0.15661045211726007,
+            "relative_l2": 1.9920613205831015,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 9477,
+                "mismatch_fraction": 0.009037971496582031,
+                "jaccard": 0.3822033898305085
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 5948,
+                "mismatch_fraction": 0.005672454833984375,
+                "jaccard": 0.32309092978263343
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 2049,
+                "mismatch_fraction": 0.0019540786743164062,
+                "jaccard": 0.02148997134670487
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 745,
+                "mismatch_fraction": 0.0007104873657226562,
+                "jaccard": 0.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.012085101968275369,
+            "maximum_abs_m": 0.20131184091544774,
+            "relative_l2": 0.18302969245810077,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 25879,
+                "mismatch_fraction": 0.024680137634277344,
+                "jaccard": 0.9751220632950697
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 70470,
+                "mismatch_fraction": 0.06720542907714844,
+                "jaccard": 0.9214560774850786
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 13876,
+                "mismatch_fraction": 0.013233184814453125,
+                "jaccard": 0.2735078534031414
+              }
+            ]
+          }
+        },
+        "common_intervals": 336,
+        "common_hydrograph_nrmse": [
+          0.10494671228467556,
+          0.129763806422619
+        ]
+      },
+      "hancock": {
+        "case": "ponding",
+        "archived_id": "0c5bb24b0f6e4a7db827966a",
+        "cells": 1048576,
+        "end_s": 100800,
+        "interval_s": 300,
+        "model_loading_s": 0.17113533800875302,
+        "runtime_s": 239.03181838800083,
+        "hydraulic_s": 238.59673532597662,
+        "steps": 79980,
+        "owned_bytes": 470983176,
+        "peak_pool_bytes": 471119264,
+        "peak_m3s": [
+          111.79246867254066,
+          123.69492816079331
+        ],
+        "peak_bin_end_s": [
+          21600,
+          21300
+        ],
+        "volume_m3": [
+          2790753.3290362693,
+          4695049.895724872
+        ],
+        "balance": {
+          "rain": 8650752.000000045,
+          "infiltration": 4048490.432897967,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 4695049.895724872,
+          "storage": 18390.87619906861,
+          "residual": 2.969318302348256e-08
+        },
+        "extent_final": [
+          11920,
+          433,
+          2
+        ],
+        "extent_max": [
+          1047552,
+          896536,
+          5867
+        ],
+        "schedule": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 955,
+          "total_tiles": 8481,
+          "evaluated_cells": 115968,
+          "scheduling_bytes": 135700
+        },
+        "storage_m3": 18390.87619906861,
+        "maximum_extent_cells": [
+          1040204,
+          896536,
+          5867
+        ],
+        "maximum_extent_km2": [
+          104.0204,
+          89.6536,
+          0.5867
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.00020733042297881843,
+            "maximum_abs_m": 0.007216553946113546,
+            "relative_l2": 0.09391454513743897,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 538,
+                "mismatch_fraction": 0.0005130767822265625,
+                "jaccard": 0.9553749170537492
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 288,
+                "mismatch_fraction": 0.000274658203125,
+                "jaccard": 0.9379444085326438
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 276,
+                "mismatch_fraction": 0.000263214111328125,
+                "jaccard": 0.3625866050808314
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 9.5367431640625e-07,
+                "jaccard": 0.5
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.00018224865795523235,
+            "maximum_abs_m": 0.004860040949148804,
+            "relative_l2": 0.0027601683381748123,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 35,
+                "mismatch_fraction": 3.337860107421875e-05,
+                "jaccard": 0.999966353885982
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 645,
+                "mismatch_fraction": 0.0006151199340820312,
+                "jaccard": 0.9992810815208971
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 180,
+                "mismatch_fraction": 0.000171661376953125,
+                "jaccard": 0.9694189602446484
+              }
+            ]
+          }
+        },
+        "common_intervals": 336,
+        "common_hydrograph_nrmse": [
+          0.0003702230750142807,
+          0.0018952384072540391
+        ]
+      },
+      "envelope": {
+        "case": "ponding",
+        "run_constructor": "EnvelopeFV1",
+        "archived_id": "0c5bb24b0f6e4a7db827966a",
+        "end_s": 100800,
+        "cells": 1048576,
+        "runtime_s": 229.2262997040234,
+        "loading_s": 0.16659429302671924,
+        "loop_s": 228.79976123548113,
+        "steps": 70334,
+        "initial_m3": 111179.20482189234,
+        "peak_m3s": [
+          111.72414340077201,
+          123.48018644213094
+        ],
+        "peak_end_s": [
+          21600,
+          21300
+        ],
+        "gauge_volumes_m3": [
+          2788390.7877025157,
+          4694844.010973226
+        ],
+        "maximum_extent_cells": [
+          1040239,
+          897189,
+          5725
+        ],
+        "balance": {
+          "rain": 8650752.000000078,
+          "infiltration": 4050418.473540619,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 4694844.010973226,
+          "storage": 16668.720308199052,
+          "residual": -7.403286872431636e-08
+        },
+        "live_pool_bytes": 289792784,
+        "configuration": {
+          "solver_method": "fv1",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "bed_reconstruction": "limited_linear",
+          "cfl_depth_bound": "trace_envelope"
+        },
+        "storage_m3": 16668.720308199052,
+        "maximum_extent_km2": [
+          104.0239,
+          89.7189,
+          0.5725
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 3.7342659014585896e-07,
+            "maximum_abs_m": 0.0003161468294053649,
+            "relative_l2": 0.00016915119282497233,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 1.6796644543720347e-06,
+            "maximum_abs_m": 0.00026445195301819796,
+            "relative_l2": 2.543863256789628e-05,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 8,
+                "mismatch_fraction": 7.62939453125e-06,
+                "jaccard": 0.9999910832611635
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          }
+        },
+        "common_intervals": 336,
+        "common_hydrograph_nrmse": [
+          1.878287665939002e-05,
+          2.2980967338456668e-05
+        ]
+      },
+      "hancock_fp64": {
+        "case": "ponding",
+        "archived_id": "0c5bb24b0f6e4a7db827966a",
+        "cells": 1048576,
+        "end_s": 100800,
+        "interval_s": 300,
+        "model_loading_s": 0.15856785500363912,
+        "runtime_s": 267.03724713099655,
+        "hydraulic_s": 266.60641853991547,
+        "steps": 79979,
+        "owned_bytes": 470983176,
+        "peak_m3s": [
+          111.79245685464004,
+          123.69491874348877
+        ],
+        "peak_bin_end_s": [
+          21600,
+          21300
+        ],
+        "volume_m3": [
+          2790753.2410656204,
+          4695049.696345459
+        ],
+        "balance": {
+          "rain": 8650752.00000012,
+          "infiltration": 4048491.533639173,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 4695049.696345459,
+          "storage": 18389.974837291298,
+          "residual": 8.823190000839531e-08
+        },
+        "extent_final": [
+          11923,
+          433,
+          2
+        ],
+        "extent_max": [
+          1047552,
+          896536,
+          5867
+        ],
+        "schedule": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 955,
+          "total_tiles": 8481,
+          "evaluated_cells": 115968,
+          "scheduling_bytes": 135700
+        },
+        "storage_m3": 18389.974837291298,
+        "maximum_extent_cells": [
+          1040204,
+          896536,
+          5867
+        ],
+        "maximum_extent_km2": [
+          104.0204,
+          89.6536,
+          0.5867
+        ]
+      },
+      "hancock_hll": {
+        "case": "ponding",
+        "run_constructor": "WetHancock",
+        "archived_id": "0c5bb24b0f6e4a7db827966a",
+        "end_s": 100800,
+        "cells": 1048576,
+        "runtime_s": 216.43280775399762,
+        "loading_s": 0.1594692080107052,
+        "loop_s": 216.0071234847419,
+        "steps": 79980,
+        "initial_m3": 111179.20482189234,
+        "peak_m3s": [
+          111.7924685433833,
+          123.69492810579871
+        ],
+        "peak_end_s": [
+          21600,
+          21300
+        ],
+        "gauge_volumes_m3": [
+          2790753.32348343,
+          4695049.884036636
+        ],
+        "maximum_extent_cells": [
+          1040204,
+          896536,
+          5867
+        ],
+        "balance": {
+          "rain": 8650752.00000008,
+          "infiltration": 4048490.7344957725,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 4695049.884036636,
+          "storage": 18390.586289547387,
+          "residual": 1.676016836427152e-08
+        },
+        "live_pool_bytes": 471119232,
+        "configuration": {
+          "solver_method": "fv1_hancock",
+          "nx": 1024,
+          "ny": 1024,
+          "dx": 10.0,
+          "dy": 10.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 60.0,
+          "minimum_dt": 0.001,
+          "stage_boundary_momentum": "velocity_extrapolation",
+          "flux_scheme": "contact_hll",
+          "method": "fv1_hancock",
+          "limiter": "adaptive",
+          "reconstruction": "muscl_ordered_bed_velocity_v2",
+          "integration": "unsplit_hancock_strang_drag",
+          "stage_forcing": {
+            "x": null,
+            "y": null
+          },
+          "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
+          "free_boundary_reconstruction": "one_sided",
+          "manning_precision": "fp32_power",
+          "flux_precision": "fp32_wet"
+        },
+        "storage_m3": 18390.586289547387,
+        "maximum_extent_km2": [
+          104.0204,
+          89.6536,
+          0.5867
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.00020726841547960724,
+            "maximum_abs_m": 0.007216555301571437,
+            "relative_l2": 0.09388645757556617,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 543,
+                "mismatch_fraction": 0.0005178451538085938,
+                "jaccard": 0.9549788574745046
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 288,
+                "mismatch_fraction": 0.000274658203125,
+                "jaccard": 0.9379444085326438
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 276,
+                "mismatch_fraction": 0.000263214111328125,
+                "jaccard": 0.3625866050808314
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 9.5367431640625e-07,
+                "jaccard": 0.5
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.0001822486440324499,
+            "maximum_abs_m": 0.004860040804803865,
+            "relative_l2": 0.0027601681273133243,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 35,
+                "mismatch_fraction": 3.337860107421875e-05,
+                "jaccard": 0.999966353885982
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 645,
+                "mismatch_fraction": 0.0006151199340820312,
+                "jaccard": 0.9992810815208971
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 180,
+                "mismatch_fraction": 0.000171661376953125,
+                "jaccard": 0.9694189602446484
+              }
+            ]
+          }
+        },
+        "common_intervals": 336,
+        "common_hydrograph_nrmse": [
+          0.00037022259398080234,
+          0.001895238300215496
+        ],
+        "comparison_to_fp64": {
+          "depth": {
+            "rmse_m": 1.0433696659489848e-06,
+            "maximum_abs_m": 0.0003739442687833768,
+            "relative_l2": 0.00043937101081723375,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 4,
+                "mismatch_fraction": 3.814697265625e-06,
+                "jaccard": 0.999664598356532
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 1.5583722352175636e-09,
+            "maximum_abs_m": 3.0363943220867995e-08,
+            "relative_l2": 2.360230059092879e-08,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "common_intervals": 336,
+          "common_hydrograph_nrmse": [
+            3.937860131480294e-08,
+            5.571145462330822e-08
+          ]
+        },
+        "comparison_to_manning_fp32": {
+          "depth": {
+            "rmse_m": 1.414704740114061e-06,
+            "maximum_abs_m": 0.0004543034858545405,
+            "relative_l2": 0.0005957233804714193,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 5,
+                "mismatch_fraction": 4.76837158203125e-06,
+                "jaccard": 0.99958071278826
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 5.109535736756637e-10,
+            "maximum_abs_m": 3.159861369783634e-08,
+            "relative_l2": 7.738638886884245e-09,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "common_intervals": 336,
+          "common_hydrograph_nrmse": [
+            3.0768666874741737e-09,
+            4.157470163728362e-09
+          ]
+        }
+      }
+    },
+    "orton": {
+      "corrected": {
+        "case": "orton",
+        "run_constructor": "CorrectedFV1",
+        "archived_id": "Orton Bradley HIRDS archive",
+        "end_s": 259200,
+        "cells": 59291,
+        "runtime_s": 88.02129953898839,
+        "loading_s": 0.0063196639821399,
+        "loop_s": 86.6222031180514,
+        "steps": 579256,
+        "initial_m3": 0.0,
+        "peak_m3s": [
+          75.28089930910015,
+          151.38599185264417,
+          169.49998854295893
+        ],
+        "peak_end_s": [
+          87060,
+          87540,
+          88020
+        ],
+        "gauge_volumes_m3": [
+          526689.3501472423,
+          1322939.9070705967,
+          1630756.682034995
+        ],
+        "maximum_extent_cells": [
+          10413,
+          2848,
+          1931
+        ],
+        "balance": {
+          "rain": 3809237.0118338643,
+          "infiltration": 2139284.7141239834,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 1630756.682034995,
+          "storage": 39195.61567489285,
+          "residual": -6.9267116487026215e-09
+        },
+        "live_pool_bytes": 15470620,
+        "configuration": {
+          "solver_method": "fv1",
+          "nx": 211,
+          "ny": 281,
+          "dx": 20.0,
+          "dy": 20.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 1.0,
+          "minimum_dt": 1e-06,
+          "stage_boundary_momentum": "discharge_extrapolation",
+          "flux_scheme": "contact_hll",
+          "bed_reconstruction": "limited_linear"
+        },
+        "storage_m3": 39195.61567489285,
+        "maximum_extent_km2": [
+          4.1652,
+          1.1392,
+          0.7724
+        ]
+      },
+      "historical": {
+        "case": "orton",
+        "run_constructor": "HistoricalFV1",
+        "archived_id": "Orton Bradley HIRDS archive",
+        "end_s": 259200,
+        "cells": 59291,
+        "runtime_s": 54.30837504300871,
+        "loading_s": 0.007979673013323918,
+        "loop_s": 52.88184385554632,
+        "steps": 418337,
+        "initial_m3": 0.0,
+        "peak_m3s": [
+          59.0516709455449,
+          120.23356402445643,
+          139.73064600096743
+        ],
+        "peak_end_s": [
+          87540,
+          88020,
+          88500
+        ],
+        "gauge_volumes_m3": [
+          526035.7212686001,
+          1320875.6573577288,
+          1627949.1227622426
+        ],
+        "maximum_extent_cells": [
+          17802,
+          3536,
+          2189
+        ],
+        "balance": {
+          "rain": 3809237.0118337125,
+          "infiltration": 2142011.5536147906,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 1627949.1227622426,
+          "storage": 39276.33545668161,
+          "residual": -2.270098775625229e-09
+        },
+        "live_pool_bytes": 15470620,
+        "configuration": {
+          "solver_method": "fv1",
+          "nx": 211,
+          "ny": 281,
+          "dx": 20.0,
+          "dy": 20.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 1.0,
+          "minimum_dt": 1e-06,
+          "stage_boundary_momentum": "discharge_extrapolation",
+          "flux_scheme": "contact_hll"
+        },
+        "storage_m3": 39276.33545668161,
+        "maximum_extent_km2": [
+          7.1208,
+          1.4144,
+          0.8756
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.0017085298458648583,
+            "maximum_abs_m": 0.26922465266893647,
+            "relative_l2": 0.03570010031955705,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 1.6865966166871868e-05,
+                "jaccard": 0.9943820224719101
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.024465640758313107,
+            "maximum_abs_m": 0.6516900296385975,
+            "relative_l2": 0.19750308386635596,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 8485,
+                "mismatch_fraction": 0.14310772292590782,
+                "jaccard": 0.5376021798365123
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 1044,
+                "mismatch_fraction": 0.017608068678214232,
+                "jaccard": 0.7189014539579968
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 494,
+                "mismatch_fraction": 0.008331787286434703,
+                "jaccard": 0.7858690940615518
+              }
+            ]
+          }
+        },
+        "common_intervals": 4320,
+        "common_hydrograph_nrmse": [
+          0.021705786669920287,
+          0.020064036324771422,
+          0.018560815208469788
+        ]
+      },
+      "hancock": {
+        "case": "orton",
+        "archived_id": "Orton Bradley release v0.1.0",
+        "cells": 59291,
+        "end_s": 259200,
+        "interval_s": 60,
+        "model_loading_s": 0.005947722005657852,
+        "runtime_s": 110.65930797699548,
+        "hydraulic_s": 109.21712924764142,
+        "steps": 483374,
+        "owned_bytes": 26663507,
+        "peak_pool_bytes": 471119264,
+        "peak_m3s": [
+          77.02949360874142,
+          155.01127749222022,
+          172.13216231836122
+        ],
+        "peak_bin_end_s": [
+          87000,
+          87420,
+          87960
+        ],
+        "volume_m3": [
+          528028.3752506567,
+          1325789.5398232134,
+          1633867.2838393822
+        ],
+        "balance": {
+          "rain": 3809237.011833892,
+          "infiltration": 2136361.637060289,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 1633867.2838393822,
+          "storage": 39008.09093421835,
+          "residual": 2.815795596688986e-09
+        },
+        "extent_final": [
+          179,
+          164,
+          138
+        ],
+        "extent_max": [
+          34726,
+          2756,
+          1905
+        ],
+        "schedule": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 297,
+          "total_tiles": 497,
+          "evaluated_cells": 37000,
+          "scheduling_bytes": 7956
+        },
+        "storage_m3": 39008.09093421835,
+        "maximum_extent_cells": [
+          8178,
+          2756,
+          1905
+        ],
+        "maximum_extent_km2": [
+          3.2712,
+          1.1024,
+          0.762
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.002992792328016248,
+            "maximum_abs_m": 0.5149583169246473,
+            "relative_l2": 0.06253504239587739,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 1.6865966166871868e-05,
+                "jaccard": 0.9944444444444445
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 1.6865966166871868e-05,
+                "jaccard": 0.9943820224719101
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 1.6865966166871868e-05,
+                "jaccard": 0.9939393939393939
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.008886609757669582,
+            "maximum_abs_m": 0.5149262538502971,
+            "relative_l2": 0.07173868240749924,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 2671,
+                "mismatch_fraction": 0.045048995631714765,
+                "jaccard": 0.7487536450004704
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 222,
+                "mismatch_fraction": 0.003744244489045555,
+                "jaccard": 0.9237899073120495
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 134,
+                "mismatch_fraction": 0.0022600394663608303,
+                "jaccard": 0.9324937027707808
+              }
+            ]
+          }
+        },
+        "common_intervals": 4320,
+        "common_hydrograph_nrmse": [
+          0.004254245335831584,
+          0.004314010851944871,
+          0.00400718286605568
+        ]
+      },
+      "envelope": {
+        "case": "orton",
+        "run_constructor": "EnvelopeFV1",
+        "archived_id": "Orton Bradley HIRDS archive",
+        "end_s": 259200,
+        "cells": 59291,
+        "runtime_s": 71.56258141802391,
+        "loading_s": 0.005904700024984777,
+        "loop_s": 70.13556887037703,
+        "steps": 429025,
+        "initial_m3": 0.0,
+        "peak_m3s": [
+          75.32481091610049,
+          151.42828593914746,
+          169.54292116174668
+        ],
+        "peak_end_s": [
+          87060,
+          87540,
+          88020
+        ],
+        "gauge_volumes_m3": [
+          526689.2060143597,
+          1322939.264056625,
+          1630755.9701578005
+        ],
+        "maximum_extent_cells": [
+          10412,
+          2848,
+          1932
+        ],
+        "balance": {
+          "rain": 3809237.0118338317,
+          "infiltration": 2139285.421940744,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 1630755.9701578005,
+          "storage": 39195.619735282664,
+          "residual": 4.605681169778109e-09
+        },
+        "live_pool_bytes": 16419276,
+        "configuration": {
+          "solver_method": "fv1",
+          "nx": 211,
+          "ny": 281,
+          "dx": 20.0,
+          "dy": 20.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 1.0,
+          "minimum_dt": 1e-06,
+          "stage_boundary_momentum": "discharge_extrapolation",
+          "flux_scheme": "contact_hll",
+          "bed_reconstruction": "limited_linear",
+          "cfl_depth_bound": "trace_envelope"
+        },
+        "storage_m3": 39195.619735282664,
+        "maximum_extent_km2": [
+          4.1648,
+          1.1392,
+          0.7728
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 5.591667423752056e-07,
+            "maximum_abs_m": 9.818703172592702e-05,
+            "relative_l2": 1.1683909910306444e-05,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.00014183302701057862,
+            "maximum_abs_m": 0.010028076167180267,
+            "relative_l2": 0.0011449714522261663,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 1.6865966166871868e-05,
+                "jaccard": 0.999903966196101
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 1.6865966166871868e-05,
+                "jaccard": 0.9994824016563147
+              }
+            ]
+          }
+        },
+        "common_intervals": 4320,
+        "common_hydrograph_nrmse": [
+          5.599661756536792e-05,
+          4.250517354657425e-05,
+          8.085920790217641e-05
+        ]
+      },
+      "hancock_fp64": {
+        "case": "orton",
+        "archived_id": "Orton Bradley release v0.1.0",
+        "cells": 59291,
+        "end_s": 259200,
+        "interval_s": 60,
+        "model_loading_s": 0.008088643997325562,
+        "runtime_s": 118.75550666599884,
+        "hydraulic_s": 117.29212319815997,
+        "steps": 483383,
+        "owned_bytes": 26663507,
+        "peak_pool_bytes": 26680939,
+        "peak_m3s": [
+          77.02712536529094,
+          154.83928308692217,
+          172.18749485029062
+        ],
+        "peak_bin_end_s": [
+          87000,
+          87420,
+          87960
+        ],
+        "volume_m3": [
+          528035.7125461396,
+          1325775.8838604793,
+          1633827.6265973158
+        ],
+        "balance": {
+          "rain": 3809237.0118336272,
+          "infiltration": 2136401.612065378,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 1633827.6265973158,
+          "storage": 39007.77317094475,
+          "residual": -1.1386873666197062e-08
+        },
+        "extent_final": [
+          179,
+          164,
+          138
+        ],
+        "extent_max": [
+          34729,
+          2756,
+          1906
+        ],
+        "schedule": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 297,
+          "total_tiles": 497,
+          "evaluated_cells": 37000,
+          "scheduling_bytes": 7956
+        },
+        "storage_m3": 39007.77317094475,
+        "maximum_extent_cells": [
+          8177,
+          2756,
+          1906
+        ],
+        "maximum_extent_km2": [
+          3.2708,
+          1.1024,
+          0.7624
+        ]
+      },
+      "hancock_hll": {
+        "case": "orton",
+        "run_constructor": "WetHancock",
+        "archived_id": "Orton Bradley HIRDS archive",
+        "end_s": 259200,
+        "cells": 59291,
+        "runtime_s": 112.12666380699375,
+        "loading_s": 0.006319423991953954,
+        "loop_s": 110.67831464234041,
+        "steps": 483381,
+        "initial_m3": 0.0,
+        "peak_m3s": [
+          77.02551489448767,
+          155.0487479535339,
+          172.23549310740393
+        ],
+        "peak_end_s": [
+          87000,
+          87420,
+          87960
+        ],
+        "gauge_volumes_m3": [
+          528036.7188471584,
+          1325732.1422759995,
+          1633809.1700172857
+        ],
+        "maximum_extent_cells": [
+          8176,
+          2756,
+          1906
+        ],
+        "balance": {
+          "rain": 3809237.0118337423,
+          "infiltration": 2136419.8702008636,
+          "boundary_inflow": 0.0,
+          "boundary_outflow": 1633809.1700172857,
+          "storage": 39007.97161558246,
+          "residual": 1.04919308796525e-08
+        },
+        "live_pool_bytes": 26680923,
+        "configuration": {
+          "solver_method": "fv1_hancock",
+          "nx": 211,
+          "ny": 281,
+          "dx": 20.0,
+          "dy": 20.0,
+          "gravity": 9.80665,
+          "dry_depth": 0.0001,
+          "cfl": 0.4,
+          "maximum_dt": 1.0,
+          "minimum_dt": 1e-06,
+          "stage_boundary_momentum": "discharge_extrapolation",
+          "flux_scheme": "contact_hll",
+          "method": "fv1_hancock",
+          "limiter": "adaptive",
+          "reconstruction": "muscl_ordered_bed_velocity_v2",
+          "integration": "unsplit_hancock_strang_drag",
+          "stage_forcing": {
+            "x": null,
+            "y": null
+          },
+          "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
+          "free_boundary_reconstruction": "one_sided",
+          "manning_precision": "fp32_power",
+          "flux_precision": "fp32_wet"
+        },
+        "storage_m3": 39007.97161558246,
+        "maximum_extent_km2": [
+          3.2704,
+          1.1024,
+          0.7624
+        ],
+        "comparison_to_corrected": {
+          "depth": {
+            "rmse_m": 0.0029926445764920885,
+            "maximum_abs_m": 0.5149787342537835,
+            "relative_l2": 0.06253195509585296,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 1.6865966166871868e-05,
+                "jaccard": 0.9944444444444445
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 1.6865966166871868e-05,
+                "jaccard": 0.9943820224719101
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 1.6865966166871868e-05,
+                "jaccard": 0.9939393939393939
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.008876667896919143,
+            "maximum_abs_m": 0.5149449610329443,
+            "relative_l2": 0.07165842503034821,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 2673,
+                "mismatch_fraction": 0.045082727564048505,
+                "jaccard": 0.7485655159439375
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 224,
+                "mismatch_fraction": 0.003777976421379299,
+                "jaccard": 0.9231297185998627
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 135,
+                "mismatch_fraction": 0.0022769054325277025,
+                "jaccard": 0.93202416918429
+              }
+            ]
+          }
+        },
+        "common_intervals": 4320,
+        "common_hydrograph_nrmse": [
+          0.004251023050875556,
+          0.0043114409356735765,
+          0.004007341806909268
+        ],
+        "comparison_to_fp64": {
+          "depth": {
+            "rmse_m": 1.010558481559705e-06,
+            "maximum_abs_m": 0.00012240919187589405,
+            "relative_l2": 2.109434604765926e-05,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.0001747802078344186,
+            "maximum_abs_m": 0.013607647455249339,
+            "relative_l2": 0.0014041899517879292,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 3,
+                "mismatch_fraction": 5.059789850061561e-05,
+                "jaccard": 0.9996331621423331
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "common_intervals": 4320,
+          "common_hydrograph_nrmse": [
+            0.00018336932549331878,
+            0.00017025361626148565,
+            9.565595644384424e-05
+          ]
+        },
+        "comparison_to_manning_fp32": {
+          "depth": {
+            "rmse_m": 7.601850126797394e-07,
+            "maximum_abs_m": 9.525144807726038e-05,
+            "relative_l2": 1.5867995413013337e-05,
+            "wet": [
+              {
+                "threshold_m": 0.001,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 0,
+                "mismatch_fraction": 0.0,
+                "jaccard": 1.0
+              }
+            ]
+          },
+          "maximum": {
+            "rmse_m": 0.00014889007758366602,
+            "maximum_abs_m": 0.013040984737405281,
+            "relative_l2": 0.0011958831584915144,
+            "wet": [
+              {
+                "threshold_m": 0.01,
+                "mismatch_cells": 4,
+                "mismatch_fraction": 6.746386466748747e-05,
+                "jaccard": 0.9995109426580266
+              },
+              {
+                "threshold_m": 0.05,
+                "mismatch_cells": 2,
+                "mismatch_fraction": 3.3731932333743736e-05,
+                "jaccard": 0.9992745738121146
+              },
+              {
+                "threshold_m": 0.1,
+                "mismatch_cells": 1,
+                "mismatch_fraction": 1.6865966166871868e-05,
+                "jaccard": 0.9994753410283316
+              }
+            ]
+          },
+          "common_intervals": 4320,
+          "common_hydrograph_nrmse": [
+            0.00015091949643529647,
+            8.071143807991994e-05,
+            8.220282183485376e-05
+          ]
+        }
+      }
+    }
+  },
+  "independent_validation_seconds": 1.7991929069976322,
+  "hardware": {
+    "gpu": "RTX 4070 Ti SUPER",
+    "driver": "595.99.02",
+    "python": "3.14.7",
+    "warp": "1.17.0",
+    "memory_units": "MiB (binary)"
+  },
+  "timing_scope": "New event runtime_s starts with prepared input loading, includes model setup, CUDA graph, solve and gauge samples, and ends with state, event maximum and water ledger return. Synthetic historical FV1 hydraulic_s is solver time only. Archived Hancock plain timings comprise a 16 h prefix and a separately loaded 36 h continuation. GPU profiles time one 600 s replay, with a separate 24-step trace.",
+  "preparation_seconds": {
+    "orton_20m": 0.46,
+    "synthetic": "reused prepared archive"
+  },
+  "reference_gate": "validation/ACCEPTANCE.md, with event maximum masks checked at 0.01, 0.05 and 0.1 m",
+  "same_formulation_gates": {
+    "dry": {
+      "fv1_envelope": {
+        "depth": true,
+        "maximum": true,
+        "wet": true,
+        "hydrograph": true,
+        "export": true,
+        "storage": true,
+        "ledger": true
+      },
+      "hancock_wet_faces": {
+        "depth": true,
+        "maximum": true,
+        "wet": true,
+        "hydrograph": true,
+        "export": true,
+        "storage": true,
+        "ledger": true
+      }
+    },
+    "wet": {
+      "fv1_envelope": {
+        "depth": true,
+        "maximum": true,
+        "wet": true,
+        "hydrograph": true,
+        "export": true,
+        "storage": true,
+        "ledger": true
+      },
+      "hancock_wet_faces": {
+        "depth": true,
+        "maximum": true,
+        "wet": true,
+        "hydrograph": true,
+        "export": true,
+        "storage": true,
+        "ledger": true
+      }
+    },
+    "incised": {
+      "fv1_envelope": {
+        "depth": true,
+        "maximum": true,
+        "wet": true,
+        "hydrograph": true,
+        "export": true,
+        "storage": true,
+        "ledger": true
+      },
+      "hancock_wet_faces": {
+        "depth": true,
+        "maximum": true,
+        "wet": true,
+        "hydrograph": true,
+        "export": true,
+        "storage": true,
+        "ledger": true
+      }
+    },
+    "ponding": {
+      "fv1_envelope": {
+        "depth": true,
+        "maximum": true,
+        "wet": true,
+        "hydrograph": true,
+        "export": true,
+        "storage": true,
+        "ledger": true
+      },
+      "hancock_wet_faces": {
+        "depth": true,
+        "maximum": true,
+        "wet": true,
+        "hydrograph": true,
+        "export": true,
+        "storage": true,
+        "ledger": true
+      }
+    },
+    "orton": {
+      "fv1_envelope": {
+        "depth": true,
+        "maximum": true,
+        "wet": true,
+        "hydrograph": true,
+        "export": true,
+        "storage": true,
+        "ledger": true
+      },
+      "hancock_wet_faces": {
+        "depth": true,
+        "maximum": true,
+        "wet": true,
+        "hydrograph": true,
+        "export": true,
+        "storage": true,
+        "ledger": true
+      }
+    }
+  },
+  "profiles": {
+    "combined": [
+      {
+        "variant": "combined",
+        "case": "dry",
+        "selection": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "wet_fraction": 0.1671590805053711,
+        "seconds": 0.1752338699880056,
+        "accepted_steps": 222,
+        "graph": true,
+        "dt_min": 2.1426330223257537,
+        "residual_m3": -4.656612873077393e-10,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 471119232,
+        "pool_peak_bytes": 471119248,
+        "checksum": "ce48b6d18ea9b1d5911f10319cd1d684d73fa524a4ab836c0dbe64f1bafedad6",
+        "kernels_us": {
+          "begin_step": 5.602666564906638,
+          "predictor": 3.2853333686944097,
+          "mark_trial_blocks": 94.7760014484326,
+          "compact_trial": 4.462666615533332,
+          "split_sources": 182.98266890148312,
+          "mark_compressive_stencils": 11.914666974917056,
+          "slopes_predict": 186.7253339538972,
+          "faces": 150.43733796725672,
+          "donor_budget": 32.08533301949501,
+          "limit_faces": 28.32399972248823,
+          "euler": 42.21066615233819,
+          "validate_trial": 3.404000046430156,
+          "accept_faces": 52.03866593850157,
+          "commit_tiles": 3.6853333294857284,
+          "finish": 5.315999946712207
+        },
+        "depth_rmse_m": 1.721149661439233e-09,
+        "depth_max_error_m": 1.2701755737852397e-06,
+        "unit_discharge_max_error_m2_s": 4.0065020395703725e-09,
+        "exact_state_match": false
+      },
+      {
+        "variant": "combined",
+        "case": "wet",
+        "selection": {
+          "execution": "dense_uniform",
+          "storage": "dense",
+          "scheduling_bytes": 0,
+          "scheduled_indices": [
+            0,
+            0,
+            0
+          ]
+        },
+        "wet_fraction": 0.8096551895141602,
+        "seconds": 1.5248915329866577,
+        "accepted_steps": 511,
+        "graph": true,
+        "dt_min": 0.15688293445418822,
+        "residual_m3": 1.0710209608078003e-08,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 470983532,
+        "pool_peak_bytes": 471119248,
+        "checksum": "e3ba704c59d396d300dfefd55d03077f471faa15f3ef1aed6fd47af5f54283ae",
+        "kernels_us": {
+          "begin_step": 5.69066657529523,
+          "predictor": 3.1920000813746214,
+          "split_sources": 688.5880008339884,
+          "mark_compressive_stencils": 58.67866783713299,
+          "slopes_predict": 683.0133423209192,
+          "faces": 648.892001559337,
+          "donor_budget": 153.9560028662284,
+          "limit_faces": 127.50400230288508,
+          "euler": 426.32533113161713,
+          "validate_trial": 3.484000015305355,
+          "accept_faces": 214.01466491321733,
+          "finish": 5.534666706807912
+        },
+        "depth_rmse_m": 1.0670521541481126e-10,
+        "depth_max_error_m": 1.3039599469633067e-09,
+        "unit_discharge_max_error_m2_s": 1.050363344912153e-09,
+        "exact_state_match": false
+      }
+    ],
+    "current": [
+      {
+        "variant": "current",
+        "case": "dry",
+        "selection": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "wet_fraction": 0.1671590805053711,
+        "seconds": 0.18911954498616979,
+        "accepted_steps": 222,
+        "graph": true,
+        "dt_min": 2.14206131586252,
+        "residual_m3": 0.0,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 471119232,
+        "pool_peak_bytes": 471119248,
+        "checksum": "d1658c14a759d2dd95a1f9dd94a8170393029abfea11cb968fb1dafe87f6cc24",
+        "kernels_us": {
+          "begin_step": 5.579999919670324,
+          "predictor": 3.2493333662084,
+          "mark_trial_blocks": 94.18400128682455,
+          "compact_trial": 4.513333279949923,
+          "split_sources": 183.02000189820922,
+          "mark_compressive_stencils": 11.790666923237346,
+          "slopes_predict": 215.460001801451,
+          "faces": 210.89066378772267,
+          "donor_budget": 32.18399981657664,
+          "limit_faces": 28.6239996397247,
+          "euler": 42.26799961179495,
+          "validate_trial": 3.5186667131104823,
+          "accept_faces": 51.87066597864034,
+          "commit_tiles": 4.125333284415926,
+          "finish": 5.402666652419915
+        },
+        "depth_rmse_m": 0.0,
+        "depth_max_error_m": 0.0,
+        "unit_discharge_max_error_m2_s": 0.0,
+        "exact_state_match": true
+      },
+      {
+        "variant": "current",
+        "case": "wet",
+        "selection": {
+          "execution": "dense_uniform",
+          "storage": "dense",
+          "scheduling_bytes": 0,
+          "scheduled_indices": [
+            0,
+            0,
+            0
+          ]
+        },
+        "wet_fraction": 0.8096551895141602,
+        "seconds": 1.7971359210205264,
+        "accepted_steps": 511,
+        "graph": true,
+        "dt_min": 0.15688290648540715,
+        "residual_m3": -1.862645149230957e-09,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 470983532,
+        "pool_peak_bytes": 471119248,
+        "checksum": "f52091d8c93f773a482fc5ea06118a70b476240e2b6de2d907c0ab4faf041ba2",
+        "kernels_us": {
+          "begin_step": 5.757333264530948,
+          "predictor": 3.334666699326288,
+          "split_sources": 689.2106706897416,
+          "mark_compressive_stencils": 58.794667944312074,
+          "slopes_predict": 887.5613361597061,
+          "faces": 973.3013349274795,
+          "donor_budget": 154.04000319540498,
+          "limit_faces": 128.86533591275418,
+          "euler": 426.92266777157795,
+          "validate_trial": 3.4333333799925945,
+          "accept_faces": 214.9786651134492,
+          "finish": 5.650666736376783
+        },
+        "depth_rmse_m": 0.0,
+        "depth_max_error_m": 0.0,
+        "unit_discharge_max_error_m2_s": 0.0,
+        "exact_state_match": true
+      }
+    ],
+    "default_check": [
+      {
+        "variant": "default_check",
+        "case": "dry",
+        "selection": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "wet_fraction": 0.1671590805053711,
+        "seconds": 0.18818692499189638,
+        "accepted_steps": 222,
+        "graph": true,
+        "dt_min": 2.14206131586252,
+        "residual_m3": 0.0,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 471119232,
+        "pool_peak_bytes": 471119248,
+        "checksum": "d1658c14a759d2dd95a1f9dd94a8170393029abfea11cb968fb1dafe87f6cc24",
+        "kernels_us": {
+          "begin_step": 5.674666589281211,
+          "predictor": 3.2253333968886486,
+          "mark_trial_blocks": 94.396001038452,
+          "compact_trial": 4.561333257394532,
+          "split_sources": 183.49600179741773,
+          "mark_compressive_stencils": 12.006667015763623,
+          "slopes_predict": 215.52533532182372,
+          "faces": 206.22666211177918,
+          "donor_budget": 32.277333084493876,
+          "limit_faces": 28.586666332557805,
+          "euler": 42.33999953915676,
+          "validate_trial": 3.2280000644580777,
+          "accept_faces": 51.971999462693965,
+          "commit_tiles": 4.071999981533736,
+          "finish": 5.403999995905907
+        },
+        "depth_rmse_m": 0.0,
+        "depth_max_error_m": 0.0,
+        "unit_discharge_max_error_m2_s": 0.0,
+        "exact_state_match": true
+      },
+      {
+        "variant": "default_check",
+        "case": "wet",
+        "selection": {
+          "execution": "dense_uniform",
+          "storage": "dense",
+          "scheduling_bytes": 0,
+          "scheduled_indices": [
+            0,
+            0,
+            0
+          ]
+        },
+        "wet_fraction": 0.8096551895141602,
+        "seconds": 1.782861807005247,
+        "accepted_steps": 511,
+        "graph": true,
+        "dt_min": 0.15688290648540715,
+        "residual_m3": -1.862645149230957e-09,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 470983532,
+        "pool_peak_bytes": 471119248,
+        "checksum": "f52091d8c93f773a482fc5ea06118a70b476240e2b6de2d907c0ab4faf041ba2",
+        "kernels_us": {
+          "begin_step": 5.679999866212409,
+          "predictor": 3.2720000599510968,
+          "split_sources": 689.4733384251595,
+          "mark_compressive_stencils": 58.03066771477459,
+          "slopes_predict": 887.7506653467815,
+          "faces": 946.9346677263576,
+          "donor_budget": 154.29466776549813,
+          "limit_faces": 127.52666867648564,
+          "euler": 426.84933419028914,
+          "validate_trial": 3.3920000617702812,
+          "accept_faces": 214.59333195040634,
+          "finish": 5.512000022766491
+        },
+        "depth_rmse_m": 0.0,
+        "depth_max_error_m": 0.0,
+        "unit_discharge_max_error_m2_s": 0.0,
+        "exact_state_match": true
+      }
+    ],
+    "dry_source": [
+      {
+        "variant": "dry_source",
+        "case": "dry",
+        "selection": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "wet_fraction": 0.1671590805053711,
+        "seconds": 0.19667631198535673,
+        "accepted_steps": 222,
+        "graph": true,
+        "dt_min": 2.14206131586252,
+        "residual_m3": 0.0,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 471119232,
+        "pool_peak_bytes": 471119248,
+        "checksum": "d1658c14a759d2dd95a1f9dd94a8170393029abfea11cb968fb1dafe87f6cc24",
+        "kernels_us": {
+          "begin_step": 5.807999948350092,
+          "predictor": 3.3506667144441358,
+          "mark_trial_blocks": 94.26000124464433,
+          "compact_trial": 4.6479999242971335,
+          "split_sources": 188.97999885181582,
+          "mark_compressive_stencils": 12.424000306054952,
+          "slopes_predict": 225.8946641037862,
+          "faces": 221.49866757293552,
+          "donor_budget": 33.59466682498654,
+          "limit_faces": 29.88133327259373,
+          "euler": 44.48000015690923,
+          "validate_trial": 3.426666711069023,
+          "accept_faces": 52.622665961583486,
+          "commit_tiles": 3.979999989193554,
+          "finish": 5.545333377085626
+        },
+        "depth_rmse_m": 0.0,
+        "depth_max_error_m": 0.0,
+        "unit_discharge_max_error_m2_s": 0.0,
+        "exact_state_match": true
+      },
+      {
+        "variant": "dry_source",
+        "case": "wet",
+        "selection": {
+          "execution": "dense_uniform",
+          "storage": "dense",
+          "scheduling_bytes": 0,
+          "scheduled_indices": [
+            0,
+            0,
+            0
+          ]
+        },
+        "wet_fraction": 0.8096551895141602,
+        "seconds": 1.7876845189894084,
+        "accepted_steps": 511,
+        "graph": true,
+        "dt_min": 0.15688290648540715,
+        "residual_m3": -1.862645149230957e-09,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 470983532,
+        "pool_peak_bytes": 471119248,
+        "checksum": "f52091d8c93f773a482fc5ea06118a70b476240e2b6de2d907c0ab4faf041ba2",
+        "kernels_us": {
+          "begin_step": 5.547999928239734,
+          "predictor": 3.205333380416657,
+          "split_sources": 673.7279954055946,
+          "mark_compressive_stencils": 57.80933409308393,
+          "slopes_predict": 887.0866745710373,
+          "faces": 972.9959964752198,
+          "donor_budget": 153.68933727343878,
+          "limit_faces": 128.34533567850792,
+          "euler": 426.00399752457935,
+          "validate_trial": 3.2613333993746596,
+          "accept_faces": 215.17733205109846,
+          "finish": 5.785333438931655
+        },
+        "depth_rmse_m": 0.0,
+        "depth_max_error_m": 0.0,
+        "unit_discharge_max_error_m2_s": 0.0,
+        "exact_state_match": true
+      }
+    ],
+    "guarded_hll": [
+      {
+        "variant": "guarded_hll",
+        "case": "dry",
+        "selection": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "wet_fraction": 0.1671590805053711,
+        "seconds": 0.18225305699161254,
+        "accepted_steps": 222,
+        "graph": true,
+        "dt_min": 2.1426332525952603,
+        "residual_m3": -4.656612873077393e-10,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 471119232,
+        "pool_peak_bytes": 471119248,
+        "checksum": "d6479b2162e9eccc7d63877e479ed09dd1f103aba3707d547184c81999503dfb",
+        "kernels_us": {
+          "begin_step": 5.537333199754359,
+          "predictor": 3.2853333395905793,
+          "mark_trial_blocks": 94.66533518085879,
+          "compact_trial": 4.498666598616788,
+          "split_sources": 182.60400183498857,
+          "mark_compressive_stencils": 11.745333593959613,
+          "slopes_predict": 215.1520016292731,
+          "faces": 150.64667165279388,
+          "donor_budget": 32.22399981071552,
+          "limit_faces": 28.381333026724562,
+          "euler": 42.19733271747828,
+          "validate_trial": 3.1693334167357543,
+          "accept_faces": 51.95199915518365,
+          "commit_tiles": 3.769333348221456,
+          "finish": 5.40933331164221
+        },
+        "depth_rmse_m": 1.7211518421991746e-09,
+        "depth_max_error_m": 1.2701754370325158e-06,
+        "unit_discharge_max_error_m2_s": 4.006290158595097e-09,
+        "exact_state_match": false
+      },
+      {
+        "variant": "guarded_hll",
+        "case": "wet",
+        "selection": {
+          "execution": "dense_uniform",
+          "storage": "dense",
+          "scheduling_bytes": 0,
+          "scheduled_indices": [
+            0,
+            0,
+            0
+          ]
+        },
+        "wet_fraction": 0.8096551895141602,
+        "seconds": 1.629163798992522,
+        "accepted_steps": 511,
+        "graph": true,
+        "dt_min": 0.15688272107945522,
+        "residual_m3": 2.7939677238464355e-09,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 470983532,
+        "pool_peak_bytes": 471119248,
+        "checksum": "286a3e174548aa24b05b78eafac405d2fb5007a3fdcc4bfa0fc2e303ee89ed22",
+        "kernels_us": {
+          "begin_step": 5.663999919003497,
+          "predictor": 3.2586667124026762,
+          "split_sources": 688.8773366808892,
+          "mark_compressive_stencils": 58.384000944594526,
+          "slopes_predict": 886.3440031806628,
+          "faces": 649.6066711843014,
+          "donor_budget": 154.17466685175896,
+          "limit_faces": 127.6466688141227,
+          "euler": 426.45333210627246,
+          "validate_trial": 3.368000053645423,
+          "accept_faces": 214.12266480426004,
+          "finish": 5.594666717418781
+        },
+        "depth_rmse_m": 1.0811259292438248e-10,
+        "depth_max_error_m": 1.3271532275926923e-09,
+        "unit_discharge_max_error_m2_s": 1.039010059412926e-09,
+        "exact_state_match": false
+      }
+    ],
+    "hll32": [
+      {
+        "variant": "hll32",
+        "case": "dry",
+        "selection": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "wet_fraction": 0.1671590805053711,
+        "seconds": 0.18105118701350875,
+        "accepted_steps": 222,
+        "graph": true,
+        "dt_min": 2.142632793656958,
+        "residual_m3": -3.4924596548080444e-10,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 471119232,
+        "pool_peak_bytes": 471119248,
+        "checksum": "7b551cb2a869c00b06bb71e909d806c03ddb84bcfb26c0f64519e24045ef3e6c",
+        "kernels_us": {
+          "begin_step": 5.758666646822046,
+          "predictor": 3.35600003018044,
+          "mark_trial_blocks": 94.52800173312426,
+          "compact_trial": 4.74133325042203,
+          "split_sources": 191.33599816511074,
+          "mark_compressive_stencils": 12.353333566958705,
+          "slopes_predict": 226.10266568760076,
+          "faces": 149.4440045207739,
+          "donor_budget": 33.506666931013264,
+          "limit_faces": 29.66399983658146,
+          "euler": 44.426666727910444,
+          "validate_trial": 3.5240000288467854,
+          "accept_faces": 52.81066607373458,
+          "commit_tiles": 3.9946666608254113,
+          "finish": 5.357333323142181
+        },
+        "depth_rmse_m": 1.7211539811456199e-09,
+        "depth_max_error_m": 1.2701757224483853e-06,
+        "unit_discharge_max_error_m2_s": 4.006680992275349e-09,
+        "exact_state_match": false
+      },
+      {
+        "variant": "hll32",
+        "case": "wet",
+        "selection": {
+          "execution": "dense_uniform",
+          "storage": "dense",
+          "scheduling_bytes": 0,
+          "scheduled_indices": [
+            0,
+            0,
+            0
+          ]
+        },
+        "wet_fraction": 0.8096551895141602,
+        "seconds": 1.6084150709793903,
+        "accepted_steps": 511,
+        "graph": true,
+        "dt_min": 0.15688282040355261,
+        "residual_m3": -4.656612873077393e-10,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 470983532,
+        "pool_peak_bytes": 471119248,
+        "checksum": "1458070f4c64a1fbbff8d2e044eaceff2260ebea379028b68b85618399a98526",
+        "kernels_us": {
+          "begin_step": 5.725333253697804,
+          "predictor": 3.1720000746039063,
+          "split_sources": 688.0599968135357,
+          "mark_compressive_stencils": 58.34400095045565,
+          "slopes_predict": 886.7093448837597,
+          "faces": 609.7306671241918,
+          "donor_budget": 153.72800392409167,
+          "limit_faces": 128.28133596728247,
+          "euler": 426.13466208179796,
+          "validate_trial": 3.409333381569014,
+          "accept_faces": 215.0466653207939,
+          "finish": 5.6213333931130665
+        },
+        "depth_rmse_m": 8.073839271880553e-11,
+        "depth_max_error_m": 9.086795413337789e-10,
+        "unit_discharge_max_error_m2_s": 1.398175358477416e-09,
+        "exact_state_match": false
+      }
+    ],
+    "norm32": [
+      {
+        "variant": "norm32",
+        "case": "dry",
+        "selection": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "wet_fraction": 0.1671590805053711,
+        "seconds": 0.19655049298307858,
+        "accepted_steps": 222,
+        "graph": true,
+        "dt_min": 2.14206130283128,
+        "residual_m3": 1.7462298274040222e-10,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 471119232,
+        "pool_peak_bytes": 471119248,
+        "checksum": "734beea60f897643696117c47692a5e3355bca954d88b4d1dc56d77585191c94",
+        "kernels_us": {
+          "begin_step": 5.602666584309191,
+          "predictor": 3.284000015507142,
+          "mark_trial_blocks": 94.08800179759663,
+          "compact_trial": 4.650666591866563,
+          "split_sources": 184.90933440625656,
+          "mark_compressive_stencils": 12.240000185556713,
+          "slopes_predict": 222.75733202695844,
+          "faces": 217.16266591101902,
+          "donor_budget": 33.10399999221166,
+          "limit_faces": 29.410666669718932,
+          "euler": 43.46399987116456,
+          "validate_trial": 3.5880000408117976,
+          "accept_faces": 52.64666598911089,
+          "commit_tiles": 4.026666632853448,
+          "finish": 5.283999935879062
+        },
+        "depth_rmse_m": 1.1644674426849615e-12,
+        "depth_max_error_m": 2.2476201455567946e-11,
+        "unit_discharge_max_error_m2_s": 3.0856124729958245e-11,
+        "exact_state_match": false
+      },
+      {
+        "variant": "norm32",
+        "case": "wet",
+        "selection": {
+          "execution": "dense_uniform",
+          "storage": "dense",
+          "scheduling_bytes": 0,
+          "scheduled_indices": [
+            0,
+            0,
+            0
+          ]
+        },
+        "wet_fraction": 0.8096551895141602,
+        "seconds": 1.7892940619785804,
+        "accepted_steps": 511,
+        "graph": true,
+        "dt_min": 0.1568829176321742,
+        "residual_m3": 1.3969838619232178e-09,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 470983532,
+        "pool_peak_bytes": 471119248,
+        "checksum": "069ee5c0a75eb91c24b4164ce9fa1e6fa4c83927997b61bcb5fa5302fa5f4997",
+        "kernels_us": {
+          "begin_step": 5.755999940447508,
+          "predictor": 3.269333392381668,
+          "split_sources": 675.916007409493,
+          "mark_compressive_stencils": 58.75200095276036,
+          "slopes_predict": 886.7079988121988,
+          "faces": 972.1266639729341,
+          "donor_budget": 153.7426703919967,
+          "limit_faces": 128.76533592740697,
+          "euler": 426.78266639510787,
+          "validate_trial": 3.5320000315550715,
+          "accept_faces": 214.8426650092007,
+          "finish": 5.652000079862773
+        },
+        "depth_rmse_m": 6.7409153560272185e-12,
+        "depth_max_error_m": 1.6955445381050538e-10,
+        "unit_discharge_max_error_m2_s": 9.924710532571712e-11,
+        "exact_state_match": false
+      }
+    ],
+    "predict32": [
+      {
+        "variant": "predict32",
+        "case": "dry",
+        "selection": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "wet_fraction": 0.1671590805053711,
+        "seconds": 0.19440051200217567,
+        "accepted_steps": 222,
+        "graph": true,
+        "dt_min": 2.142061315847968,
+        "residual_m3": 5.820766091346741e-11,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 471119232,
+        "pool_peak_bytes": 471119248,
+        "checksum": "e0c503ca369025ac6dde842eb0240ab356beda8af605cb1b48e427a818fb73f5",
+        "kernels_us": {
+          "begin_step": 5.593333257517467,
+          "predictor": 3.257333378617963,
+          "mark_trial_blocks": 94.1853349407514,
+          "compact_trial": 4.4279999371307595,
+          "split_sources": 182.80533608049146,
+          "mark_compressive_stencils": 12.048000314583383,
+          "slopes_predict": 205.1653315623601,
+          "faces": 210.86533057192972,
+          "donor_budget": 32.1746664121747,
+          "limit_faces": 28.646666323766123,
+          "euler": 42.185332936545215,
+          "validate_trial": 3.354666725499556,
+          "accept_faces": 51.946665703629485,
+          "commit_tiles": 4.091999988304451,
+          "finish": 5.502666695974767
+        },
+        "depth_rmse_m": 2.947803475334777e-14,
+        "depth_max_error_m": 7.811130214863127e-12,
+        "unit_discharge_max_error_m2_s": 1.2985913776589197e-11,
+        "exact_state_match": false
+      },
+      {
+        "variant": "predict32",
+        "case": "wet",
+        "selection": {
+          "execution": "dense_uniform",
+          "storage": "dense",
+          "scheduling_bytes": 0,
+          "scheduled_indices": [
+            0,
+            0,
+            0
+          ]
+        },
+        "wet_fraction": 0.8096551895141602,
+        "seconds": 1.7349618430016562,
+        "accepted_steps": 511,
+        "graph": true,
+        "dt_min": 0.15688289776880993,
+        "residual_m3": 2.7939677238464355e-09,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 470983532,
+        "pool_peak_bytes": 471119248,
+        "checksum": "f3334a83560504e148000c7297f050d54d61acc0c2f659d43a59e795c17467c0",
+        "kernels_us": {
+          "begin_step": 5.695999968641749,
+          "predictor": 3.280000052958106,
+          "split_sources": 688.2826685905458,
+          "mark_compressive_stencils": 58.83733462542293,
+          "slopes_predict": 768.0120045940083,
+          "faces": 971.7760011553763,
+          "donor_budget": 153.94133639832336,
+          "limit_faces": 128.85466869920495,
+          "euler": 426.41066511472064,
+          "validate_trial": 3.4733333741314714,
+          "accept_faces": 214.9733320499461,
+          "finish": 5.516000014419358
+        },
+        "depth_rmse_m": 3.178647526123558e-13,
+        "depth_max_error_m": 3.4639846546724584e-11,
+        "unit_discharge_max_error_m2_s": 6.179635622660662e-11,
+        "exact_state_match": false
+      }
+    ],
+    "single_write": [
+      {
+        "variant": "single_write",
+        "case": "dry",
+        "selection": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "wet_fraction": 0.1671590805053711,
+        "seconds": 0.20012475401745178,
+        "accepted_steps": 222,
+        "graph": true,
+        "dt_min": 2.14206131586252,
+        "residual_m3": 0.0,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 471119232,
+        "pool_peak_bytes": 471119248,
+        "checksum": "d1658c14a759d2dd95a1f9dd94a8170393029abfea11cb968fb1dafe87f6cc24",
+        "kernels_us": {
+          "begin_step": 5.703999951947481,
+          "predictor": 3.2760000613052402,
+          "mark_trial_blocks": 94.39066766450803,
+          "compact_trial": 4.782666568644345,
+          "split_sources": 191.4279979343216,
+          "mark_compressive_stencils": 12.416000283944111,
+          "slopes_predict": 239.48800253371402,
+          "faces": 221.54400063057753,
+          "donor_budget": 33.424000100543104,
+          "limit_faces": 30.129333259537827,
+          "euler": 44.203999917954214,
+          "validate_trial": 3.5066667187493303,
+          "accept_faces": 52.785332702721185,
+          "commit_tiles": 3.9026666587839527,
+          "finish": 5.830666807014496
+        },
+        "depth_rmse_m": 0.0,
+        "depth_max_error_m": 0.0,
+        "unit_discharge_max_error_m2_s": 0.0,
+        "exact_state_match": true
+      },
+      {
+        "variant": "single_write",
+        "case": "wet",
+        "selection": {
+          "execution": "dense_uniform",
+          "storage": "dense",
+          "scheduling_bytes": 0,
+          "scheduled_indices": [
+            0,
+            0,
+            0
+          ]
+        },
+        "wet_fraction": 0.8096551895141602,
+        "seconds": 1.8423122169915587,
+        "accepted_steps": 511,
+        "graph": true,
+        "dt_min": 0.15688290648540715,
+        "residual_m3": -1.862645149230957e-09,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 470983532,
+        "pool_peak_bytes": 471119248,
+        "checksum": "f52091d8c93f773a482fc5ea06118a70b476240e2b6de2d907c0ab4faf041ba2",
+        "kernels_us": {
+          "begin_step": 5.906666590211294,
+          "predictor": 3.357333383367708,
+          "split_sources": 688.7799960871538,
+          "mark_compressive_stencils": 58.13066754490136,
+          "slopes_predict": 982.1840102473896,
+          "faces": 971.4013338088992,
+          "donor_budget": 153.66400219500068,
+          "limit_faces": 128.31066859265172,
+          "euler": 426.03866259256995,
+          "validate_trial": 3.5173333793257675,
+          "accept_faces": 214.9066654965283,
+          "finish": 5.536000069696456
+        },
+        "depth_rmse_m": 0.0,
+        "depth_max_error_m": 0.0,
+        "unit_discharge_max_error_m2_s": 0.0,
+        "exact_state_match": true
+      }
+    ],
+    "slope_scratch": [
+      {
+        "variant": "slope_scratch",
+        "case": "dry",
+        "selection": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "wet_fraction": 0.1671590805053711,
+        "seconds": 0.19893238201620989,
+        "accepted_steps": 222,
+        "graph": true,
+        "dt_min": 2.142061315847968,
+        "residual_m3": -1.1641532182693481e-10,
+        "owned_bytes": 454205960,
+        "pool_current_bytes": 454342016,
+        "pool_peak_bytes": 454342032,
+        "checksum": "07738705a2ab11c9ef849c78e8ad6a8c0160861ca5e8c6dd5c68d9cc797421b7",
+        "kernels_us": {
+          "begin_step": 5.846666618405531,
+          "predictor": 3.305333404568956,
+          "mark_trial_blocks": 94.69600146015487,
+          "compact_trial": 4.73599989588062,
+          "split_sources": 191.12533144652843,
+          "mark_compressive_stencils": 12.401333583208425,
+          "slopes_predict": 228.9919989804427,
+          "faces": 226.862668991089,
+          "donor_budget": 33.794666950901345,
+          "limit_faces": 29.890666521775234,
+          "euler": 44.18933360526959,
+          "validate_trial": 3.6760000123952827,
+          "accept_faces": 53.111999450872375,
+          "commit_tiles": 3.92933333447824,
+          "finish": 5.448000020502757
+        },
+        "depth_rmse_m": 2.403634498852072e-14,
+        "depth_max_error_m": 4.00349198237393e-12,
+        "unit_discharge_max_error_m2_s": 1.847628685247224e-11,
+        "exact_state_match": false
+      },
+      {
+        "variant": "slope_scratch",
+        "case": "wet",
+        "selection": {
+          "execution": "dense_uniform",
+          "storage": "dense",
+          "scheduling_bytes": 0,
+          "scheduled_indices": [
+            0,
+            0,
+            0
+          ]
+        },
+        "wet_fraction": 0.8096551895141602,
+        "seconds": 1.7998267110087909,
+        "accepted_steps": 511,
+        "graph": true,
+        "dt_min": 0.15688290504476754,
+        "residual_m3": -2.7939677238464355e-09,
+        "owned_bytes": 454205960,
+        "pool_current_bytes": 454206316,
+        "pool_peak_bytes": 454342032,
+        "checksum": "fa2bbd8aea1e99567ad4781cd7825262cd468b73a57a82c40b3ab4a3e4445ee4",
+        "kernels_us": {
+          "begin_step": 5.717333212184409,
+          "predictor": 3.328000020701439,
+          "split_sources": 688.3679988483589,
+          "mark_compressive_stencils": 59.030667723466934,
+          "slopes_predict": 897.9813307523729,
+          "faces": 996.085328360399,
+          "donor_budget": 156.25866378347075,
+          "limit_faces": 127.77466916789615,
+          "euler": 398.6986627181371,
+          "validate_trial": 3.4546667011454706,
+          "accept_faces": 214.65466512988021,
+          "finish": 5.724000123639901
+        },
+        "depth_rmse_m": 4.513024751667606e-13,
+        "depth_max_error_m": 3.846215013147969e-11,
+        "unit_discharge_max_error_m2_s": 5.835652967800531e-11,
+        "exact_state_match": false
+      }
+    ],
+    "velocity32": [
+      {
+        "variant": "velocity32",
+        "case": "dry",
+        "selection": {
+          "execution": "hancock_tiles",
+          "storage": "dense",
+          "work_tiles": 1752,
+          "total_tiles": 8481,
+          "evaluated_cells": 224256,
+          "scheduling_bytes": 135700
+        },
+        "wet_fraction": 0.1671590805053711,
+        "seconds": 0.1886027999862563,
+        "accepted_steps": 222,
+        "graph": true,
+        "dt_min": 2.142061310740246,
+        "residual_m3": -2.3283064365386963e-10,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 471119232,
+        "pool_peak_bytes": 471119248,
+        "checksum": "def1491616cc45ed582d82e09634435f2ecd3503e0b90aadb2c6002e4635e237",
+        "kernels_us": {
+          "begin_step": 5.641333234962077,
+          "predictor": 3.318666713312269,
+          "mark_trial_blocks": 94.18800131728253,
+          "compact_trial": 4.65199991595,
+          "split_sources": 183.07600232462082,
+          "mark_compressive_stencils": 11.897333587209387,
+          "slopes_predict": 194.80000063776967,
+          "faces": 210.90933059652656,
+          "donor_budget": 32.094666423896946,
+          "limit_faces": 28.479999785001088,
+          "euler": 42.29866620153189,
+          "validate_trial": 3.3253333919371175,
+          "accept_faces": 51.73066584393384,
+          "commit_tiles": 3.947999997762963,
+          "finish": 5.310666630975903
+        },
+        "depth_rmse_m": 1.6548094084067005e-12,
+        "depth_max_error_m": 8.436804727063318e-11,
+        "unit_discharge_max_error_m2_s": 2.7336519766579803e-11,
+        "exact_state_match": false
+      },
+      {
+        "variant": "velocity32",
+        "case": "wet",
+        "selection": {
+          "execution": "dense_uniform",
+          "storage": "dense",
+          "scheduling_bytes": 0,
+          "scheduled_indices": [
+            0,
+            0,
+            0
+          ]
+        },
+        "wet_fraction": 0.8096551895141602,
+        "seconds": 1.7509379730036017,
+        "accepted_steps": 511,
+        "graph": true,
+        "dt_min": 0.15688296493317466,
+        "residual_m3": 2.7939677238464355e-09,
+        "owned_bytes": 470983176,
+        "pool_current_bytes": 470983532,
+        "pool_peak_bytes": 471119248,
+        "checksum": "8cec6f8d4eb09002a83c17742aef8c4bd5fa7917e573446733aeca115e02b843",
+        "kernels_us": {
+          "begin_step": 5.6826665919894985,
+          "predictor": 3.2266667306733634,
+          "split_sources": 687.9533343017101,
+          "mark_compressive_stencils": 58.268000837415435,
+          "slopes_predict": 801.4280075828233,
+          "faces": 972.0119970540208,
+          "donor_budget": 153.69733671347302,
+          "limit_faces": 128.19866867115104,
+          "euler": 426.003996282816,
+          "validate_trial": 3.4853333684926233,
+          "accept_faces": 214.45733184615784,
+          "finish": 5.542666709516199
+        },
+        "depth_rmse_m": 9.04034902681315e-12,
+        "depth_max_error_m": 3.49774792463009e-10,
+        "unit_discharge_max_error_m2_s": 4.250278540576802e-10,
+        "exact_state_match": false
+      }
+    ]
+  },
+  "orton_local_maximum": {
+    "archived_point": [
+      145,
+      92
+    ],
+    "elevation_stencil_m": [
+      80.0199122428894,
+      81.11472272872925,
+      87.92528676986694
+    ],
+    "fp64_maximum_stencil_m": [
+      0.4343273751174067,
+      0.1627448259083515,
+      0.0031869974443329806
+    ],
+    "manning_fp32_maximum_stencil_m": [
+      0.4344708840119441,
+      0.1509421164513991,
+      0.003188412775200976
+    ],
+    "active": true,
+    "cells_over_1_mm": 156,
+    "threshold_m": [
+      0.01,
+      0.05,
+      0.1
+    ],
+    "manning_fp32_maximum_extent_crossings": [
+      5,
+      2,
+      1
+    ],
+    "wet_faces_maximum_at_archived_point_m": 0.16398310118880438,
+    "wet_faces_archived_point_change_m": 0.001238275280452894,
+    "wet_faces_worst_point": [
+      174,
+      85
+    ],
+    "wet_faces_worst_point_fp64_m": 2.130347371218614,
+    "wet_faces_worst_point_m": 2.1439550186738634,
+    "wet_faces_worst_point_change_m": 0.013607647455249339,
+    "archived_point_trace": {
+      "position": [
+        145,
+        92
+      ],
+      "results": {
+        "fp64": {
+          "archive_maximum_m": 0.1627448259083515,
+          "last": {
+            "end_s": 86880,
+            "maximum_m": 0.1627448259083515,
+            "end_depths_m": [
+              0.32403503548627255,
+              0.04296140726603776,
+              0.001989397386716027
+            ]
+          },
+          "prior": [
+            {
+              "end_s": 86580,
+              "maximum_m": 0.07706783494064445,
+              "end_depths_m": [
+                0.1837071135916311,
+                0.07706783494064445,
+                0.0031397147463437043
+              ]
+            },
+            {
+              "end_s": 86640,
+              "maximum_m": 0.10126106543421019,
+              "end_depths_m": [
+                0.20951911228085365,
+                0.10126106543421019,
+                0.002979777114161976
+              ]
+            },
+            {
+              "end_s": 86700,
+              "maximum_m": 0.12144276952860106,
+              "end_depths_m": [
+                0.23584459819931047,
+                0.12144276952860106,
+                0.002760276321698676
+              ]
+            },
+            {
+              "end_s": 86760,
+              "maximum_m": 0.12157368460833415,
+              "end_depths_m": [
+                0.25848285424773715,
+                0.08951706405804483,
+                0.002517337235882186
+              ]
+            },
+            {
+              "end_s": 86820,
+              "maximum_m": 0.15462637831272102,
+              "end_depths_m": [
+                0.294136828439942,
+                0.15401025699204443,
+                0.0022513069700034615
+              ]
+            }
+          ],
+          "matched": true
+        },
+        "manning_fp32": {
+          "archive_maximum_m": 0.1509421164513991,
+          "last": {
+            "end_s": 86880,
+            "maximum_m": 0.1509421164513991,
+            "end_depths_m": [
+              0.3205020268819585,
+              0.037628885187172424,
+              0.001991083420178359
+            ]
+          },
+          "prior": [
+            {
+              "end_s": 86520,
+              "maximum_m": 0.06170801188199744,
+              "end_depths_m": [
+                0.17597674311285655,
+                0.06170801188199744,
+                0.0031684584458079087
+              ]
+            },
+            {
+              "end_s": 86580,
+              "maximum_m": 0.07734316772094693,
+              "end_depths_m": [
+                0.1829370543585654,
+                0.07734316772094693,
+                0.0031373262132278873
+              ]
+            },
+            {
+              "end_s": 86640,
+              "maximum_m": 0.10159102912497599,
+              "end_depths_m": [
+                0.21025562092109742,
+                0.10159102912497599,
+                0.0029786491084055336
+              ]
+            },
+            {
+              "end_s": 86700,
+              "maximum_m": 0.1211843188850509,
+              "end_depths_m": [
+                0.23633889907342784,
+                0.11828044903863369,
+                0.0027661394327402485
+              ]
+            },
+            {
+              "end_s": 86820,
+              "maximum_m": 0.12146462420266353,
+              "end_depths_m": [
+                0.29025522521527625,
+                0.11900219105386793,
+                0.0022534186017587683
+              ]
+            }
+          ],
+          "matched": true
+        }
+      }
+    }
+  }
+}

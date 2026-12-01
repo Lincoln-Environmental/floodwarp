@@ -184,6 +184,8 @@ def diagnostics(*, model):
         ledger['infiltration'] - ledger['boundary_outflow'] - storage)
     result = dict(time_s=model_time(model=model), storage_m3=storage, residual_m3=residual,
                   numerical=solver.numerical_configuration(), **ledger)
+    if isinstance(solver, FullSWESolver):
+        result["precision"] = solver.numerical_precision()
     if result["numerical"].get("solver_method") == "fv1_hancock" and "structures" in result["numerical"]:
         result["structure_transfers"] = solver.get_structure_diagnostics()
     return result

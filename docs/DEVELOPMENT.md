@@ -5,6 +5,11 @@ Manning depth power and FP64 state. New endpoint-HLL FV1 models use limited
 bed and water-surface traces with the verified sparse schedule. See the
 [targeted qualification](../validation/targeted_solver_review/REPORT.md).
 
+The [next-stage review](../validation/next_performance_review/REPORT.md)
+compares the revised velocity CFL bound for limited-linear FV1 and selective
+wet-face arithmetic for Hancock on the same archived event inputs. Their
+numerical options participate in checkpoint identity.
+
 The 6-hour synthetic storm study includes explicit tiled Hancock execution,
 an optional directional CFL control and transactional hydraulic structures.
 Use the complete-event runtime and reference uncertainty when choosing an

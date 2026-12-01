@@ -16,13 +16,15 @@ class FV2Solver(FullSWESolver):
 
     def __init__(
         self, *, limiter="mc", execution_mode="dense", structures=(), flux_scheme=DEFAULT_FULL_SWE_FLUX,
-        free_boundary_reconstruction=None, manning_precision="fp64", **options
+        free_boundary_reconstruction=None, manning_precision="fp64", flux_precision="fp64", **options
     ):
         """Configure the MUSCL scheme and source arithmetic.
 
         :param manning_precision: Hancock can evaluate the depth power in
             the Manning denominator with "fp32_power". "fp64" uses double
             precision throughout. State, geometry and water ledgers use FP64.
+        :param flux_precision: "fp32_wet" uses mixed arithmetic on fully
+            wet interior Hancock contact-HLL faces. "fp64" uses FP64 fluxes.
         """
         if structures:
             raise ValueError(
@@ -37,6 +39,12 @@ class FV2Solver(FullSWESolver):
             raise ValueError("Mixed Manning arithmetic requires Hancock")
         self.manning_precision = manning_precision
         self._mixed_manning = int(manning_precision == "fp32_power")
+        if flux_precision not in ("fp64", "fp32_wet"):
+            raise ValueError("flux_precision requires fp64 or fp32_wet")
+        if flux_precision == "fp32_wet" and (self.method_name != "fv1_hancock" or flux_scheme != "contact_hll"):
+            raise ValueError("Mixed face arithmetic requires Hancock with contact_hll")
+        self.flux_precision = flux_precision
+        self._mixed_flux = int(flux_precision == "fp32_wet")
         if flux_scheme != "contact_hll" and not (
             self.method_name == "fv1_hancock" and flux_scheme == "low_froude_hll"
         ):
@@ -185,6 +193,8 @@ class FV2Solver(FullSWESolver):
             configuration["free_boundary_reconstruction"] = "one_sided"
         if self._mixed_manning:
             configuration["manning_precision"] = self.manning_precision
+        if self._mixed_flux:
+            configuration["flux_precision"] = self.flux_precision
         return configuration
 
     def restore_state(self, *, state):
@@ -381,6 +391,7 @@ class FV2Solver(FullSWESolver):
                         self._stage_momentum_mode,
                         self._flux_mode,
                         self._omit_dry,
+                        self._mixed_flux,
                         tiles,
                         indices,
                     ],

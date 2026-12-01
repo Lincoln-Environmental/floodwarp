@@ -53,6 +53,8 @@ Y_SIGNAL_RATE = 19
 DIRECTIONAL_CONTROL_SIZE = 20
 MANNING_POWER32_MIN_DEPTH = wp.constant(wp.float64(2.0**-50))
 MANNING_POWER32_MAX_DEPTH = wp.constant(wp.float64(2.0**50))
+FLOAT32_MIN_NORMAL = wp.constant(wp.float32(2.0**-126))
+FLOAT32_WAVE_PAD = wp.constant(wp.float64(2.0**-20))
 
 
 # FV2-only HLL flux reusing the wave bounds already needed for the CFL.
@@ -576,6 +578,62 @@ def primitive_contact(left: wp.vec3d, right: wp.vec3d, g: wp.float64, dry: wp.fl
     return wp.vec4d(result[0], result[1], result[2], wp.max(wp.abs(sl), wp.abs(sr)))
 
 
+@wp.func
+def primitive_contact32(left: wp.vec3d, right: wp.vec3d, g: wp.float64, dry: wp.float64):
+    """Evaluate a wet contact-HLL face with FP64 hydrostatic pressure.
+
+    :param left: Hydrostatic depth and normal/transverse velocity on the left.
+    :param right: Hydrostatic depth and normal/transverse velocity on the right.
+    :param g: Gravitational acceleration.
+    :param dry: Dry depth for selecting the original wet/dry Riemann fan.
+    :returns: Oriented flux and a conservatively rounded signal magnitude.
+    """
+    if wp.min(left[0], right[0]) <= dry:
+        return primitive_contact(left, right, g, dry)
+    hl = wp.float32(left[0])
+    hr = wp.float32(right[0])
+    gravity_depth_l = wp.float32(g * left[0])
+    gravity_depth_r = wp.float32(g * right[0])
+    if wp.min(wp.min(hl, hr), wp.min(gravity_depth_l, gravity_depth_r)) < FLOAT32_MIN_NORMAL:
+        return primitive_contact(left, right, g, dry)
+    ul = wp.float32(left[1])
+    ur = wp.float32(right[1])
+    vl = wp.float32(left[2])
+    vr = wp.float32(right[2])
+    cl = wp.sqrt(gravity_depth_l)
+    cr = wp.sqrt(gravity_depth_r)
+    sl = wp.min(ul - cl, ur - cr)
+    sr = wp.max(ul + cl, ur + cr)
+    ql = hl * ul
+    qr = hr * ur
+    pressure_scale = wp.float64(0.5) * g
+    pressure = pressure_scale * (left[0] * left[0])
+    flux = wp.vec3f(ql, ql * ul, ql * vl)
+    if sr <= wp.float32(0.0):
+        flux = wp.vec3f(qr, qr * ur, qr * vr)
+        pressure = pressure_scale * (right[0] * right[0])
+    elif sl < wp.float32(0.0):
+        inv = wp.float32(1.0) / (sr - sl)
+        weight = -sl * inv
+        diffusion = sl * sr * inv
+        mass = ql + weight * (qr - ql) + diffusion * wp.float32(right[0] - left[0])
+        normal = ql * ul + weight * (qr * ur - ql * ul) + diffusion * (qr - ql)
+        dl = hl * (ul - sl)
+        dr = hr * (sr - ur)
+        tangent = wp.where(sr * dl + sl * dr >= wp.float32(0.0), vl, vr)
+        flux = wp.vec3f(mass, normal, mass * tangent)
+        # Form pressure and its perturbation from FP64 depths. At rest on a
+        # lake the perturbation vanishes and the flux equals the face pressure.
+        pressure += wp.float64(weight) * pressure_scale * (right[0] - left[0]) * (right[0] + left[0])
+    # Eight binary32 epsilons of the sum of operands cover the depth cast,
+    # sqrt, velocity cast, and all endpoint additions even near cancellation.
+    envelope = wp.max(wp.abs(ul) + cl, wp.abs(ur) + cr)
+    speed = wp.float64(wp.max(wp.abs(sl), wp.abs(sr))) + FLOAT32_WAVE_PAD * wp.float64(envelope)
+    if not wp.isfinite(flux) or not wp.isfinite(speed):
+        return primitive_contact(left, right, g, dry)
+    return wp.vec4d(wp.float64(flux[0]), wp.float64(flux[1]) + pressure, wp.float64(flux[2]), speed)
+
+
 # Compact contiguous runs of face indices. The list is rebuilt from each
 # post-source RK stage. Every excluded face has exactly zero incident depth.
 TILE_FACES = 32
@@ -646,6 +704,7 @@ def faces(
     mode: int,
     flux_mode: int,
     sparse: int,
+    mixed_flux: int,
     tiles: wp.array(dtype=wp.int32),
     work: Any,
 ):
@@ -682,7 +741,11 @@ def faces(
         rise = (bed[b] - bed[a]) - wp.float64(0.5) * (s[a][1] + s[b][1])
         l = cut_trace(q[a], inverse[a], s[a], wp.float64(1.0), rise, axis, dry)
         r = cut_trace(q[b], inverse[b], s[b], wp.float64(-1.0), -rise, axis, dry)
-        result = primitive_contact(l, r, g, dry, flux_mode)
+        result = wp.vec4d(zero)
+        if mixed_flux != 0:
+            result = primitive_contact32(l, r, g, dry)
+        else:
+            result = primitive_contact(l, r, g, dry, flux_mode)
         f = wp.vec3d(result[0], result[1], result[2])
         speed = result[3]
     else:

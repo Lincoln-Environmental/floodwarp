@@ -73,11 +73,13 @@ rainfall CSV. Discharge in m³/s is not supported as rainfall.
 
 ## Settings and boundaries
 
-The interface selects FP64 uniform-grid FV1, initially dry. It retains sparse
-execution, contact HLL, velocity-extrapolated stage formulation, CFL 0.4,
-dry depth 1e-4 m and factory timestep bounds 0.001–60 s. CUDA-graph policy is
-unchanged (`advance` receives its ordinary default). Resolved numerical
-configuration is saved; nothing is tuned to improve benchmark agreement.
+The interface starts adaptive Hancock on an initially dry, uniform grid. It
+shows FP64 state storage separately from the FP32 Manning depth-power
+arithmetic. The optional FV1 method uses FP64 arithmetic and sparse execution.
+Ordinary runs use contact HLL, velocity-extrapolated stages, CFL 0.4, dry depth
+1e-4 m and factory timestep bounds 0.001–60 s. `advance` uses its ordinary
+CUDA-graph policy. The run configuration and metrics export record the resolved
+precision alongside the solver settings.
 
 Manning n defaults to 0.03 s/m^(1/3). Uniform constant infiltration capacity
 defaults to 0 mm/h, explicitly converted to m/s. Automatic device selection

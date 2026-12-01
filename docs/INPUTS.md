@@ -64,6 +64,13 @@ the alternative star-bound, Roe and HLLC fluxes retain constant-bed FV1 by
 default. See the
 [Manning plane verification](../validation/targeted_solver_review/FV1.md).
 
+For limited-linear FV1, select `cfl_depth_bound="trace_envelope"` to use
+source-adjusted cell and face-depth bounds with the existing CFL coefficient.
+The calculation includes wetting, infiltration and prescribed stages. It
+adds 16 bytes of device scratch per raster cell. `cfl_depth_bound="doubled"`
+selects the original depth bound and is the interpretation for a missing
+checkpoint option. See the [matched performance review](../validation/next_performance_review/REPORT.md).
+
 v0.1.1 FV1 defaults to exact-zero sparse execution on the same uniform grid,
 with dense FP64 state, 8×8 tiles and a 0.65 dense-indexing fallback fraction.
 Native and factory constructors accept `execution_mode='dense'` to use the
@@ -224,6 +231,13 @@ accounting use FP64. Select `manning_precision="fp64"` for the historical
 arithmetic and its checkpoints. The advanced `HancockSolver` constructor
 continues to default to FP64. See the
 [targeted solver review](../validation/targeted_solver_review/REPORT.md).
+
+`flux_precision="fp32_wet"` selects mixed contact-HLL arithmetic on Hancock
+interior faces where both reconstructed states exceed the dry depth. It uses
+FP32 for endpoint waves and advective terms, with FP64 hydrostatic pressure,
+face storage and state updates. Boundary, wet/dry and out-of-range faces use
+FP64. The default `flux_precision="fp64"` also interprets checkpoints that
+omit this option. See the [precision comparisons](../validation/next_performance_review/REPORT.md).
 
 Hancock also accepts `cfl_policy="directional"` for experimental runs.
 It uses the same CFL coefficient with the sum of the maximum x and y signal

@@ -1,5 +1,9 @@
 # FloodWarp evidence index
 
+The [next-stage performance review](next_performance_review/REPORT.md)
+compares historical FV1, limited-linear FV1 and Hancock across the five
+archived events, including timestep and mixed-precision measurements.
+
 New models on dev select adaptive MUSCL–Hancock. See the [development default qualification](hancock_default_review/REPORT.md) for analytical, GPU, regression and cross-version restart results.
 
 The [targeted solver review](targeted_solver_review/REPORT.md) covers the
