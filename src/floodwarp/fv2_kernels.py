@@ -3,9 +3,46 @@
 from typing import Any
 
 import warp as wp
-from floodwarp.hancock_tiles import scheduled_index, scheduled_kernel
 
+from floodwarp.hancock_tiles import scheduled_index, scheduled_kernel
 from floodwarp.full_swe_kernels import hll_speeds, stage_boundary_state, low_froude_pressure
+
+
+@wp.func_native("""
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    // IEEE binary64 preserves integer order for these positive signals.
+    // Complement the key for maxima so both reductions use the same operation.
+    const unsigned long long bits = __double_as_longlong(value);
+    const unsigned long long key = maximum ? ~bits : bits;
+    const unsigned int mask = __activemask();
+    const unsigned int high = static_cast<unsigned int>(key >> 32);
+    const unsigned int high_min = __reduce_min_sync(mask, high);
+    const unsigned int low = high == high_min ? static_cast<unsigned int>(key) : 0xffffffffu;
+    const unsigned int low_min = __reduce_min_sync(mask, low);
+    if ((threadIdx.x & 31) != __ffs(mask) - 1)
+        return -1.0;
+    const unsigned long long reduced = (static_cast<unsigned long long>(high_min) << 32) | low_min;
+    return __longlong_as_double(maximum ? ~reduced : reduced);
+#else
+    return value;
+#endif
+""")
+def warp_cfl_extremum(value: wp.float64, maximum: bool) -> wp.float64:
+    """Return the original FP64 extremum in one active CUDA lane."""
+
+
+@wp.func
+def cfl_atomic_min(ctrl: wp.array(dtype=wp.float64), index: int, value: wp.float64):
+    extremum = warp_cfl_extremum(value, False)
+    if extremum >= wp.float64(0.0):
+        wp.atomic_min(ctrl, index, extremum)
+
+
+@wp.func
+def cfl_atomic_max(ctrl: wp.array(dtype=wp.float64), index: int, value: wp.float64):
+    extremum = warp_cfl_extremum(value, True)
+    if extremum >= wp.float64(0.0):
+        wp.atomic_max(ctrl, index, extremum)
 
 
 # Legacy trial control has 18 slots. Optional Hancock directional bounds
@@ -14,6 +51,8 @@ LEGACY_CONTROL_SIZE = 18
 X_SIGNAL_RATE = 18
 Y_SIGNAL_RATE = 19
 DIRECTIONAL_CONTROL_SIZE = 20
+MANNING_POWER32_MIN_DEPTH = wp.constant(wp.float64(2.0**-50))
+MANNING_POWER32_MAX_DEPTH = wp.constant(wp.float64(2.0**50))
 
 
 # FV2-only HLL flux reusing the wave bounds already needed for the CFL.
@@ -107,14 +146,23 @@ def indices(face: int, axis: int, nx: int, ny: int):
 
 
 @wp.func
-def drag(q: wp.vec3d, n: wp.float64, dt: wp.float64, g: wp.float64, dry: wp.float64):
+def drag(
+    q: wp.vec3d, n: wp.float64, dt: wp.float64, g: wp.float64, dry: wp.float64,
+    mixed_manning: int = 0,
+):
     if q[0] <= dry:
         return wp.vec3d(q[0], wp.float64(0.0), wp.float64(0.0))
     if n == wp.float64(0.0) or (q[1] == wp.float64(0.0) and q[2] == wp.float64(0.0)):
         return q
-    beta = (
-        dt * g * n * n * wp.length(wp.vec2d(q[1], q[2])) / wp.pow(q[0], (wp.float64(7.0) / wp.float64(3.0)))
-    )
+    h = q[0]
+    power = wp.float64(0.0)
+    # This exponent range keeps both the argument and its 7/3 power normal
+    # in binary32. The bound concerns arithmetic range, independent of dry.
+    if mixed_manning != 0 and MANNING_POWER32_MIN_DEPTH <= h and h <= MANNING_POWER32_MAX_DEPTH:
+        power = wp.float64(wp.pow(wp.float32(h), wp.float32(7.0) / wp.float32(3.0)))
+    else:
+        power = wp.pow(h, wp.float64(7.0) / wp.float64(3.0))
+    beta = dt * g * n * n * wp.length(wp.vec2d(q[1], q[2])) / power
     return wp.vec3d(q[0], q[1] / (wp.float64(1.0) + beta), q[2] / (wp.float64(1.0) + beta))
 
 
@@ -205,6 +253,7 @@ def split_sources(
     ctrl: wp.array(dtype=wp.float64),
     g: wp.float64,
     dry: wp.float64,
+    mixed_manning: int,
     stage: int,
     work: Any,
 ):
@@ -223,12 +272,12 @@ def split_sources(
         state = end[k]
         if stage == 1:
             state = wp.float64(0.5) * (start[k] + end[k])
-        state = drag(state, n[k], dt, g, dry)
+        state = drag(state, n[k], dt, g, dry, mixed_manning)
         history += amounts[k][1]
     change = water_exchange(state, history, rate, dt, infil[k], f0[k], fd[k], cond[k])
     state = wp.vec3d(change[0], state[1] * change[1], state[2] * change[1])
     if stage == 0:
-        start[k] = drag(state, n[k], dt, g, dry)
+        start[k] = drag(state, n[k], dt, g, dry, mixed_manning)
         inverse[k] = wet_inverse(state[0], dry)
         if flags.shape[0] > 0:
             flags[k] = 0
@@ -619,11 +668,11 @@ def faces(
     al = a >= 0 and active[wp.max(a, 0)] != 0
     ar = b >= 0 and active[wp.max(b, 0)] != 0
     zero = wp.float64(0.0)
-    flux[k] = wp.vec3d(zero)
-    pressure[k] = wp.vec2d(zero)
-    if not al and not ar:
-        return
-    if sparse != 0 and types[k] != 3 and q[wp.max(a, 0)][0] == zero and q[wp.max(b, 0)][0] == zero:
+    if (not al and not ar) or (
+        sparse != 0 and types[k] != 3 and q[wp.max(a, 0)][0] == zero and q[wp.max(b, 0)][0] == zero
+    ):
+        flux[k] = wp.vec3d(zero)
+        pressure[k] = wp.vec2d(zero)
         return
     l = wp.vec3d(zero)
     r = wp.vec3d(zero)
@@ -658,6 +707,8 @@ def faces(
             hg = wp.max(zero, (level - bed[cell]) - outward * wp.float64(0.5) * s[cell][1])
             ghost = stage_boundary_state(inside, hg, dry, mode, g, outward)
             if ghost[0] < zero:
+                flux[k] = wp.vec3d(zero)
+                pressure[k] = wp.vec2d(zero)
                 wp.atomic_min(ctrl, 7, wp.float64(-1.0))
                 return
         if al:
@@ -669,9 +720,9 @@ def faces(
         speed = wp.max(wp.abs(speeds[0]), wp.abs(speeds[1]))
     if speed > zero:
         if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
-            wp.atomic_max(ctrl, X_SIGNAL_RATE + axis, speed / spacing)
+            cfl_atomic_max(ctrl, X_SIGNAL_RATE + axis, speed / spacing)
         else:
-            wp.atomic_min(ctrl, 17, wp.float64(0.5) * spacing * cfl / speed)
+            cfl_atomic_min(ctrl, 17, wp.float64(0.5) * spacing * cfl / speed)
     if al != ar and types[k] <= 1:
         f = wp.vec3d(zero, f[1], zero)
     if al != ar and types[k] == 2 and ((al and f[0] < zero) or (ar and f[0] > zero)):
@@ -810,6 +861,8 @@ def accept_faces(
             return
         mean = wp.float64(0.5) * (first[k] + second[k])
         flux[k] = mean
+        if first[k][0] == wp.float64(0.0) and second[k][0] == wp.float64(0.0):
+            return
         volume[k] += ctrl[2] * width * mean[0]
         pair = indices(k, axis, nx, ny)
         a = pair[0] >= 0 and active[wp.max(pair[0], 0)] != 0

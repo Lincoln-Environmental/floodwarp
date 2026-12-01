@@ -4,7 +4,10 @@ from typing import Any
 
 import warp as wp
 from floodwarp.hancock_tiles import scheduled_index, scheduled_kernel
-from floodwarp.fv2_kernels import DIRECTIONAL_CONTROL_SIZE, X_SIGNAL_RATE, Y_SIGNAL_RATE, wet_inverse, slope
+from floodwarp.fv2_kernels import (
+    DIRECTIONAL_CONTROL_SIZE, X_SIGNAL_RATE, Y_SIGNAL_RATE,
+    cfl_atomic_max, cfl_atomic_min, slope, wet_inverse,
+)
 
 
 @wp.func
@@ -63,10 +66,10 @@ def predict_cell(
     ax = (wp.abs(u) + c) / dx
     ay = (wp.abs(v) + c) / dy
     if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
-        wp.atomic_max(ctrl, X_SIGNAL_RATE, ax)
-        wp.atomic_max(ctrl, Y_SIGNAL_RATE, ay)
+        cfl_atomic_max(ctrl, X_SIGNAL_RATE, ax)
+        cfl_atomic_max(ctrl, Y_SIGNAL_RATE, ay)
     else:
-        wp.atomic_min(ctrl, 17, wp.float64(0.5) * cfl / wp.max(ax, ay))
+        cfl_atomic_min(ctrl, 17, wp.float64(0.5) * cfl / wp.max(ax, ay))
 
 
 @scheduled_kernel

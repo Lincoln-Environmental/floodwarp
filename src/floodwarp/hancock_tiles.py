@@ -46,6 +46,65 @@ def scheduled_index(thread: int, work: wp.array(dtype=wp.int32)):  # noqa: F811 
     return thread
 
 
+@wp.func
+def trial_seed(
+    k: int,
+    nx: int,
+    q: wp.array(dtype=wp.vec3d),
+    active: wp.array(dtype=wp.int32),
+    rain: wp.array(dtype=wp.float64),
+    multiplier: wp.array(dtype=wp.float64),
+    bx: wp.array(dtype=wp.int32),
+    by: wp.array(dtype=wp.int32),
+    ctrl: wp.array(dtype=wp.float64),
+):
+    if active[k] == 0:
+        return False
+    if not (q[k] == wp.vec3d(wp.float64(0.0))) or rain[k] != wp.float64(0.0):
+        return True
+    if (ctrl[9] != wp.float64(0.0) or ctrl[11] != wp.float64(0.0)) and multiplier[k] != wp.float64(0.0):
+        return True
+    west = k + k / nx
+    return bx[west] == 3 or bx[west + 1] == 3 or by[k] == 3 or by[k + nx] == 3
+
+
+@wp.func_native("""
+#ifdef __CUDA_ARCH__
+    return __syncthreads_or(selected);
+#else
+    return selected;
+#endif
+""")
+def any_in_block(selected: bool) -> bool:
+    """CUDA block vote. Every thread in each full tile block participates."""
+
+
+@wp.kernel
+def mark_trial_blocks(
+    q: wp.array(dtype=wp.vec3d),
+    active: wp.array(dtype=wp.int32),
+    rain: wp.array(dtype=wp.float64),
+    multiplier: wp.array(dtype=wp.float64),
+    bx: wp.array(dtype=wp.int32),
+    by: wp.array(dtype=wp.int32),
+    ctrl: wp.array(dtype=wp.float64),
+    nx: int,
+    ny: int,
+    columns: int,
+    seed: wp.array(dtype=wp.int32),
+):
+    thread = wp.tid()
+    tile = thread / TILE_AREA
+    x = tile % columns * TILE_WIDTH + thread % TILE_WIDTH
+    y = tile / columns * TILE_HEIGHT + thread % TILE_AREA / TILE_WIDTH
+    selected = bool(False)
+    if x < nx and y < ny:
+        selected = trial_seed(y * nx + x, nx, q, active, rain, multiplier, bx, by, ctrl)
+    needed = any_in_block(selected)
+    if thread % TILE_AREA == 0:
+        seed[tile] = int(needed)
+
+
 @wp.kernel
 def mark_trial(
     q: wp.array(dtype=wp.vec3d),
@@ -60,22 +119,8 @@ def mark_trial(
     seed: wp.array(dtype=wp.int32),
 ):
     k = wp.tid()
-    if active[k] == 0:
-        return
-    row = k / nx
-    x = k + row
-    raining = rain[k] != wp.float64(0.0) or (
-        multiplier[k] != wp.float64(0.0)
-        and (ctrl[9] != wp.float64(0.0) or ctrl[11] != wp.float64(0.0))
-    )
-    if (
-        not (q[k] == wp.vec3d(wp.float64(0.0)))
-        or raining
-        or bx[x] == 3
-        or bx[x + 1] == 3
-        or by[k] == 3
-        or by[k + nx] == 3
-    ):
+    if trial_seed(k, nx, q, active, rain, multiplier, bx, by, ctrl):
+        row = k / nx
         wp.atomic_max(seed, row / TILE_HEIGHT * columns + (k % nx) / TILE_WIDTH, 1)
 
 
@@ -138,23 +183,26 @@ class HancockTiles:
             # A validation subclass may add a residual anywhere on the grid.
             self.seed.fill_(1)
         else:
-            self.seed.zero_()
-            solver._launch(
-                kernel=mark_trial,
-                count=solver.nx * solver.ny,
-                inputs=[
-                    solver.q,
-                    f["active"],
-                    f["rain"],
-                    f["multiplier"],
-                    f["types_x"],
-                    f["types_y"],
-                    solver.ctrl,
-                    solver.nx,
-                    grid.columns,
-                    self.seed,
-                ],
-            )
+            inputs = [
+                solver.q, f["active"], f["rain"], f["multiplier"], f["types_x"],
+                f["types_y"], solver.ctrl, solver.nx,
+            ]
+            if solver.device.is_cuda:
+                # One whole hydraulic tile per block, including padding.
+                wp.launch(
+                    kernel=mark_trial_blocks,
+                    dim=self.threads,
+                    inputs=[*inputs, solver.ny, grid.columns, self.seed],
+                    device=solver.device,
+                    block_dim=TILE_AREA,
+                )
+            else:
+                self.seed.zero_()
+                solver._launch(
+                    kernel=mark_trial,
+                    count=solver.nx * solver.ny,
+                    inputs=[*inputs, grid.columns, self.seed],
+                )
         solver._launch(
             kernel=compact_trial,
             count=self.size,

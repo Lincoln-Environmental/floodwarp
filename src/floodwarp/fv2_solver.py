@@ -16,8 +16,14 @@ class FV2Solver(FullSWESolver):
 
     def __init__(
         self, *, limiter="mc", execution_mode="dense", structures=(), flux_scheme=DEFAULT_FULL_SWE_FLUX,
-        free_boundary_reconstruction=None, **options
+        free_boundary_reconstruction=None, manning_precision="fp64", **options
     ):
+        """Configure the MUSCL scheme and source arithmetic.
+
+        :param manning_precision: Hancock can evaluate the depth power in
+            the Manning denominator with "fp32_power". "fp64" uses double
+            precision throughout. State, geometry and water ledgers use FP64.
+        """
         if structures:
             raise ValueError(
                 f"{self.method_name} does not support culvert exchange. "
@@ -25,6 +31,12 @@ class FV2Solver(FullSWESolver):
             )
         if limiter not in ("mc", "minmod", "adaptive"):
             raise ValueError(f"{self.method_name} requires limiter mc, minmod or adaptive")
+        if manning_precision not in ("fp64", "fp32_power"):
+            raise ValueError("manning_precision requires fp64 or fp32_power")
+        if manning_precision == "fp32_power" and self.method_name != "fv1_hancock":
+            raise ValueError("Mixed Manning arithmetic requires Hancock")
+        self.manning_precision = manning_precision
+        self._mixed_manning = int(manning_precision == "fp32_power")
         if flux_scheme != "contact_hll" and not (
             self.method_name == "fv1_hancock" and flux_scheme == "low_froude_hll"
         ):
@@ -171,6 +183,8 @@ class FV2Solver(FullSWESolver):
             configuration["shock_sensor"] = "compressive_froude_band_one_cell_halo_v1"
         if self.free_boundary_reconstruction == "one_sided":
             configuration["free_boundary_reconstruction"] = "one_sided"
+        if self._mixed_manning:
+            configuration["manning_precision"] = self.manning_precision
         return configuration
 
     def restore_state(self, *, state):
@@ -237,6 +251,7 @@ class FV2Solver(FullSWESolver):
             ctrl,
             self.gravity,
             self.dry_depth,
+            self._mixed_manning,
         ]
         self._launch_grid(k.split_sources, n, [*source_args, 0], layout=0)
         stages = (
@@ -450,6 +465,8 @@ class FV2Solver(FullSWESolver):
         wp.load_module(module=k, device=self.device)
         if self._tiles is not None:
             wp.load_module(module=hancock_tiles, device=self.device)
+            if self.device.is_cuda:
+                wp.load_module(module=hancock_tiles, device=self.device, block_dim=hancock_tiles.TILE_AREA)
         if self._structures is not None:
             from floodwarp import hancock_structures
 

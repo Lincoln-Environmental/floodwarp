@@ -124,9 +124,11 @@ def capacity_sources(
 
 class ReferenceHancock(HancockSolver):
     def _launch_grid(self, kernel, count, inputs, *, layout):
-        replacement = capacity_sources if kernel is hydraulic.split_sources else kernel
+        if kernel is hydraulic.split_sources:
+            kernel = capacity_sources
+            inputs = [*inputs[:-2], inputs[-1]]
         return super()._launch_grid(
-            kernel=replacement, count=count, inputs=inputs, layout=layout
+            kernel=kernel, count=count, inputs=inputs, layout=layout
         )
 
     def _load_extra_step_modules(self):
