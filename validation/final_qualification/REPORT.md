@@ -87,6 +87,28 @@ time by 6.8% in this window. These saved-state data locate the peak-flow
 cost and do not establish complete-event savings in Purau.
 [Matched crest timings](purau5_matched_cost_probe.json)
 
+A fresh corrected FV1 replay of the exact archived Purau inputs completed
+all 72 hours in 43 min 06 s with 1,356,760 accepted steps and about 264.5 MiB
+of Warp pool memory. The runtime was 62% above the earlier archival
+wall measurement. Relative to the archive, outlet NRMSE was 1.14%, the
+peak rose from 69.42 to 69.68 m³/s and moved one 15-minute bin earlier,
+and total discharge increased by 0.028%. Final water storage was
+12,208 m³ versus 12,150 m³, with a residual of (3.26\times10^{-8}) m³.
+
+| 72-hour Purau result | Peak (m³/s) | Cumulative outlet flow (m³) | Maximum extent at 10 / 50 / 100 mm (km²) |
+|---|---:|---:|---:|
+| Archived constant-bed FV1 | 69.42 | 2,584,041 | 1.512 / 0.534 / 0.369 |
+| Corrected FV1 | 69.68 | 2,584,759 | 1.032 / 0.433 / 0.321 |
+
+In the matched Purau comparison, maximum-depth IoU was 0.580, 0.763
+and 0.816. Maximum-depth RMSE was 15.2 mm across the active domain and
+152 mm along the prepared channel mask. Compared with the final-depth
+RMSE of 0.924 mm, the larger maximum-depth differences show sensitivity
+during the event. The archival reference establishes a formulation
+comparison at 5 m. A finer independent Purau solution under the same
+forcing and boundaries would be needed to rank local map accuracy.
+[Archived setup and result](purau_archived_reference.json) · [Corrected FV1](purau5_matched_fv1_sparse.json) · [Field comparison](purau5_matched_fv1_comparison.json)
+
 ## Interpreting the Orton Bradley inundation differences
 
 At 20 m, the 72-hour FV1 and Hancock maxima give 0.749, 0.923 and 0.932
@@ -179,6 +201,11 @@ widely wet crest. The end-to-end evidence justifies the dry-sill correction
 and explicit arithmetic choices. Further kernel work would need a
 measurable reduction on the actual deployment workload.
 [Archived kernel breakdown](../next_performance_review/REPORT.md) · [Scheduling and occupancy evidence](../hancock_long_storm_review/REPORT.md)
+
+The pinned Python 3.14 CPU and CUDA suite passed with **2,045 passed** and
+60 skipped. The separate packaged 200 m installation crop completed with
+FV1 and LI at approximately (10^{-15}) and (10^{-12}) m³ residuals.
+Its historical Purau filename refers to Orton Bradley Park.
 
 The prepared elevation sources retain their original CC BY 4.0 data credits.
 [Terrain attribution](../../THIRD_PARTY_NOTICES.md)

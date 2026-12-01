@@ -1,0 +1,78 @@
+{
+  "provenance": {
+    "source": "../Overlander/.external/actual_purau_fv1/run_20261101T011449_568400Z/physical_inputs.npz",
+    "sha256": "db8da49a6f97f52890439336b36b9864b75f9dff9a6fbff0e86f1fb531a2cd51",
+    "source_commit": "a44e84826fe79f6ff625aace45d044f9d214bf22",
+    "model_hash": "sha256:f66f553bd8be47d35b66c590bd166f08c3962ac9723e9dae746e0a29dfbfed31",
+    "bounds": [
+      1578575.0,
+      5161830.0,
+      1582405.0,
+      5168380.0
+    ],
+    "stage_faces": 89,
+    "stage_m": 0.0,
+    "rainfall_depth_m": 0.3036184997558443,
+    "expected_event_rain_m3": 5011056.348295344
+  },
+  "method": "fv1",
+  "execution": "sparse",
+  "cuda_graph": true,
+  "device": "NVIDIA GeForce RTX 4070 Ti SUPER",
+  "end_s": 259200,
+  "sample_s": 900,
+  "loading_s": 0.10203947202535346,
+  "hydraulic_s": 2584.7297490929777,
+  "runtime_s": 2585.9163945840264,
+  "configuration": {
+    "solver_method": "fv1",
+    "nx": 766,
+    "ny": 1310,
+    "dx": 5.0,
+    "dy": 5.0,
+    "gravity": 9.80665,
+    "dry_depth": 0.0001,
+    "cfl": 0.4,
+    "maximum_dt": 1.0,
+    "minimum_dt": 0.0,
+    "stage_boundary_momentum": "velocity_extrapolation",
+    "flux_scheme": "contact_hll",
+    "bed_reconstruction": "limited_linear",
+    "cfl_depth_bound": "trace_envelope",
+    "cfl_trace_revision": 2
+  },
+  "precision": {
+    "state_storage": "float64",
+    "arithmetic": "float64",
+    "manning_depth_power": "float64",
+    "face_flux": "fp64",
+    "predictor": "fp64"
+  },
+  "steps": 1356760,
+  "active_cells": 660178,
+  "raster_cells": 1003460,
+  "peak_pool_bytes": 277341344,
+  "live_pool_bytes": 277341328,
+  "peak_net_m3_s": 69.67861078158641,
+  "peak_interval_end_s": 90900.0,
+  "ledger": {
+    "rain": 5011056.348295107,
+    "infiltration": 2414088.6332204556,
+    "boundary_inflow": 0.0,
+    "boundary_outflow": 2584759.467856463,
+    "storage": 12208.247218155331,
+    "residual": 3.2567186281085014e-08
+  },
+  "max_depth_quantiles_m": [
+    0.0015801894476011114,
+    0.005990316139932626,
+    0.013686731849453931,
+    0.30089893159883174,
+    3.5159704418770845
+  ],
+  "extent_m2": [
+    1032250.0,
+    433200.0,
+    320950.0
+  ]
+}
