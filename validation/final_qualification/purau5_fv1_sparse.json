@@ -1,0 +1,95 @@
+{
+  "provenance": {
+    "source": "../floodfm_data/examples/purau_point_1579834_5167991_catchment_model/model_inputs.npz",
+    "sha256": "eae4e49af85ad6a654aefe93d524a4fff8d4739260f4c5f7b04947debdfe3daf",
+    "model_hash": "sha256:f66f553bd8be47d35b66c590bd166f08c3962ac9723e9dae746e0a29dfbfed31",
+    "bounds": [
+      1578575.0,
+      5161830.0,
+      1582405.0,
+      5168380.0
+    ],
+    "stage_faces": 87,
+    "stage_line_sha256": "ee33940fdc34caa411750919db4b63bba33e67d10556c40d4565f15c13ea9bee",
+    "stage_distance_m": 30.0,
+    "stage_m": 0.0,
+    "infiltration": "zero capacity from archived surface-only case",
+    "forcing": {
+      "duration_s": 172800.0,
+      "metadata": {
+        "duration_s": 172800.0,
+        "method": "external_hyetograph_csv",
+        "source": "/home/patrickdurney/Documents/flood_fm_test/banks_peninsula_central_ari100_48h_floodfm.csv",
+        "source_columns": [
+          "node_time_s",
+          "node_rate_m_per_s",
+          "node_time_h",
+          "node_rate_mm_per_hour"
+        ],
+        "total_depth_m": 0.3036184997558443
+      },
+      "storm_type": "external_hyetograph_csv",
+      "total_depth_m": 0.3036184997558443
+    }
+  },
+  "method": "fv1",
+  "execution": "sparse",
+  "cuda_graph": true,
+  "device": "NVIDIA GeForce RTX 4070 Ti SUPER",
+  "end_s": 172800,
+  "sample_s": 300,
+  "loading_s": 0.07825765802408569,
+  "hydraulic_s": 4221.978459391859,
+  "runtime_s": 4225.773410262016,
+  "configuration": {
+    "solver_method": "fv1",
+    "nx": 766,
+    "ny": 1310,
+    "dx": 5.0,
+    "dy": 5.0,
+    "gravity": 9.81,
+    "dry_depth": 0.0001,
+    "cfl": 0.4,
+    "maximum_dt": 60.0,
+    "minimum_dt": 1e-06,
+    "stage_boundary_momentum": "velocity_extrapolation",
+    "flux_scheme": "contact_hll",
+    "bed_reconstruction": "limited_linear",
+    "cfl_depth_bound": "trace_envelope",
+    "cfl_trace_revision": 2
+  },
+  "precision": {
+    "state_storage": "float64",
+    "arithmetic": "float64",
+    "manning_depth_power": "float64",
+    "face_flux": "fp64",
+    "predictor": "fp64"
+  },
+  "steps": 1321598,
+  "active_cells": 660178,
+  "raster_cells": 1003460,
+  "peak_pool_bytes": 277341312,
+  "live_pool_bytes": 277341296,
+  "peak_net_m3_s": 90.74688320097668,
+  "peak_interval_end_s": 89700.0,
+  "ledger": {
+    "rain": 5011056.348295112,
+    "infiltration": 0.0,
+    "boundary_inflow": 0.0,
+    "boundary_outflow": 4972672.762453312,
+    "storage": 38383.58584181094,
+    "residual": -1.0855728760361671e-08
+  },
+  "max_depth_quantiles_m": [
+    0.0018666209125510584,
+    0.007148322137617124,
+    0.016787379563903686,
+    0.3860603720674191,
+    5.936473591738251
+  ],
+  "extent_m2": [
+    1203500.0,
+    487350.0,
+    365325.0
+  ]
+}

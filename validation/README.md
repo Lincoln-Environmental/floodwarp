@@ -1,5 +1,9 @@
 # FloodWarp evidence index
 
+The [production qualification](final_qualification/REPORT.md) covers the
+FV1 dry-fan trace bound, real catchment timings, Hancock arithmetic, and
+the interpretation of shallow inundation differences.
+
 The [next-stage performance review](next_performance_review/REPORT.md)
 compares historical FV1, limited-linear FV1 and Hancock across the five
 archived events, including timestep and mixed-precision measurements.

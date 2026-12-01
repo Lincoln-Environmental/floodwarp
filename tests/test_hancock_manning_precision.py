@@ -27,15 +27,18 @@ def test_hancock_mixed_arithmetic_on_shallow_high_datum_plane(device, tmp_path):
     reference = create_model(**options, manning_precision="fp64").solver
     mixed = create_model(**options).solver
     mixed_flux = create_model(**options, flux_precision="fp32_wet").solver
+    combined = create_model(
+        **options, flux_precision="fp32_wet", predictor_precision="fp32_advection",
+    ).solver
     moment = depth ** (5.0 / 3.0) * np.sqrt(grade) / manning
-    for solver in (reference, mixed, mixed_flux):
+    for solver in (reference, mixed, mixed_flux, combined):
         solver.set_momentum(hu=moment, hv=0.0)
         solver.run_device_loop(duration=4.0)
         assert solver.q.dtype == wp.vec3d
         balance = solver.cumulative_accounting()
         assert abs(balance["residual"]) <= 1.0e-8 * max(1.0, solver.initial_volume)
     reference_flux = reference.get_cumulative_face_volumes()["qx"][:, 16]
-    for solver in (mixed, mixed_flux):
+    for solver in (mixed, mixed_flux, combined):
         np.testing.assert_allclose(solver.get_water_depth(), reference.get_water_depth(), rtol=0.0, atol=1.0e-9)
         observed_flux = solver.get_cumulative_face_volumes()["qx"][:, 16]
         np.testing.assert_allclose(observed_flux, reference_flux, rtol=2.0e-6, atol=0.0)
@@ -44,15 +47,20 @@ def test_hancock_mixed_arithmetic_on_shallow_high_datum_plane(device, tmp_path):
     with pytest.raises(ValueError, match="configuration"):
         mixed.restore_state(state=mixed_flux.capture_state())
     path = tmp_path / "mixed_contact.npz"
-    mixed_flux.save_checkpoint(path=path)
-    resumed = create_model(**options, flux_precision="fp32_wet").solver
+    with pytest.raises(ValueError, match="configuration"):
+        mixed_flux.restore_state(state=combined.capture_state())
+    combined.save_checkpoint(path=path)
+    resumed = create_model(
+        **options, flux_precision="fp32_wet", predictor_precision="fp32_advection",
+    ).solver
     resumed.load_checkpoint(path=path)
-    for solver in (resumed, mixed_flux):
+    for solver in (resumed, combined):
         solver.run_device_loop(duration=0.1)
-    np.testing.assert_array_equal(resumed.get_conservative_state(), mixed_flux.get_conservative_state())
+    np.testing.assert_array_equal(resumed.get_conservative_state(), combined.get_conservative_state())
 
 
-def test_mixed_contact_pressure_preserves_a_partly_dry_lake():
+@pytest.mark.parametrize("predictor_precision", ["fp64", "fp32_advection"])
+def test_mixed_contact_pressure_preserves_a_partly_dry_lake(predictor_precision):
     y, x = np.indices((11, 17))
     bed = 1.0e6 + 0.02*x + 0.006*y
     terrain = terrain_from_array(
@@ -61,7 +69,7 @@ def test_mixed_contact_pressure_preserves_a_partly_dry_lake():
     )
     solver = create_model(
         terrain=terrain, solver_method="hancock", flux_precision="fp32_wet",
-        execution_mode="tiles", initial_stage=1.0e6 + 0.15, stage_datum="local",
+        predictor_precision=predictor_precision, execution_mode="tiles", initial_stage=1.0e6 + 0.15, stage_datum="local",
     ).solver
     initial = solver.get_conservative_state()
     solver.run_device_loop(duration=5.0)

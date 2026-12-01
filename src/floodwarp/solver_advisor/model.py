@@ -52,7 +52,7 @@ def load_model(*, path=None):
     return json.loads(location.read_text())
 
 
-def descriptors(*, terrain, hydraulic=None):
+def descriptors(*, terrain, hydraulic=None, include_catchment_indicators=False):
     m = terrain["model"]
     c = terrain["comparison"]
     values = {k: float(m[k]) for k in FEATURES[:6]}
@@ -77,6 +77,13 @@ def descriptors(*, terrain, hydraulic=None):
         resolution=float(m["dx_m"]),
         native_resolution=float(terrain["native"]["dx_m"]),
     )
+    additional = ()
+    if include_catchment_indicators:
+        values.update({name: m.get(name) for name in
+                       ("channel_width_proxy_m", "face_drop_p50_m", "face_drop_p90_m")})
+        values["within_cell_elevation_std_m"] = c.get("within_cell_std_mean_m")
+        additional = ("channel_width_m", "expected_depth_m", "expected_velocity_m_s",
+                      "rainfall_spatial_cv", "expected_active_fraction")
     if hydraulic:
         regime = hydraulic.get("expected_flow_regime")
         if regime is not None:
@@ -90,7 +97,7 @@ def descriptors(*, terrain, hydraulic=None):
             values["expected_flow_regime"] = regime
         for key, value in hydraulic.items():
             if (
-                key in (*FEATURES, "maximum_barrier_lowering_m")
+                key in (*FEATURES, "maximum_barrier_lowering_m", *additional)
                 and key not in ("log_area", "log_cells")
                 and value is not None
             ):
@@ -519,6 +526,102 @@ def choose_resolution(*, model, results):
     return min(permitted, key=forecast_time) if permitted else requested
 
 
+def recommend_catchment(*, features, objective, pilot=None, tolerance=None, hardware=None, memory_mib=None):
+    """Choose a formulation only when a matched reference supports the intended use.
+
+    :param features: Terrain diagnostics and optional expected flow conditions.
+    :param objective: Hydrograph or detailed inundation objective.
+    :param pilot: Optional complete-event comparison on this grid. It records a
+        reference, event, resolution_m, hardware, limits and solver runs.
+        Limits are upper bounds on absolute errors in the named metrics.
+    :param tolerance: Override for hydrograph NRMSE or maximum-depth RMSE (m).
+    :param hardware: GPU on which the production model will run.
+    :param memory_mib: Optional available GPU memory in MiB.
+    """
+    hydrograph = objective in ("discharge", "outlet_discharge", "peak_discharge", "peak_timing",
+                               "full_hydrograph", "hydrograph_shape", "hydrograph")
+    inundation = objective in ("inundation", "inundation_extent", "maximum_depth", "maximum_flood_depth",
+                               "detailed_inundation", "maximum_inundation_5cm", "maximum_inundation_10cm")
+    width = features.get("channel_width_m")
+    depth = features.get("expected_depth_m")
+    speed = features.get("expected_velocity_m_s")
+    drop = features.get("face_drop_p50_m")
+    dx = features["resolution"]
+    activity = features.get("expected_active_fraction")
+    for value in (width, depth, speed, tolerance, memory_mib, features.get("rainfall_spatial_cv")):
+        if value is not None and (not np.isfinite(value) or value < 0):
+            raise ValueError("Flow indicators, tolerances and memory must be finite and nonnegative")
+    if activity is not None and not 0 <= activity <= 1:
+        raise ValueError("Expected active fraction must be between zero and one")
+    physical = {name: features.get(name) for name in (
+        "mean_slope", "slope_p95", "local_relief_p50_m", "face_drop_p50_m", "face_drop_p90_m",
+        "within_cell_elevation_std_m", "channel_width_proxy_m", "channel_density_m_per_m2",
+        "valley_fraction", "manning_n",
+        "rain_mm", "peak_mm_h", "rainfall_spatial_cv", "expected_active_fraction",
+        "expected_flow_regime",
+    )}
+    physical.update(
+        surveyed_channel_cells=None if width is None else width / dx,
+        depth_to_median_bed_step=depth / drop if depth is not None and drop else None,
+        expected_froude=speed / np.sqrt(9.81 * depth) if speed is not None and depth else None,
+    )
+    result = dict(
+        status="insufficient_evidence", method=None, resolution_m=dx, objective=objective,
+        application="hydrograph" if hydrograph else "detailed_inundation",
+        represented_area_m2=features.get("area_m2"),
+        hardware=hardware, warnings=[], candidates=[], physical_indicators=physical,
+        reason="A matched, reference-checked event is needed to rank the corrected formulations for this objective.",
+    )
+    if features.get("critical_connection_lost") or (
+        features.get("maximum_barrier_lowering_m") is not None
+        and features.get("barrier_lowering_m", 0.0) > features["maximum_barrier_lowering_m"]
+    ):
+        return dict(result, status="refine_terrain", reason="The grid loses a required connection or barrier.")
+    if width is not None and width < dx:
+        result["warnings"].append("The surveyed channel width is smaller than one cell.")
+    if inundation:
+        result["warnings"].append("Check threshold footprints, maximum depths and local channel flow against a finer terrain or independently converged solution.")
+    if not (hydrograph or inundation):
+        result["reason"] = "Select a hydrograph or maximum-inundation objective supported by the comparison."
+        return result
+    if pilot is None:
+        return result
+    if (pilot.get("resolution_m") != dx or not pilot.get("reference") or not pilot.get("event")
+        or (hardware and hardware.casefold() != str(pilot.get("hardware", "")).casefold())):
+        result["reason"] = "The comparison needs a documented reference, the requested spacing and a matching GPU."
+        return result
+    metrics = (("hydrograph_nrmse", "peak_relative_error", "peak_timing_s", "volume_relative_error") if hydrograph
+               else ("max_depth_rmse_m", "extent_10mm_iou_error", "extent_50mm_iou_error",
+                     "extent_100mm_iou_error", "channel_depth_rmse_m"))
+    limits = dict(pilot.get("limits", {}))
+    if tolerance is not None:
+        limits[metrics[0]] = tolerance
+    if any(key not in limits or not np.isfinite(limits[key]) or limits[key] < 0 for key in metrics):
+        result["reason"] = "The comparison needs explicit acceptance limits for the requested application."
+        return result
+    for method, row in pilot.get("runs", {}).items():
+        runtime = row.get("runtime_s")
+        memory = row.get("peak_memory_mib")
+        errors = row.get("errors", {})
+        if method not in ("fv1", "fv1_hancock") or not np.isfinite(runtime or 0.0) or (runtime or 0.0) <= 0:
+            continue
+        passed = all(key in errors and np.isfinite(errors[key]) and abs(errors[key]) <= limits[key]
+                     for key in metrics)
+        fits = memory_mib is None or (memory is not None and np.isfinite(memory) and 0 <= memory <= memory_mib)
+        result["candidates"].append(dict(method=method, runtime_s=runtime, peak_memory_mib=memory,
+                                         errors=errors, feasible=bool(passed and fits)))
+    feasible = [row for row in result["candidates"] if row["feasible"]]
+    if feasible:
+        best = min(feasible, key=forecast_time)
+        result.update(status="recommended", method=best["method"], runtime_s=best["runtime_s"],
+                      hardware=pilot.get("hardware"), reference=pilot["reference"],
+                      reason="The selected formulation is the fastest measured candidate that meets the stated limits.")
+    elif result["candidates"]:
+        result.update(status="no_feasible_candidate",
+                      reason="No measured candidate meets the stated accuracy and GPU memory limits.")
+    return result
+
+
 def recommend_dem(
     *,
     dem,
@@ -535,18 +638,17 @@ def recommend_dem(
 ):
     from floodwarp.terrain_advisor import analyse_dem
 
-    model = load_model() if model is None else model
     folder = Path(output)
     folder.mkdir(exist_ok=True, parents=True)
     results = []
-    if objective == "inundation":
+    if model is not None and objective == "inundation":
         objective = "final_inundation_5cm"
     grids = list(dict.fromkeys((resolution, *(compare_resolutions or ()))))
     for dx in grids:
         stats = analyse_dem(
             dem=dem, resolution=dx, output=folder / ("terrain_" + str(dx) + "m"), control=control
         )
-        if dx == resolution and compare_resolutions is None:
+        if model is not None and dx == resolution and compare_resolutions is None:
             observed = {
                 r["features"]["resolution"]
                 for r in model["training"]
@@ -559,14 +661,14 @@ def recommend_dem(
                     - set(grids)
                 )
             )
-        rec = recommend(
-            model=model,
-            features=descriptors(terrain=stats, hydraulic=hydraulic),
-            objective=objective,
-            tolerance=tolerance,
-            hardware=hardware,
-            memory_mib=memory_mib,
-        )
+        features = descriptors(terrain=stats, hydraulic=hydraulic, include_catchment_indicators=model is None)
+        if model is None:
+            rec = recommend_catchment(features=features, objective=objective, hardware=hardware,
+                                      tolerance=tolerance, memory_mib=memory_mib,
+                                      pilot=(hydraulic or {}).get("matched_pilot"))
+        else:
+            rec = recommend(model=model, features=features, objective=objective, tolerance=tolerance,
+                            hardware=hardware, memory_mib=memory_mib)
         change = stats["comparison"]
         rec["terrain_diagnostics"] = change
         if control is None:
@@ -577,7 +679,7 @@ def recommend_dem(
             )
         results.append(rec)
     requested = results[0]
-    best = choose_resolution(model=model, results=results)
+    best = requested if model is None else choose_resolution(model=model, results=results)
     out = dict(
         selected=best,
         comparisons=results,
@@ -593,12 +695,14 @@ def recommend_dem(
         f"Requested grid **{resolution:g} m**. Assessment **{requested['status']}** for {objective}.",
         f"Decision **{best['status']}** at {best['resolution_m']:g} m for {objective}.",
         best.get("reason", "Benchmark support is insufficient."),
-        f"Hardware basis: {model['hardware']}",
     ]
+    if best["hardware"]:
+        lines.append(f"Hardware basis is {best['hardware']}.")
     if best["method"]:
-        lines.append(
-            f"Selected **{best['method']}**, with predicted hydraulic runtime {best['runtime_s']:.3g} s. The empirical error interval is {best['error_range']}."
-        )
+        runtime_label = "measured load-through-result" if model is None else "predicted hydraulic"
+        lines.append(f"Selected **{best['method']}**, with {runtime_label} runtime {best['runtime_s']:.3g} s.")
+        if model is not None:
+            lines.append(f"The empirical error interval is {best['error_range']}.")
     if best["resolution_m"] != resolution:
         lines.append(
             f"The selected {best['resolution_m']:g} m grid is an alternative to the requested {resolution:g} m grid."

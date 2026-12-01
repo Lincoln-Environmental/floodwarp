@@ -1,0 +1,98 @@
+{
+  "provenance": {
+    "source": "outputs/sparse_fv1_event_modified_8/checkpoint-259200.npz",
+    "sha256": "e510a05857078bb700eb5c05ceaf68fabb062a3be49612817d44325487399314",
+    "geometry": {
+      "fine_stage_faces": 212,
+      "stage_faces": 111,
+      "stage_width_m": 1110,
+      "max_stage_displacement_m": 21.360009363293827,
+      "mean_stage_displacement_m": 4.776393676305789,
+      "active_area_m2": 14041700,
+      "added_footprint_m2": 42075
+    },
+    "forcing": {
+      "duration_h": 48,
+      "ari_years": 100,
+      "hirds_version": 4,
+      "climate": "historical",
+      "nodes": 578,
+      "rate_nodes_sha256": "f8936d9aa11897c15963c073015342fbbc15f34a0fb064f532e5d8039aab606a",
+      "node_times_sha256": "0ec50d187829ab6857a834fbb6224fc289fd34eeb6a4a8559090e6132bf13334",
+      "mean_depth_m": 0.27209564626437216,
+      "integrated_volume_m3": 3809237.0118338615,
+      "peak_time_h": 23.958333333333332,
+      "peak_rate_mm_h": 74.62213589837624
+    }
+  },
+  "method": "combined",
+  "execution": "dense",
+  "cuda_graph": true,
+  "device": "NVIDIA GeForce RTX 4070 Ti SUPER",
+  "end_s": 259200,
+  "sample_s": 300,
+  "loading_s": 0.01742682498297654,
+  "hydraulic_s": 422.55766097686137,
+  "runtime_s": 423.4568703599798,
+  "configuration": {
+    "solver_method": "fv1_hancock",
+    "nx": 422,
+    "ny": 562,
+    "dx": 10.0,
+    "dy": 10.0,
+    "gravity": 9.80665,
+    "dry_depth": 0.0001,
+    "cfl": 0.4,
+    "maximum_dt": 1.0,
+    "minimum_dt": 1e-06,
+    "stage_boundary_momentum": "discharge_extrapolation",
+    "flux_scheme": "contact_hll",
+    "method": "fv1_hancock",
+    "limiter": "adaptive",
+    "reconstruction": "muscl_ordered_bed_velocity_v2",
+    "integration": "unsplit_hancock_strang_drag",
+    "stage_forcing": {
+      "x": null,
+      "y": null
+    },
+    "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
+    "free_boundary_reconstruction": "one_sided",
+    "manning_precision": "fp32_power",
+    "flux_precision": "fp32_wet",
+    "predictor_precision": "fp32_advection"
+  },
+  "precision": {
+    "state_storage": "float64",
+    "arithmetic": "mixed",
+    "manning_depth_power": "float32",
+    "face_flux": "fp32_wet",
+    "predictor": "fp32_advection"
+  },
+  "steps": 723971,
+  "active_cells": 140417,
+  "raster_cells": 237164,
+  "peak_pool_bytes": 106579288,
+  "live_pool_bytes": 106579272,
+  "peak_net_m3_s": 174.35205189348122,
+  "peak_interval_end_s": 87900.0,
+  "ledger": {
+    "rain": 3809237.0118336976,
+    "infiltration": 2133484.8370835017,
+    "boundary_inflow": 0.0,
+    "boundary_outflow": 1656882.9645657348,
+    "storage": 18869.2101844504,
+    "residual": 1.0571966413408518e-08
+  },
+  "max_depth_quantiles_m": [
+    0.004250850325099749,
+    0.023800671189301563,
+    0.08021478598597946,
+    0.6499701600920693,
+    4.391693396084484
+  ],
+  "extent_m2": [
+    2933900.0,
+    896900.0,
+    630300.0
+  ]
+}

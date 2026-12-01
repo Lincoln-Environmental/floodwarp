@@ -1221,7 +1221,7 @@ def test_open_face_reconstruction_distinguishes_mask_edges_and_corner_walls():
     f = s._fields
     s._launch_grid(fv2_kernels.inverse_depth,nx*ny,[s.q,s._inverse,s.dry_depth],layout=0)
     s._launch_grid(fv2_kernels.slopes,nx*ny,[s.q,s._inverse,s._shock_flags,f["bed"],f["active"],
-                   *s._slopes,nx,ny,s.dry_depth,s._limiter_code,f["types_x"],f["types_y"],1],layout=0)
+                   *s._slopes,nx,ny,s.dry_depth,s._limiter_code,f["types_x"],f["types_y"],1,0],layout=0)
     sx,sy = [a.numpy().reshape(ny,nx,4) for a in s._slopes]
     np.testing.assert_allclose(sx[-1,-2],[-.5,-.5,0.,0.],atol=1e-14)
     np.testing.assert_array_equal(sx[:-1,-2],0.)

@@ -1,0 +1,88 @@
+{
+  "provenance": {
+    "source": "outputs/sparse_fv1_event_modified_8/checkpoint-259200.npz",
+    "sha256": "e510a05857078bb700eb5c05ceaf68fabb062a3be49612817d44325487399314",
+    "geometry": {
+      "fine_stage_faces": 212,
+      "stage_faces": 56,
+      "stage_width_m": 1120,
+      "max_stage_displacement_m": 40.697051490249265,
+      "mean_stage_displacement_m": 13.097542159578172,
+      "active_area_m2": 14163600,
+      "added_footprint_m2": 163975
+    },
+    "forcing": {
+      "duration_h": 48,
+      "ari_years": 100,
+      "hirds_version": 4,
+      "climate": "historical",
+      "nodes": 578,
+      "rate_nodes_sha256": "f8936d9aa11897c15963c073015342fbbc15f34a0fb064f532e5d8039aab606a",
+      "node_times_sha256": "0ec50d187829ab6857a834fbb6224fc289fd34eeb6a4a8559090e6132bf13334",
+      "mean_depth_m": 0.27209564626437216,
+      "integrated_volume_m3": 3809237.0118338615,
+      "peak_time_h": 23.958333333333332,
+      "peak_rate_mm_h": 74.62213589837624
+    }
+  },
+  "method": "fv1",
+  "execution": "sparse",
+  "cuda_graph": true,
+  "device": "NVIDIA GeForce RTX 4070 Ti SUPER",
+  "end_s": 259200,
+  "sample_s": 300,
+  "loading_s": 0.004619972984073684,
+  "hydraulic_s": 106.17825821333099,
+  "runtime_s": 106.43908208899666,
+  "configuration": {
+    "solver_method": "fv1",
+    "nx": 211,
+    "ny": 281,
+    "dx": 20.0,
+    "dy": 20.0,
+    "gravity": 9.80665,
+    "dry_depth": 0.0001,
+    "cfl": 0.4,
+    "maximum_dt": 1.0,
+    "minimum_dt": 1e-06,
+    "stage_boundary_momentum": "discharge_extrapolation",
+    "flux_scheme": "contact_hll",
+    "bed_reconstruction": "limited_linear",
+    "cfl_depth_bound": "trace_envelope",
+    "cfl_trace_revision": 2
+  },
+  "precision": {
+    "state_storage": "float64",
+    "arithmetic": "float64",
+    "manning_depth_power": "float64",
+    "face_flux": "fp64",
+    "predictor": "fp64"
+  },
+  "steps": 645166,
+  "active_cells": 35409,
+  "raster_cells": 59291,
+  "peak_pool_bytes": 16419292,
+  "live_pool_bytes": 16419276,
+  "peak_net_m3_s": 167.3318739159681,
+  "peak_interval_end_s": 88200.0,
+  "ledger": {
+    "rain": 3809237.0118337865,
+    "infiltration": 2139285.305644245,
+    "boundary_inflow": 0.0,
+    "boundary_outflow": 1630756.0629695295,
+    "storage": 39195.64322001539,
+    "residual": -3.3105607144534588e-09
+  },
+  "max_depth_quantiles_m": [
+    0.006205345079664131,
+    0.03551342145942295,
+    0.11586789698155686,
+    0.7012939711910839,
+    5.691733936199595
+  ],
+  "extent_m2": [
+    4165200.0,
+    1139200.0,
+    772800.0
+  ]
+}

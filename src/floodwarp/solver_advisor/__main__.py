@@ -37,7 +37,7 @@ def run(*, arguments):
         resolution=float(opt["--resolution"]),
         objective=opt["--objective"],
         output=Path(opt["--output"]),
-        model=load_model(path=opt.get("--model")),
+        model=load_model(path=opt["--model"]) if "--model" in opt else None,
     )
     if "--tolerance" in opt:
         options["tolerance"] = float(opt["--tolerance"])

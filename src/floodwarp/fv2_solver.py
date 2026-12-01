@@ -16,7 +16,8 @@ class FV2Solver(FullSWESolver):
 
     def __init__(
         self, *, limiter="mc", execution_mode="dense", structures=(), flux_scheme=DEFAULT_FULL_SWE_FLUX,
-        free_boundary_reconstruction=None, manning_precision="fp64", flux_precision="fp64", **options
+        free_boundary_reconstruction=None, manning_precision="fp64", flux_precision="fp64",
+        predictor_precision="fp64", **options
     ):
         """Configure the MUSCL scheme and source arithmetic.
 
@@ -25,6 +26,9 @@ class FV2Solver(FullSWESolver):
             precision throughout. State, geometry and water ledgers use FP64.
         :param flux_precision: "fp32_wet" uses mixed arithmetic on fully
             wet interior Hancock contact-HLL faces. "fp64" uses FP64 fluxes.
+        :param predictor_precision: "fp32_advection" evaluates Hancock
+            velocity slopes and predictor momentum advection in FP32.
+            Depth, pressure and the accepted state update use FP64.
         """
         if structures:
             raise ValueError(
@@ -45,6 +49,12 @@ class FV2Solver(FullSWESolver):
             raise ValueError("Mixed face arithmetic requires Hancock with contact_hll")
         self.flux_precision = flux_precision
         self._mixed_flux = int(flux_precision == "fp32_wet")
+        if predictor_precision not in ("fp64", "fp32_advection"):
+            raise ValueError("predictor_precision requires fp64 or fp32_advection")
+        if predictor_precision == "fp32_advection" and not self._mixed_flux:
+            raise ValueError("Mixed predictor arithmetic requires Hancock with fp32_wet face flux")
+        self.predictor_precision = predictor_precision
+        self._mixed_predictor = int(predictor_precision == "fp32_advection")
         if flux_scheme != "contact_hll" and not (
             self.method_name == "fv1_hancock" and flux_scheme == "low_froude_hll"
         ):
@@ -124,6 +134,7 @@ class FV2Solver(FullSWESolver):
                 wp.array(np.flatnonzero(live).astype(np.int32), dtype=wp.int32, device=self.device)
                 for live in (mask, live_x, live_y)
             ]
+        self.execution_mode = mode
         self._graph = None
 
     def execution_diagnostics(self):
@@ -195,6 +206,8 @@ class FV2Solver(FullSWESolver):
             configuration["manning_precision"] = self.manning_precision
         if self._mixed_flux:
             configuration["flux_precision"] = self.flux_precision
+        if self._mixed_predictor:
+            configuration["predictor_precision"] = self.predictor_precision
         return configuration
 
     def restore_state(self, *, state):
@@ -296,6 +309,7 @@ class FV2Solver(FullSWESolver):
                         self.dry_depth,
                         self._limiter_code,
                         f["types_x"], f["types_y"], int(self.free_boundary_reconstruction == "one_sided"),
+                        self._mixed_predictor,
                     ],
                     layout=0,
                 )
@@ -323,6 +337,7 @@ class FV2Solver(FullSWESolver):
                     self.gravity,
                     self.dry_depth,
                     self.cfl,
+                    self._mixed_predictor,
                 ]
                 if self._fuse_prediction:
                     arguments.extend([self._shock_flags, f["bed"], self.nx, self.ny, self._limiter_code])

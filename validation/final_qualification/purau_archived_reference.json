@@ -1,0 +1,93 @@
+{
+  "source": "../Overlander/.external/actual_purau_fv1/run_20261101T011449_568400Z",
+  "physical_sha256": "db8da49a6f97f52890439336b36b9864b75f9dff9a6fbff0e86f1fb531a2cd51",
+  "source_commit": "a44e84826fe79f6ff625aace45d044f9d214bf22",
+  "settings": {
+    "gravity": 9.80665,
+    "dry_depth": 0.0001,
+    "cfl": 0.4,
+    "maximum_dt": 1.0,
+    "minimum_dt": 0.0,
+    "flux_scheme": "contact_hll",
+    "stage_boundary_momentum": "velocity_extrapolation"
+  },
+  "active_cells": 660178,
+  "stage_faces": 89,
+  "completion": {
+    "status": "completed",
+    "binding": "50cab844c10ebab57b4505cb31caecf78b8fb9b9e81332382e7914d7ed4ed0ef",
+    "duration_s": 259200.0,
+    "steps": 1267494,
+    "diagnostics": {
+      "time_s": 259200.0,
+      "steps": 1267494,
+      "budget": {
+        "rain": 5011056.348295235,
+        "infiltration": 2414865.2455489626,
+        "boundary_inflow": 0.0,
+        "boundary_outflow": 2584041.161667349,
+        "storage": 12149.941078980079,
+        "residual": -5.643596523441374e-08
+      },
+      "expected_rain_m3": 5011056.348295344,
+      "mass_relative": 1.1262289088729425e-14,
+      "independently_integrated_net_boundary_m3": 2584041.161667349,
+      "instantaneous_net_boundary_m3_s": 0.0,
+      "maximum_face_discharge_m2_s": 5.730941797311544e-06,
+      "minimum_depth_m": 0.0,
+      "maximum_inundation_depth_m": 3.762301772987642
+    },
+    "costs": {
+      "hydraulic_seconds": 1406.4232025393867,
+      "compilation_seconds": 0.031499257835093886,
+      "capture_seconds": 0.1472608299809508,
+      "checkpoint_io_seconds": 114.7978869592771,
+      "diagnostic_seconds": 12.47810232883785,
+      "output_io_seconds": 0.5034886699868366
+    },
+    "numerical": {
+      "solver_method": "fv1",
+      "nx": 766,
+      "ny": 1310,
+      "dx": 5.0,
+      "dy": 5.0,
+      "gravity": 9.80665,
+      "dry_depth": 0.0001,
+      "cfl": 0.4,
+      "maximum_dt": 1.0,
+      "minimum_dt": 0.0,
+      "stage_boundary_momentum": "velocity_extrapolation",
+      "flux_scheme": "contact_hll"
+    },
+    "execution": {
+      "execution_mode": "sparse",
+      "tile_size": 8,
+      "dense_fraction": 0.65
+    },
+    "model_hash": "sha256:f66f553bd8be47d35b66c590bd166f08c3962ac9723e9dae746e0a29dfbfed31",
+    "source_commit": "a44e84826fe79f6ff625aace45d044f9d214bf22",
+    "source_hashes": {
+      "tools/run_actual_purau_fv1.py": "76633465f33388498d2cdee4a613b99939e826f800f6d4d345bfbec8a0c88020",
+      "tools/fv1_dataset_io.py": "dd0d7049efa8be393c1d6ee0de65bc7be63fbe0b4fa2eb613bba889cb0414a6e",
+      "overland_flow/full_swe_solver.py": "daf927fc1f3de9c8ffab46552924ead2bbcba279bf642fcbeef567ba067b2826",
+      "overland_flow/full_swe_kernels.py": "f8e3c381b82756bfcc374bb10ebcda26e24e69dbb3e143b82eb60b484f3d0757",
+      "overland_flow/sparse_fv1.py": "853ffb0a120dacf120868e91f20a3f0085a2c96af7e89b719830fb2abb233f46",
+      "overland_flow/sparse_fv1_kernels.py": "0c4058ed1660bff99c27e290a16cb206bb8b453ef35f975aadd20d9e855e213e",
+      "overland_flow/config.py": "0de56d7cf9ce2ba25da6f0bcfa5d64190ab4d39dae3aeb092df277dff3261742",
+      "examples/prepared_cases.py": "034353b0f32d5f8fb61afdaccb476a1c4a7b6f197dbc6823a8620f0ab7b8a1e2",
+      "examples/prepared_inputs.py": "45c68987d801ebad2e6c531e6f353fddc86a2ea2f0fd61275f7ca61006c2f42e",
+      "examples/prepared_boundaries.py": "a392bcaf7d4089cd6d3cdf0ef084f231c48e134c1747370ce8b38923a50b2002",
+      "examples/prepared_boundary_geometry.py": "2024dece04936c21db85f1c4713733bf534dc943c1848d40725c7918ddda6ccd"
+    },
+    "physical_sha256": "db8da49a6f97f52890439336b36b9864b75f9dff9a6fbff0e86f1fb531a2cd51",
+    "outputs": {
+      "final_fields.npz": "a7ba478b0693ba01c3b97c2746ea87762fa52dbd24697ab2d09fcd828eeffda8",
+      "hydrograph.csv": "1fcb7ad453daebc682128323780912c281770187c5dc744ae10e069e72fdf0af",
+      "committed.json": "ffccf68ca401baa162280d5da1abcd894222b157d716d7f8c78669bf43ebe139",
+      "final_depth_m.tif": "6aea8af013ac91452be246f89a5bebc54d6b33556674915d2d6a42cfb9aa5bc6",
+      "maximum_depth_m.tif": "baf65d8aebad35cac8f1b7178889202ab69718e73b8534acb0c51c6d07c22984"
+    },
+    "completed_at": 1793497375.4819136,
+    "timing_note": "Hydraulic/compile/capture costs cover committed work. Archive IO and diagnostics are timed separately; metadata/process overhead and failed attempts remain in supervisor wall-time records."
+  }
+}

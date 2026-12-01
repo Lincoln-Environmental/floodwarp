@@ -267,9 +267,15 @@ def test_saved_ui_replay_and_matched_preset(inputs):
     from dataclasses import asdict
 
     old_request = asdict(inputs)
-    del old_request["solver_method"]
+    for name in ("solver_method", "bed_reconstruction", "cfl_depth_bound", "cfl_trace_revision"):
+        del old_request[name]
     restored = RunConfig.from_saved(options=old_request)
     fv1 = create_run_model(prepared=prepare_run(config=restored))
     assert fv1.solver.numerical_configuration()["solver_method"] == "fv1"
+    assert fv1.solver.bed_reconstruction == "constant"
+    assert fv1.solver.cfl_depth_bound == "doubled"
+    fresh = prepare_run(config=replace(inputs, solver_method="fv1"))
+    assert fresh.summary["numerical_defaults"]["cfl_trace_revision"] == 2
+    assert create_run_model(prepared=fresh).solver.cfl_trace_revision == 2
     with pytest.raises(ValueError, match="profile requires FV1"):
         prepare_run(config=replace(inputs, numerical_profile="orton_bradley_matched"))

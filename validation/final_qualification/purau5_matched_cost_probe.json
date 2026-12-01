@@ -1,0 +1,108 @@
+{
+  "time_s": 90000.0,
+  "duration_s": 300.0,
+  "variants": {
+    "constant_sparse": {
+      "steps": 2417,
+      "wall_s": 5.202523323008791,
+      "hydraulic_s": 5.202414269995643,
+      "ms_per_step": 2.152426259824428,
+      "min_dt_s": 0.012717898396658711,
+      "mean_dt_s": 0.12412081092263136,
+      "execution": {
+        "execution": "sparse_uniform",
+        "tile_size": 8,
+        "seed_tiles": 10541,
+        "work_tiles": 11076,
+        "total_tiles": 15744,
+        "dense_fallback": true,
+        "evaluated_cells": 1003460,
+        "evaluated_faces_x": 1004770,
+        "evaluated_faces_y": 1004226,
+        "scheduling_bytes": 251908,
+        "storage": "dense",
+        "resolution": "uniform"
+      },
+      "controls": {
+        "bed_reconstruction": "constant",
+        "execution_mode": "sparse"
+      }
+    },
+    "limited_dry_fan_sparse": {
+      "steps": 2976,
+      "wall_s": 9.536851862008916,
+      "hydraulic_s": 9.5367377520015,
+      "ms_per_step": 3.2045489758069556,
+      "min_dt_s": 0.08860002110304777,
+      "mean_dt_s": 0.10080645161290322,
+      "execution": {
+        "execution": "sparse_uniform",
+        "tile_size": 8,
+        "seed_tiles": 10541,
+        "work_tiles": 11076,
+        "total_tiles": 15744,
+        "dense_fallback": true,
+        "evaluated_cells": 1003460,
+        "evaluated_faces_x": 1004770,
+        "evaluated_faces_y": 1004226,
+        "scheduling_bytes": 251908,
+        "storage": "dense",
+        "resolution": "uniform"
+      },
+      "controls": {
+        "bed_reconstruction": "limited_linear",
+        "execution_mode": "sparse"
+      }
+    },
+    "hancock_wet_faces": {
+      "steps": 3432,
+      "wall_s": 12.093938215984963,
+      "hydraulic_s": 12.09380653401604,
+      "ms_per_step": 3.523836402685326,
+      "min_dt_s": 0.05570781425922178,
+      "mean_dt_s": 0.08741258741258741,
+      "execution": {
+        "execution": "dense_uniform",
+        "storage": "dense",
+        "scheduling_bytes": 0,
+        "scheduled_indices": [
+          0,
+          0,
+          0
+        ]
+      },
+      "controls": {
+        "limiter": "adaptive",
+        "manning_precision": "fp32_power",
+        "flux_precision": "fp32_wet",
+        "execution_mode": "dense"
+      }
+    },
+    "hancock_combined": {
+      "steps": 3432,
+      "wall_s": 11.275820038979873,
+      "hydraulic_s": 11.275701661012135,
+      "ms_per_step": 3.285460856938268,
+      "min_dt_s": 0.055707060964778066,
+      "mean_dt_s": 0.08741258741258741,
+      "execution": {
+        "execution": "dense_uniform",
+        "storage": "dense",
+        "scheduling_bytes": 0,
+        "scheduled_indices": [
+          0,
+          0,
+          0
+        ]
+      },
+      "controls": {
+        "limiter": "adaptive",
+        "manning_precision": "fp32_power",
+        "flux_precision": "fp32_wet",
+        "predictor_precision": "fp32_advection",
+        "execution_mode": "dense"
+      }
+    }
+  },
+  "device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+}

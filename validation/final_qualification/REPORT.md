@@ -1,0 +1,184 @@
+# FloodWarp production qualification
+
+Measurements use the prepared Purau and Orton Bradley inputs on an RTX 4070
+Ti SUPER with driver 595.99.02, Python 3.14.7 and Warp 1.17.0. Warmed
+load-through-result timing includes model construction, graph capture, accepted
+steps, five-minute hydrograph samples and final field and ledger retrieval.
+Each timing is a single complete event. The mapped physical inputs and the
+CFL coefficient are fixed within each matched comparison.
+
+## Numerical controls
+
+New limited-linear FV1 uses the source-aware trace envelope with dry-side
+HLL fan speeds. For wet left and dry right, the outward fan reaches
+(u+2sqrt{gh}). At a left dry front it reaches (u-2sqrt{gh}).
+The reduction bounds post-source depths through the current rain interval,
+then encloses the positivity-limited traces. The hydrostatic cut can remove
+up to the adjacent centre-bed step because both limited bed traces move
+towards each other. The extra gravity-wave term applies where the facing
+trace can be dry, including prescribed-stage ghosts. If an uphill neighbour
+stays dry throughout the source interval, both bed traces are constant and
+the sill height can be subtracted exactly from the incoming depth bound.
+An unsubmerged sill therefore imposes no extra dry-fan constraint. Uniform
+wet interiors retain the endpoint envelope. The global step still uses the same CFL
+coefficient and the same conservative mass flux, limiter and water ledger.
+[Analytical dry-state solution](https://www.clawpack.org/riemann_book/html/Shallow_water.html)
+
+The focused checks exercise the analytical uniform lake, a dry neighbour,
+a steep sill that cuts a wet neighbour dry, rain-driven wetting, a sonic
+stage and dense/sparse agreement under rising rain, stage inflow and
+exponential infiltration. The replay checks cover the original doubled
+depth and the endpoint-only trace revision. The hydraulic identity records
+the latter as it appeared in historical files. The descriptive checkpoint
+metadata records resolved arithmetic and scheduling. [FV1 checks](../../tests/test_fv1_trace_cfl.py)
+
+Hancock's combined candidate uses FP32 wet contact-HLL, reconstructed
+velocity slopes and predictor momentum advection. FP64 covers conservative
+state, bed and surface geometry, continuity, hydrostatic pressure, time,
+the midpoint acceptance checks and water accounting. The lake test spans
+a partly dry bed at a 1,000,000 m datum. The 0.2 mm Manning sheet and its
+interior transport retain the existing tolerances. [Hancock checks](../../tests/test_hancock_manning_precision.py)
+
+## Complete events and Purau runtime attribution
+
+On the 20 m Orton Bradley event, adding the uphill-sill condition
+reduced accepted steps from 645,166 to 427,825 over 72 hours. The
+initial dry-fan trial took 106.4 s with sparse scheduling and the
+updated trial took 79.6 s with dense scheduling. The accepted-step
+comparison isolates the CFL change because scheduling preserves
+the hydraulic operator. The timings include the scheduling difference.
+[Initial trial](orton20_fv1_sparse.json) · [Updated trial](orton20_fv1_dense.json) · [Field and hydrograph comparison](orton20_cfl_comparison.json)
+
+At 10 m, the FP64-face Hancock control took 435.4 s for 724,047 steps and
+the combined candidate took 423.5 s for 723,971 steps. Outlet NRMSE was
+0.0047%, the peak occurred in the same five-minute bin, and the event
+maximum-depth RMSE was 0.40 mm. There were 25, 4 and 3 threshold crossings
+at 10, 50 and 100 mm. The largest change in a single cell was 47 mm.
+Both used about 102 MiB of Warp pool memory. The wet-face-only control
+took 445.8 s for 724,027 steps. Adding the predictor reduced time by
+5.0% against that control and by 2.8% against the factory FP64-face path.
+[Wet-face control](orton10_wet_faces_dense.json) · [Wet-face versus combined fields](orton10_wet_faces_comparison.json) [FP64-face control](orton10_hancock_dense.json) · [Combined candidate](orton10_combined_dense.json) · [Direct comparison](orton10_combined_comparison.json)
+
+The 70 min 26 s initial Purau diagnostic used the prepared 5 m terrain with
+zero infiltration and 87 stage faces mapped from an archived line. It
+completed 48 hours, with 1,321,598 steps and 4.973 million m³ exported.
+The earlier reference used the same 1,003,460-cell raster, including 660,178
+active cells, with its actual 89 stage faces and mapped exponential
+infiltration. That reference took 26.58 min wall time over 72 hours,
+including checkpoint IO and one recovery, or 23.44 min measured hydraulic
+time. It infiltrated 2.415 million m³ and exported 2.584 million m³.
+The different source and boundary configuration makes the 70-minute
+diagnostic unsuitable as a matched runtime or accuracy comparison.
+[Initial Purau diagnostic](purau5_fv1_sparse.json)
+
+On the archived Purau crest with the exact physical inputs and cumulative
+soil state, one 300 s model window gave the following results.
+
+| Method | Accepted steps | Hydraulic seconds | Milliseconds per accepted step |
+|---|---:|---:|---:|
+| Historical constant-bed FV1 | 2,417 | 5.20 | 2.15 |
+| Corrected FV1 with the dry-fan envelope | 2,976 | 9.54 | 3.20 |
+| Hancock with FP32 wet faces | 3,432 | 12.09 | 3.52 |
+| Hancock with the combined predictor | 3,432 | 11.28 | 3.29 |
+
+The matched window shows both a larger number of steps and more work per
+step for corrected FV1. Combined Hancock reduced the wet-face control
+time by 6.8% in this window. These saved-state data locate the peak-flow
+cost and do not establish complete-event savings in Purau.
+[Matched crest timings](purau5_matched_cost_probe.json)
+
+## Interpreting the Orton Bradley inundation differences
+
+At 20 m, the 72-hour FV1 and Hancock maxima give 0.749, 0.923 and 0.932
+intersection-over-union at 10, 50 and 100 mm. Among 2,672 disagreements at
+10 mm, 2,454 cells are FV1-only and 218 are Hancock-only. In 2,669 of these
+cells both peak depths stay below 50 mm. About 70% are within one cell
+(including diagonals) of the other footprint and 39 are within 200 m of a
+stage face. The asymmetric fringes on steep tributaries are consistent
+with greater FV1 wet-front spreading on the same input terrain. The
+analytical shear pulse independently shows greater FV1 momentum diffusion.
+This comparison leaves individual contributions from momentum
+reconstruction, source splitting and time integration unresolved.
+[Difference map](orton20_extent.png) · [Spatial measurements](orton20_spatial.json) · [Analytical shear pulse](../targeted_solver_review/DIFFUSION.md)
+
+Large local channel and near-coast differences can coexist with high
+50 and 100 mm footprint agreement. At the largest 20 m disagreement,
+89 m from a stage face, FV1 reaches 0.644 m, Hancock 0.129 m and
+adaptive RK2 0.248 m. All exceed 100 mm there. Across the common active
+grid, maximum-depth RMSE against the archived RK2 field is 12.0 mm for
+FV1 and 4.7 mm for Hancock. The RK2 archive ends at 48 h. The available FV1 and Hancock maps extend
+to 72 h. RK2 uses the same 20 m
+terrain and related MUSCL reconstruction, so the comparison supports
+formulation sensitivity on that grid. At 10 m the archived forcing and
+the measured Hancock candidate have virtually all threshold maxima by
+48 h. [Adaptive RK2 event](../fv2_review/regimes/20m_event.json)
+
+On the common 48-hour hydrograph, corrected FV1 and Hancock differ
+from the adaptive RK2 reference by 0.63% and 0.19% NRMSE, respectively.
+Their cumulative outlet volumes differ from RK2 by −0.23% and +0.022%,
+with peak bins offset by one minute and zero minutes, respectively.
+This supports considering corrected FV1 for hydrograph applications with
+those tolerances. [Common-window discharge comparison](orton20_hydrograph_reference.json)
+
+The existing 1 m Orton coastal-tile reference separates represented terrain
+from hydraulic spacing. For the historical FV1 within that tile, refining
+hydraulic spacing from 5 m to 1 m at fixed terrain changed the maximum-depth
+field by 2.9 mm RMSE. Switching to native terrain at the same 1 m hydraulic
+spacing changed it by 73.4 mm, including representation of the mask, forcing
+and stage contacts. Tile cut edges were closed and the finding concerns
+resolution sensitivity in that window. [Fixed-terrain versus native-terrain comparison](../fv2_review/storm_geometry.md)
+
+## Terrain-based selection
+
+On these grids the median adjacent elevation drop was 2.25 m for 10 m
+Orton Bradley and 1.36 m for 5 m Purau. Their valley-width proxies were
+about two cells wide and median Manning n was 0.045 in both. The Orton
+active-domain mean slope was 0.40 and Purau's was 0.48. In Orton Hancock,
+about 21% of active cells crossed 10 mm and the median maximum depth on
+that footprint was about 22 mm. The shallow depth relative to local
+elevation drops helps explain why outlet agreement can coexist with
+resolution-sensitive tributary wetting. Rainfall was spatially uniform
+in Purau and mapped in Orton Bradley. Slope, roughness, width relative
+to grid, activity and expected Froude number give context for a
+comparison. This two-site evidence cannot estimate independent predictive
+weights for these covariates.
+
+Use a reference-checked hydrograph comparison to assess corrected FV1 for
+discharge applications. For detailed inundation, also check threshold
+footprints, maximum depths and local channel flow against an independent
+reference, including a finer DEM where the grid under-resolves controls.
+The production advisor ranks complete-event results that satisfy the
+application's error limits and abstains when the necessary evidence is
+missing. The historical fit is still available with an explicit model path.
+[Advisor inputs and acceptance metrics](../../docs/INPUTS.md#terrain-based-solver-selection)
+
+
+## Production defaults and remaining cost
+
+Keep limited-linear bed reconstruction with the dry-fan trace envelope for
+new FV1. Historical constant beds, doubled depth and endpoint-only traces
+remain selectable for checkpoint replay. Keep adaptive Hancock with
+FP32 Manning depth power, FP64 faces and FP64 predictor as the general
+factory settings. The combined predictor is an opt-in where a matched
+complete-event comparison shows a worthwhile saving and acceptable
+local depth differences.
+
+Keep CUDA graphs enabled where supported. Use dense Hancock for broad wet or
+uniformly forced terrain and tiles for spatially concentrated active areas.
+FV1 keeps exact sparse scheduling and a dense override. Purau's wet crest
+used more than 70% of the raster tiles and triggered the dense fallback.
+Choosing dense directly saved only 1.9% in the zero-infiltration crest
+window. GPU allocation alone did not limit the runs.
+
+The archived profiled dense Hancock step spent roughly 886 μs in the
+predictor, 689 μs in the source passes, 650 μs in face evaluation and
+427 μs in the update after wet-face FP32. The combined prototype reduces
+predictor work while those other passes remain. Purau also exhibits
+substantial per-step FV1 reconstruction and CFL cost at its steep,
+widely wet crest. The end-to-end evidence justifies the dry-sill correction
+and explicit arithmetic choices. Further kernel work would need a
+measurable reduction on the actual deployment workload.
+[Archived kernel breakdown](../next_performance_review/REPORT.md) · [Scheduling and occupancy evidence](../hancock_long_storm_review/REPORT.md)
+
+The prepared elevation sources retain their original CC BY 4.0 data credits.
+[Terrain attribution](../../THIRD_PARTY_NOTICES.md)

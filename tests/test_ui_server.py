@@ -52,12 +52,19 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch):
         with pytest.raises(HTTPError):
             request_json(url=url+'/bootstrap', host='untrusted.example')
         config = RunConfig(dem=str(assets/'dem.tif'), rainfall_csv=str(assets/'rainfall.csv'),
-            output_parent=str(tmp_path), vertical_datum='local', device='cpu')
-        request_json(url=url+'/validate', data=asdict(config), token=boot['token'])
-        first = request_json(url=url+'/run', data=asdict(config), token=boot['token'])
+            output_parent=str(tmp_path), vertical_datum='local', device='cpu', solver_method='fv1')
+        request = asdict(config)
+        for name in ('bed_reconstruction', 'cfl_depth_bound', 'cfl_trace_revision'):
+            del request[name]
+        preview = request_json(url=url+'/validate', data=request, token=boot['token'])
+        assert preview['summary']['numerical_defaults']['cfl_trace_revision'] == 2
+        first = request_json(url=url+'/run', data=request, token=boot['token'])
+        saved = json.loads((Path(first['output'])/'request.json').read_text())
+        assert saved['config']['cfl_depth_bound'] == 'trace_envelope'
+        assert saved['config']['cfl_trace_revision'] == 2
         assert first['state'] == 'running'
         with pytest.raises(HTTPError):
-            request_json(url=url+'/run', data=asdict(config), token=boot['token'])
+            request_json(url=url+'/run', data=request, token=boot['token'])
         assert len(list(tmp_path.glob('floodwarp-*'))) == 1
         (Path(first['output'])/'checkpoint.npz.incomplete.npz').write_bytes(b'incomplete')
         assert 'checkpoint.npz.incomplete.npz' not in request_json(url=url+'/status')['files']

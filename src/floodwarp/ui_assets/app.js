@@ -47,8 +47,15 @@ function review(result) {
   const mixedOperators = [];
   if (s.precision.manning_depth_power === 'float32') mixedOperators.push('FP32 Manning depth power');
   if (s.precision.face_flux === 'fp32_wet') mixedOperators.push('FP32 wet-face arithmetic');
+  if (s.precision.predictor === 'fp32_advection') mixedOperators.push('FP32 velocity slopes and predictor advection');
   const arithmetic = mixedOperators.length ? mixedOperators.join(' · ') : 'FP64 arithmetic';
   byId('summary').textContent = `${s.solver}${s.limiter ? ' · '+s.limiter : ''} · FP64 state · ${arithmetic} · ${s.execution} · resolved device ${s.device} · ${boundary} (${s.free_faces} FREE, ${s.stage_faces} stage faces) · ${roughness} · ${infiltration} · ${s.active_cells.toLocaleString()} active cells · ${s.cell_size_m.join(' × ')} m · ${s.duration_s} s · ${s.numerical_profile} · CFL ${s.numerical_defaults.cfl} · dt ${s.numerical_defaults.minimum_dt_s}–${s.numerical_defaults.maximum_dt_s} s · ${s.numerical_defaults.stage_boundary_momentum}`;
+  if (s.numerical_defaults.bed_reconstruction) {
+    const settings = s.numerical_defaults;
+    const cfl = settings.cfl_depth_bound === 'trace_envelope' ? (settings.cfl_trace_revision === 1 ? 'endpoint trace CFL' : 'dry-fan trace CFL') : 'historical CFL depth bound';
+    byId('summary').textContent += ` · ${settings.bed_reconstruction} bed · ${cfl}`;
+  }
+  if (s.cuda_graph) byId('summary').textContent += ' · CUDA graph';
   if (s.stage_range_m) byId('summary').textContent += ' · absolute stage '+s.stage_range_m.map(formatMapValue).join('–')+' m '+s.vertical_datum;
   if (s.exponential_ranges) byId('summary').textContent += ' · f0 '+s.exponential_ranges.f0.map(formatMapValue).join('–')+' m/s · fd '+s.exponential_ranges.fd.map(formatMapValue).join('–')+' m · k '+s.exponential_ranges.conductivity.map(formatMapValue).join('–')+' m/s';
   byId('terrain-preview').src = 'data:image/png;base64,'+result.terrain_png;

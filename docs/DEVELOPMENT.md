@@ -2,13 +2,16 @@
 
 New full-SWE factory models on dev select adaptive MUSCL–Hancock with FP32
 Manning depth power and FP64 state. New endpoint-HLL FV1 models use limited
-bed and water-surface traces with the verified sparse schedule. See the
-[targeted qualification](../validation/targeted_solver_review/REPORT.md).
+bed and water-surface traces with the verified sparse schedule. Their
+source-aware CFL envelope includes the dry-side fan, including when the
+hydrostatic cut dries a reconstructed endpoint. The historical CFL bounds
+remain available for replay. See the [direct input controls](INPUTS.md)
+and [targeted qualification](../validation/targeted_solver_review/REPORT.md).
 
-The [next-stage review](../validation/next_performance_review/REPORT.md)
-compares the revised velocity CFL bound for limited-linear FV1 and selective
-wet-face arithmetic for Hancock on the same archived event inputs. Their
-numerical options participate in checkpoint identity.
+The [prior performance review](../validation/next_performance_review/REPORT.md)
+compares the endpoint-only CFL envelope and selective wet-face arithmetic
+on archived event inputs. The checkpoint identifies the two generations of
+the trace envelope and records operator precision and the execution used.
 
 The 6-hour synthetic storm study includes explicit tiled Hancock execution,
 an optional directional CFL control and transactional hydraulic structures.

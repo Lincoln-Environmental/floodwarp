@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from floodwarp.terrain_advisor.diagnostics import analyse_array
-from floodwarp.solver_advisor.model import descriptors, scales, recommend
+from floodwarp.solver_advisor.model import descriptors, scales, recommend, recommend_catchment
 
 
 def test_closed_pit_volume_and_planar_grid_identity():
@@ -116,3 +116,21 @@ def test_practical_inundation_abstains_without_independent_threshold_evidence():
         assert decision["status"] == "insufficient_evidence"
         assert "independent validation" in decision["reason"]
         assert decision["objective"] != "inundation"
+
+
+def test_catchment_selection_uses_reference_for_the_requested_observable():
+    features = dict(resolution=10.0, channel_width_m=5.0, expected_depth_m=0.1,
+                    face_drop_p50_m=0.4, expected_velocity_m_s=1.0)
+    errors = dict(hydrograph_nrmse=0.01, peak_relative_error=0.02,
+                  peak_timing_s=300.0, volume_relative_error=0.01)
+    pilot = dict(event="matched event", reference="fine-grid solution",
+                 resolution_m=10.0, hardware="CUDA device", limits=errors,
+                 runs=dict(fv1=dict(runtime_s=100.0, errors=errors),
+                           fv1_hancock=dict(runtime_s=140.0, errors=errors)))
+    hydrograph = recommend_catchment(features=features, objective="discharge", pilot=pilot)
+    assert hydrograph["method"] == "fv1"
+    assert hydrograph["physical_indicators"]["depth_to_median_bed_step"] == 0.25
+    assert hydrograph["physical_indicators"]["surveyed_channel_cells"] == 0.5
+    extent = recommend_catchment(features=features, objective="inundation_extent", pilot=pilot)
+    assert extent["status"] == "insufficient_evidence"
+    assert extent["method"] is None

@@ -14,7 +14,7 @@ def test_trace_cfl_uses_undoubled_uniform_depth(tmp_path):
         bed_elevation=np.full(shape, 1.0e6), manning_n=0.035,
         active_mask=np.ones(shape, dtype=bool), bed_reconstruction="limited_linear",
     )
-    original = FullSWESolver(**options)
+    original = FullSWESolver(**options, cfl_depth_bound="doubled")
     envelope = FullSWESolver(**options, cfl_depth_bound="trace_envelope")
     for solver in (original, envelope):
         solver.set_water_depth(depth=1.0)
@@ -82,3 +82,62 @@ def test_trace_cfl_conserves_rising_rain_and_stage_on_dry_mask(device):
         assert abs(balance["residual"]) <= 1e-8 * max(1.0, balance["rain"] + balance["boundary_inflow"])
     np.testing.assert_array_equal(sparse.get_conservative_state(), dense.get_conservative_state())
     assert sparse.steps == dense.steps
+
+
+@pytest.mark.parametrize("wet_neighbor", [False, True])
+def test_trace_cfl_includes_dry_rarefaction_after_hydrostatic_cut(wet_neighbor):
+    # Either the neighbour starts dry, or the sill removes the full depth
+    # of its wet trace. Mirror the face and rotate it in the second case.
+    bed = np.array([[0.0], [2.0]]) if wet_neighbor else np.zeros((1, 2))
+    depth = np.array([[1.0], [1.0]]) if wet_neighbor else np.array([[1.0, 0.0]])
+    solver = FullSWESolver(
+        ny=bed.shape[0], nx=bed.shape[1], dx=1.0, dy=1.0,
+        bed_elevation=bed, active_mask=np.ones_like(bed, dtype=bool),
+        manning_n=0.035, bed_reconstruction="limited_linear",
+    )
+    solver.set_water_depth(depth=depth)
+    assert solver.cfl_depth_bound == "trace_envelope"
+    dt = solver.step()
+    np.testing.assert_allclose(dt, 0.4 / (3.0 * np.sqrt(9.81)), rtol=2e-14)
+    assert solver.get_water_depth().min() >= 0.0
+    assert abs(solver.cumulative_accounting()["residual"]) < 1e-12
+
+
+def test_trace_cfl_dry_uphill_sill_does_not_restrict_a_lake():
+    bed = np.array([[0.0, 2.0]])
+    solver = FullSWESolver(
+        ny=1, nx=2, dx=1.0, dy=1.0, bed_elevation=bed,
+        active_mask=np.ones_like(bed, dtype=bool), manning_n=0.035,
+        bed_reconstruction="limited_linear",
+    )
+    solver.set_water_depth(depth=np.array([[1.0, 0.0]]))
+    dt = solver.step()
+    np.testing.assert_allclose(dt, 0.4 / (2.0 * np.sqrt(9.81)), rtol=2e-14)
+    np.testing.assert_array_equal(solver.get_water_depth(), [[1.0, 0.0]])
+    np.testing.assert_array_equal(solver.get_momentum(), np.zeros((2, 1, 2)))
+
+
+def test_trace_cfl_bounds_rain_driven_dry_fan_and_replays_endpoint_checkpoint(tmp_path):
+    options = dict(
+        ny=1, nx=2, dx=2.0, dy=1.0,
+        bed_elevation=np.zeros((1, 2)), active_mask=np.ones((1, 2), dtype=bool),
+        manning_n=0.035, bed_reconstruction="limited_linear",
+        maximum_dt=0.5, cfl_depth_bound="trace_envelope",
+    )
+    old = FullSWESolver(**options, cfl_trace_revision=1)
+    revised = FullSWESolver(**options)
+    for solver in (old, revised):
+        solver.set_source_rates(rain=np.array([[1.0, 0.0]]))
+    assert "cfl_trace_revision" not in old.capture_state()["configuration"]
+    checkpoint = tmp_path / "endpoint_trace.npz"
+    old.save_checkpoint(path=checkpoint)
+    with pytest.raises(ValueError, match="configuration"):
+        revised.load_checkpoint(path=checkpoint)
+    replay = FullSWESolver(**options, cfl_trace_revision=1)
+    replay.load_checkpoint(path=checkpoint)
+    wave = np.sqrt(9.81 * 0.5)
+    np.testing.assert_allclose(old.step(), 0.4 / (1.5 * wave), rtol=2e-14)
+    assert old.time == replay.step()
+    np.testing.assert_array_equal(old.get_conservative_state(), replay.get_conservative_state())
+    np.testing.assert_allclose(revised.step(), 0.4 / (2.0 * wave), rtol=2e-14)
+    assert revised.get_water_depth()[0, 1] > 0.0

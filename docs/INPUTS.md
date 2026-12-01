@@ -30,9 +30,10 @@ canonical method. FV1, MUSCL–Euler, FV2 and LI remain explicitly selectable.
 Use `create_model_from_config(terrain=terrain, options=options)` to restore
 saved Python options. A saved configuration without a solver selects
 historical FV1. An explicit historical `fv1_hancock` without a limiter uses MC.
-Omitted bed and Manning arithmetic options in saved configurations resolve
-to constant-bed FV1 and FP64 Hancock. Store the resolved method, limiter and
-arithmetic options when saving a fresh configuration. For older LI
+Omitted bed, CFL and Manning arithmetic options in saved configurations resolve
+to constant-bed FV1, the historical FV1 depth bound and FP64 Hancock.
+Store the resolved method, limiter and arithmetic options when saving a
+fresh configuration. For older LI
 configurations explicitly specify `li`. `initial_depth` or `initial_stage`
 accepts a scalar or spatial field;
 they are mutually exclusive. Stages require `stage_datum` matching terrain.
@@ -64,12 +65,15 @@ the alternative star-bound, Roe and HLLC fluxes retain constant-bed FV1 by
 default. See the
 [Manning plane verification](../validation/targeted_solver_review/FV1.md).
 
-For limited-linear FV1, select `cfl_depth_bound="trace_envelope"` to use
-source-adjusted cell and face-depth bounds with the existing CFL coefficient.
-The calculation includes wetting, infiltration and prescribed stages. It
-adds 16 bytes of device scratch per raster cell. `cfl_depth_bound="doubled"`
-selects the original depth bound and is the interpretation for a missing
-checkpoint option. See the [matched performance review](../validation/next_performance_review/REPORT.md).
+New limited-linear FV1 uses `cfl_depth_bound="trace_envelope"`. It bounds
+source-adjusted, hydrostatically reconstructed traces and accounts for the
+dry-side HLL fan only at faces that can be dry. It adds 16 bytes of device
+scratch per raster cell. Select `cfl_depth_bound="doubled"` for the original
+depth bound and for checkpoints that omit the option. A historical checkpoint
+that records `"trace_envelope"` without a revision requires
+`cfl_trace_revision=1` for exact replay. New trace checkpoints record
+`cfl_trace_revision=2`. `create_model_from_config` applies the historical
+interpretation when the revision is absent.
 
 v0.1.1 FV1 defaults to exact-zero sparse execution on the same uniform grid,
 with dense FP64 state, 8×8 tiles and a 0.65 dense-indexing fallback fraction.
@@ -239,9 +243,54 @@ face storage and state updates. Boundary, wet/dry and out-of-range faces use
 FP64. The default `flux_precision="fp64"` also interprets checkpoints that
 omit this option. See the [precision comparisons](../validation/next_performance_review/REPORT.md).
 
+With `flux_precision="fp32_wet"`, the explicit
+`predictor_precision="fp32_advection"` option also uses FP32 for
+interior velocity slopes and predictor momentum advection. The
+continuity derivative, depth and topographic increments, hydrostatic
+pressure, conservative updates and water accounting use FP64. The
+default predictor remains FP64. Select `manning_precision="fp64"`,
+`flux_precision="fp64"` and `predictor_precision="fp64"` for the
+fully FP64 control. The chosen arithmetic is recorded in diagnostics
+and checkpoint metadata. See the
+[complete-event qualification](../validation/final_qualification/REPORT.md).
+
 Hancock also accepts `cfl_policy="directional"` for experimental runs.
 It uses the same CFL coefficient with the sum of the maximum x and y signal
 rates over both the predictor cells and reconstructed faces. Both policies
 check the actual midpoint trial before acceptance. The directional policy
 is recorded in checkpoint identity. Use the default `cfl_policy="legacy"`
 for historical checkpoints. See the [synthetic qualification](../validation/hancock_long_storm_review/REPORT.md).
+
+
+## Terrain-based solver selection
+
+The production `python -m floodwarp.solver_advisor` and `recommend_dem`
+report terrain support and can abstain. Supply known channel width, expected
+flow depth and speed, and rain and activity indicators through the optional
+`--hydraulic-json` input (`channel_width_m`, `expected_depth_m`,
+`expected_velocity_m_s`, `rainfall_spatial_cv`, and
+`expected_active_fraction`). The report includes adjacent elevation drops,
+local relief, slope, drainage geometry and the depth-to-drop ratio. Froude
+number, Manning n and rainfall coverage give hydraulic context. A valley
+width estimated from the DEM is a proxy for channel confinement.
+
+For a discharge application, supply a matched complete-event reference and
+compare hydrograph shape, peak discharge, peak timing and cumulative discharge.
+For detailed inundation, check maximum depth, maximum extents at 10, 50 and
+100 mm, and channel depth. The advisor checks terrain connectivity and can
+return insufficient evidence for either application. It selects the lowest
+measured runtime among candidates meeting the limits for that application.
+
+Include the optional `matched_pilot` object in the hydraulic JSON. It takes
+`event`, `reference`, `hardware`, `resolution_m`, `limits` and `runs`.
+Each run is keyed by `fv1` or `fv1_hancock` and supplies `runtime_s`,
+`peak_memory_mib` and `errors`. Use errors in dimensionless fractions for
+`hydrograph_nrmse`, `peak_relative_error`, `volume_relative_error` and
+`extent_10mm_iou_error`, `extent_50mm_iou_error`, `extent_100mm_iou_error`
+(1 minus intersection-over-union). Use seconds for `peak_timing_s` and metres
+for `max_depth_rmse_m` and `channel_depth_rmse_m`. Supply the same metric names
+in `limits`. The reference and pilot must share physical inputs, gauges and
+evaluation support. `--tolerance` overrides hydrograph NRMSE for discharge
+or maximum-depth RMSE for inundation.
+
+The archived fit remains reproducible with an explicit `--model` path.

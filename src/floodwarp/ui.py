@@ -15,7 +15,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from floodwarp.ui_runner import (RunConfig, available_devices, create_run_directory,
-    prepare_run, terrain_preview, write_json)
+    prepare_run, resolved_run_config, terrain_preview, write_json)
 from floodwarp.ui_fields import boundary_template
 from floodwarp.ui_maps import map_overlay, boundary_features
 from floodwarp.ui_presets import find_orton_archive, prepare_orton_bradley, preset_catalog, ui_start_directory
@@ -69,10 +69,12 @@ class LocalApplication:
                 raise ValueError('A run is already active; wait for it to finish')
             if self.validated is None or self.validated['config'] != asdict(config):
                 self.validate(config=config)
-            inputs = self.validated['result']['summary']['inputs']
+            summary = self.validated['result']['summary']
+            inputs = summary['inputs']
             self.output = create_run_directory(parent=Path(config.output_parent).expanduser())
             self.started = time.monotonic()
-            write_json(path=self.output/'request.json', value=dict(config=asdict(config), inputs=inputs))
+            options = resolved_run_config(config=config, summary=summary)
+            write_json(path=self.output/'request.json', value=dict(config=options, inputs=inputs))
             write_json(path=self.output/'status.json', value=dict(state='running', time_s=0.,
                 end_time_s=config.duration_s, elapsed_s=0., output=str(self.output), error=None))
             try:
@@ -208,9 +210,9 @@ class LocalHandler(BaseHTTPRequestHandler):
             elif self.path == '/preset/orton':
                 result = self.server.app.load_orton(directory=request['directory'], output_parent=request['output_parent'])
             elif self.path == '/validate':
-                result = self.server.app.validate(config=RunConfig.from_saved(options=request))
+                result = self.server.app.validate(config=RunConfig(**request))
             elif self.path == '/run':
-                result = self.server.app.start(config=RunConfig.from_saved(options=request))
+                result = self.server.app.start(config=RunConfig(**request))
             else:
                 self.respond(status=404, data=dict(error='Not found'))
                 return

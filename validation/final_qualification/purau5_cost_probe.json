@@ -1,0 +1,134 @@
+{
+  "time_s": 89700.0,
+  "duration_s": 300.0,
+  "variants": {
+    "constant_sparse": {
+      "steps": 2410,
+      "wall_s": 5.238461239001481,
+      "hydraulic_s": 5.238342720986111,
+      "ms_per_step": 2.173586191280544,
+      "min_dt_s": 0.006418549484806135,
+      "mean_dt_s": 0.12448132780082988,
+      "execution": {
+        "execution": "sparse_uniform",
+        "tile_size": 8,
+        "seed_tiles": 10541,
+        "work_tiles": 11076,
+        "total_tiles": 15744,
+        "dense_fallback": true,
+        "evaluated_cells": 1003460,
+        "evaluated_faces_x": 1004770,
+        "evaluated_faces_y": 1004226,
+        "scheduling_bytes": 251908,
+        "storage": "dense",
+        "resolution": "uniform"
+      },
+      "controls": {
+        "bed_reconstruction": "constant",
+        "execution_mode": "sparse"
+      }
+    },
+    "limited_doubled_sparse": {
+      "steps": 3263,
+      "wall_s": 8.619828107010107,
+      "hydraulic_s": 8.619721601979109,
+      "ms_per_step": 2.64165540973923,
+      "min_dt_s": 0.0380397840635851,
+      "mean_dt_s": 0.09193993257738278,
+      "execution": {
+        "execution": "sparse_uniform",
+        "tile_size": 8,
+        "seed_tiles": 10541,
+        "work_tiles": 11076,
+        "total_tiles": 15744,
+        "dense_fallback": true,
+        "evaluated_cells": 1003460,
+        "evaluated_faces_x": 1004770,
+        "evaluated_faces_y": 1004226,
+        "scheduling_bytes": 251908,
+        "storage": "dense",
+        "resolution": "uniform"
+      },
+      "controls": {
+        "bed_reconstruction": "limited_linear",
+        "cfl_depth_bound": "doubled",
+        "execution_mode": "sparse"
+      }
+    },
+    "limited_endpoint_sparse": {
+      "steps": 2793,
+      "wall_s": 8.461241886980133,
+      "hydraulic_s": 8.461143887019716,
+      "ms_per_step": 3.0294106290797407,
+      "min_dt_s": 0.00032037396158557385,
+      "mean_dt_s": 0.10741138560687433,
+      "execution": {
+        "execution": "sparse_uniform",
+        "tile_size": 8,
+        "seed_tiles": 10541,
+        "work_tiles": 11076,
+        "total_tiles": 15744,
+        "dense_fallback": true,
+        "evaluated_cells": 1003460,
+        "evaluated_faces_x": 1004770,
+        "evaluated_faces_y": 1004226,
+        "scheduling_bytes": 251908,
+        "storage": "dense",
+        "resolution": "uniform"
+      },
+      "controls": {
+        "bed_reconstruction": "limited_linear",
+        "cfl_trace_revision": 1,
+        "execution_mode": "sparse"
+      }
+    },
+    "limited_dry_fan_sparse": {
+      "steps": 2910,
+      "wall_s": 9.216350312985014,
+      "hydraulic_s": 9.216243259987095,
+      "ms_per_step": 3.1670939037756343,
+      "min_dt_s": 0.08619489209377207,
+      "mean_dt_s": 0.10309278350515463,
+      "execution": {
+        "execution": "sparse_uniform",
+        "tile_size": 8,
+        "seed_tiles": 10541,
+        "work_tiles": 11076,
+        "total_tiles": 15744,
+        "dense_fallback": true,
+        "evaluated_cells": 1003460,
+        "evaluated_faces_x": 1004770,
+        "evaluated_faces_y": 1004226,
+        "scheduling_bytes": 251908,
+        "storage": "dense",
+        "resolution": "uniform"
+      },
+      "controls": {
+        "bed_reconstruction": "limited_linear",
+        "execution_mode": "sparse"
+      }
+    },
+    "limited_dry_fan_dense": {
+      "steps": 2910,
+      "wall_s": 9.043963097996311,
+      "hydraulic_s": 9.043862435006304,
+      "ms_per_step": 3.1078565068750184,
+      "min_dt_s": 0.08619489209377207,
+      "mean_dt_s": 0.10309278350515463,
+      "execution": {
+        "execution": "dense_uniform",
+        "storage": "dense",
+        "resolution": "uniform",
+        "evaluated_cells": 1003460,
+        "evaluated_faces_x": 1004770,
+        "evaluated_faces_y": 1004226,
+        "scheduling_bytes": 0
+      },
+      "controls": {
+        "bed_reconstruction": "limited_linear",
+        "execution_mode": "dense"
+      }
+    }
+  },
+  "device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+}

@@ -20,8 +20,9 @@ from floodwarp.model import advance, create_model, diagnostics, model_time, save
 from floodwarp.sampling import sample_targets
 from floodwarp.run_metrics import new_run_metrics, accumulate_advance, finish_run_metrics
 from floodwarp.solver_defaults import (
-    DEFAULT_HANCOCK_LIMITER, DEFAULT_HANCOCK_MANNING_PRECISION, DEFAULT_SOLVER_METHOD,
-    canonical_solver_method, full_swe_precision,
+    DEFAULT_FV1_BED_RECONSTRUCTION, DEFAULT_HANCOCK_LIMITER, DEFAULT_HANCOCK_MANNING_PRECISION,
+    DEFAULT_SOLVER_METHOD,
+    canonical_solver_method, full_swe_precision, fv1_cfl_options,
 )
 from floodwarp.ui_fields import aligned_coefficient, active_range, rate_factor, read_boundary_csv, numerical_options
 
@@ -58,11 +59,21 @@ class RunConfig:
     preset_manifest: str = ''
     checkpoint_interval_s: float = 0.
     solver_method: str = DEFAULT_SOLVER_METHOD
+    bed_reconstruction: str | None = None
+    cfl_depth_bound: str | None = None
+    cfl_trace_revision: int | None = None
 
     @classmethod
     def from_saved(cls, *, options):
-        """The original UI always ran FV1 and omitted the solver field."""
-        return cls(**{"solver_method": "fv1", **options})
+        """Supply the recorded-era defaults for requests saved before these controls."""
+        replay = {"solver_method": "fv1", **options}
+        if canonical_solver_method(method=replay["solver_method"]) == "fv1":
+            if "solver_method" not in options:
+                replay.setdefault("bed_reconstruction", "constant")
+            replay.setdefault("cfl_depth_bound", "doubled")
+            if replay["cfl_depth_bound"] == "trace_envelope":
+                replay.setdefault("cfl_trace_revision", 1)
+        return cls(**replay)
 
 
 @dataclass
@@ -226,6 +237,56 @@ def numerical_defaults(*, profile='ordinary'):
     return resolved
 
 
+def fv1_ui_options(*, config, method):
+    """Resolve FV1 reconstruction and CFL controls for preview and execution.
+
+    :param config: Current or restored UI request.
+    :param method: Canonical solver name.
+    """
+    overrides = numerical_options(profile=config.numerical_profile)
+    if method != "fv1":
+        return overrides
+    bed = config.bed_reconstruction
+    if bed is None:
+        bed = overrides.get("bed_reconstruction", DEFAULT_FV1_BED_RECONSTRUCTION)
+    if config.numerical_profile == "orton_bradley_matched" and bed != "constant":
+        raise ValueError("The matched Orton Bradley profile requires constant-bed FV1")
+    if bed not in ("constant", "limited_linear"):
+        raise ValueError("FV1 bed_reconstruction requires constant or limited_linear")
+    bound, revision = fv1_cfl_options(
+        bed_reconstruction=bed, cfl_depth_bound=config.cfl_depth_bound,
+        cfl_trace_revision=config.cfl_trace_revision,
+    )
+    return dict(overrides, bed_reconstruction=bed, cfl_depth_bound=bound, cfl_trace_revision=revision)
+
+
+def resolved_run_config(*, config, summary):
+    """Record explicit FV1 controls in a persisted UI request.
+
+    :param config: Submitted UI configuration.
+    :param summary: Resolved preview created from the submitted configuration.
+    """
+    options = asdict(config)
+    if summary["solver"] == "fv1":
+        settings = summary["numerical_defaults"]
+        options.update({name: settings[name] for name in
+                        ("bed_reconstruction", "cfl_depth_bound", "cfl_trace_revision")})
+    return options
+
+
+def ui_cuda_graph(*, device):
+    """Report whether the default device loop will use a conditional graph.
+
+    :param device: Resolved Warp device name.
+    """
+    import warp as wp
+
+    if not wp.get_device(device).is_cuda:
+        return False
+    with wp.ScopedDevice(device=device):
+        return wp.is_conditional_graph_supported()
+
+
 def prepare_run(*, config):
     sample_targets(duration=config.duration_s, interval=config.interval_s)
     if not np.isfinite(config.checkpoint_interval_s) or config.checkpoint_interval_s < 0.:
@@ -322,10 +383,16 @@ def prepare_run(*, config):
     precision = full_swe_precision(
         manning_precision=DEFAULT_HANCOCK_MANNING_PRECISION if method == 'fv1_hancock' else 'fp64',
     )
+    settings = numerical_defaults(profile=config.numerical_profile)
+    if method == "fv1":
+        options = fv1_ui_options(config=config, method=method)
+        settings.update({name: options[name] for name in
+                         ("bed_reconstruction", "cfl_depth_bound", "cfl_trace_revision")})
+    device = resolve_device(requested=config.device)
     summary = dict(inputs=identities, solver=method, limiter=limiter, precision=precision,
         execution='sparse' if method == 'fv1' else 'dense',
-        numerical_defaults=numerical_defaults(profile=config.numerical_profile), numerical_profile=config.numerical_profile,
-        device=resolve_device(requested=config.device), boundary=config.boundary,
+        numerical_defaults=settings, numerical_profile=config.numerical_profile,
+        device=device, cuda_graph=ui_cuda_graph(device=device), boundary=config.boundary,
         open_faces=int(np.count_nonzero(qx >= 2) + np.count_nonzero(qy >= 2)),
         free_faces=int(np.count_nonzero(qx == 2) + np.count_nonzero(qy == 2)),
         stage_faces=int(stages.size), stage_range_m=None if not stages.size else [float(stages.min()), float(stages.max())],
@@ -358,7 +425,7 @@ def create_run_model(*, prepared):
         boundary_qy=prepared.qy, stage_qx=prepared.stage_x, stage_qy=prepared.stage_y,
         stage_datum=config.boundary_stage_datum or None, device=prepared.summary['device'],
         rainfall_end_behavior='finite_support' if config.rainfall_end == 'finite_support' else 'require_coverage',
-        **numerical_options(profile=config.numerical_profile))
+        **fv1_ui_options(config=config, method=prepared.summary["solver"]))
     if prepared.exponential_soil is not None:
         model.solver.set_exponential_infiltration(**prepared.exponential_soil)
     model.solver.set_rainfall_spatial_multiplier(multiplier=prepared.multiplier)
@@ -403,10 +470,11 @@ def execute_run(*, config, output, expected_inputs=None):
         if expected_inputs is not None and prepared.summary['inputs'] != expected_inputs:
             raise ValueError('Inputs changed after validation; validate again before running')
         model = create_run_model(prepared=prepared)
-        resolved = dict(config=asdict(config), resolved=prepared.summary,
+        resolved = dict(config=resolved_run_config(config=config, summary=prepared.summary),
+            resolved=prepared.summary,
             numerical=model.solver.numerical_configuration(), version=__version__,
-            source=source_identity(), checkpoint='checkpoint.npz', use_cuda_graph=None,
-            graph_policy='Existing solver default; no UI override', actual_final_time_s=None)
+            source=source_identity(), checkpoint='checkpoint.npz', use_cuda_graph=prepared.summary['cuda_graph'],
+            graph_policy='Enabled when conditional CUDA graphs are supported', actual_final_time_s=None)
         metrics = new_run_metrics(version=__version__, source=resolved['source'], duration_s=config.duration_s,
             device=prepared.summary['device'], solver_method=model.solver.numerical_configuration()['solver_method'],
             numerical_profile=config.numerical_profile)

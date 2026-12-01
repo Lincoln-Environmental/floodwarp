@@ -182,8 +182,11 @@ if __name__ == "__main__":
 
 `prepare_run` and `create_run_model` expose the resolved inputs and ordinary
 `floodwarp.model` object. `create_model(terrain=terrain)` and
-`create_overland_solver(...)` select adaptive Hancock on dev. Use `solver_method="fv1"` to reproduce the v0.1.2–v0.1.3 default.
-See [restart compatibility and qualification](validation/hancock_default_review/REPORT.md).
+`create_overland_solver(...)` select adaptive Hancock on dev. New FV1
+models use limited-linear bed reconstruction and the source-aware trace
+CFL envelope. For the v0.1.2–v0.1.3 numerical profile, select
+`solver_method="fv1", bed_reconstruction="constant"`.
+See [restart compatibility and numerical options](docs/INPUTS.md).
 Pass `solver_method="li"` for LI, or use native `LocalInertialSolver`.
 FV1 defaults to exact sparse execution; `execution_mode="dense"` retains the
 reference. Existing checkpoints retain their formulation identity; incompatible

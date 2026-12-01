@@ -1,4 +1,4 @@
-"""Source-aware endpoint CFL depth envelope for limited-linear FV1."""
+"""Source-aware CFL bounds for limited-linear FV1."""
 
 import warp as wp
 
@@ -58,11 +58,11 @@ def source_depth_intervals(
 
 
 @wp.func
-def trace_depth_limit(
+def trace_depth_interval(
     k: int, depths: wp.array(dtype=wp.vec2d), bed: wp.array(dtype=wp.float64),
     types: wp.array(dtype=wp.int32), nx: int, ny: int, axis: int, dry: wp.float64,
 ):
-    """Bound both positivity-limited traces before the hydrostatic cut.
+    """Enclose both positivity-limited traces before the hydrostatic cut.
 
     :param k: Flattened centre-cell index.
     :param depths: Post-source depth intervals. Inactive cells have zero depth.
@@ -76,7 +76,7 @@ def trace_depth_limit(
     centre = depths[k]
     high = centre[1]
     if high <= dry:
-        return high
+        return centre
     stride = wp.where(axis == 0, 1, nx)
     position = wp.where(axis == 0, k % nx, k / nx)
     length = wp.where(axis == 0, nx, ny)
@@ -107,7 +107,9 @@ def trace_depth_limit(
                            wp.abs(((depths[right][1] - centre[0]) + dz) - dz))
     # A rejected slope falls back to the centre depth. A retained slope
     # stays above the existing dry threshold at the shallower trace.
-    return high + wp.min(wp.float64(0.5) * excursion, high - dry)
+    excursion *= wp.float64(0.5)
+    lower = wp.max(wp.min(centre[0], dry), centre[0] - excursion)
+    return wp.vec2d(lower, high + wp.min(excursion, high - dry))
 
 
 @wp.func
@@ -134,6 +136,77 @@ def stage_signal(
     return speed + wp.sqrt(gravity * depth)
 
 
+@wp.func
+def fan_signal(
+    k: int, velocity: wp.float64, wave: wp.float64, axis: int,
+    active: wp.array(dtype=wp.int32), depths: wp.array(dtype=wp.vec2d),
+    bed: wp.array(dtype=wp.float64), types: wp.array(dtype=wp.int32),
+    stages: wp.array(dtype=wp.float64), nx: int, ny: int, dry: wp.float64,
+    gravity: wp.float64, momentum: wp.float64, momentum_mode: int,
+):
+    """Bound the two incident HLL fans owned by this endpoint.
+
+    :param velocity: Signed pre-source velocity in this axis.
+    :param wave: Upper gravity wave speed before the hydrostatic cut.
+    :param momentum: Pre-source unit discharge in this axis.
+    :param momentum_mode: Prescribed-stage ghost momentum closure.
+    """
+    zero = wp.float64(0.0)
+    two = wp.float64(2.0)
+    stride = wp.where(axis == 0, 1, nx)
+    position = wp.where(axis == 0, k % nx, k / nx)
+    length = wp.where(axis == 0, nx, ny)
+    first_face = wp.where(axis == 0, k + k / nx, k)
+    signal = wp.abs(velocity) + wave
+    for offset in range(2):
+        side = 2 * offset - 1
+        adjacent = k + side * stride
+        face = first_face + offset * stride
+        outward = wp.float64(side)
+        if 0 <= position + side and position + side < length and active[adjacent] != 0:
+            # The limited bed traces move towards one another by at most
+            # half the centre difference each. The neighbour cannot lose
+            # more depth in the hydrostatic cut than this centre step.
+            bed_step = bed[k] - bed[adjacent]
+            drop = wp.max(zero, bed_step)
+            lower = depths[adjacent][0]
+            if drop > zero and lower > dry + drop:
+                lower = trace_depth_interval(adjacent, depths, bed, types, nx, ny, axis, dry)[0]
+            # Do not certify a wet trace at a rounded threshold.
+            wet_threshold = (dry + drop) * wp.float64(1.0000000000000018)
+            if lower <= wet_threshold:
+                front_wave = wave
+                front_velocity = wp.max(zero, outward * velocity)
+                if bed_step < zero and depths[adjacent][1] <= dry:
+                    # The dry neighbour turns off both bed slopes on this face.
+                    # An unsubmerged uphill sill cannot carry this rarefaction.
+                    cut_depth = wp.max(zero, depths[k][1] + bed_step)
+                    front_wave = wp.sqrt(gravity * cut_depth)
+                    if cut_depth <= dry:
+                        front_velocity = zero
+                signal = wp.max(signal, front_velocity + two * front_wave)
+        elif types[face] == 3:
+            depth = wp.max(zero, stages[face] - bed[k])
+            if momentum_mode != 2:
+                stage_wave = wp.sqrt(gravity * depth)
+                exterior = stage_signal(stages[face], bed[k], momentum, wp.abs(velocity),
+                                        gravity, dry, momentum_mode)
+                signal = wp.max(signal, exterior)
+                if depth <= dry:
+                    signal = wp.max(signal, wp.max(zero, outward * velocity) + two * wave)
+                if depths[k][0] <= dry:
+                    # A discharge-extrapolation ghost can retain momentum
+                    # even when the post-source interior falls below dry.
+                    incoming = wp.max(zero, -outward * velocity)
+                    if momentum_mode == 0 and depth > dry:
+                        incoming = wp.max(zero, -outward * momentum / depth)
+                    signal = wp.max(signal, incoming + two * stage_wave)
+            elif depth <= dry and depths[k][0] <= wp.float64(9.0) * dry:
+                # An admissible wet characteristic ghost has c_b >= c_i/3.
+                signal = wp.max(signal, wp.max(zero, outward * velocity) + two * wave)
+    return signal
+
+
 @wp.kernel
 def reduce_trace_cfl(
     q: wp.array(dtype=wp.vec3d),
@@ -147,9 +220,9 @@ def reduce_trace_cfl(
     nx: int, ny: int,
     ctrl: wp.array(dtype=wp.float64),
     dx: wp.float64, dy: wp.float64, gravity: wp.float64,
-    dry: wp.float64, cfl: wp.float64, momentum_mode: int,
+    dry: wp.float64, cfl: wp.float64, momentum_mode: int, fan_revision: int,
 ):
-    """Reduce FP64 endpoint spectral bounds for the FV1 CFL rule.
+    """Reduce FP64 wave bounds for the FV1 CFL rule.
 
     :param depths: Post-source bounds calculated for the current trial.
     :param bx: Boundary codes at x-normal faces.
@@ -159,6 +232,7 @@ def reduce_trace_cfl(
     :param ctrl: FV1 control containing the proposed and stable timesteps.
     :param cfl: Global dimensionless CFL coefficient.
     :param momentum_mode: Index of the stage ghost closure.
+    :param fan_revision: 1 for historical endpoint replay, 2 for dry fans.
     """
     k = wp.tid()
     if active[k] == 0:
@@ -170,21 +244,28 @@ def reduce_trace_cfl(
     if qk[0] > dry:
         # Infiltration removes momentum proportionally. Rain can only
         # dilute velocity. Hydrostatic and terrain traces preserve it.
-        u = wp.abs(qk[1]) / qk[0]
-        v = wp.abs(qk[2]) / qk[0]
-    hx = trace_depth_limit(k, depths, bed, bx, nx, ny, 0, dry)
-    hy = trace_depth_limit(k, depths, bed, by, nx, ny, 1, dry)
-    ax = u + wp.sqrt(gravity * hx)
-    ay = v + wp.sqrt(gravity * hy)
-    west = k + k / nx
-    # FV1 applies the separate characteristic safeguard for mode 2.
-    for offset in range(2):
-        fx = west + offset
-        fy = k + offset * nx
-        if bx[fx] == 3:
-            ax = wp.max(ax, stage_signal(sx[fx], bed[k], qk[1], u, gravity, dry, momentum_mode))
-        if by[fy] == 3:
-            ay = wp.max(ay, stage_signal(sy[fy], bed[k], qk[2], v, gravity, dry, momentum_mode))
+        u = qk[1] / qk[0]
+        v = qk[2] / qk[0]
+    hx = trace_depth_interval(k, depths, bed, bx, nx, ny, 0, dry)[1]
+    hy = trace_depth_interval(k, depths, bed, by, nx, ny, 1, dry)[1]
+    cx = wp.sqrt(gravity * hx)
+    cy = wp.sqrt(gravity * hy)
+    ax = wp.abs(u) + cx
+    ay = wp.abs(v) + cy
+    if fan_revision == 2:
+        ax = fan_signal(k, u, cx, 0, active, depths, bed, bx, sx, nx, ny, dry,
+                        gravity, qk[1], momentum_mode)
+        ay = fan_signal(k, v, cy, 1, active, depths, bed, by, sy, nx, ny, dry,
+                        gravity, qk[2], momentum_mode)
+    else:
+        west = k + k / nx
+        for offset in range(2):
+            fx = west + offset
+            fy = k + offset * nx
+            if bx[fx] == 3:
+                ax = wp.max(ax, stage_signal(sx[fx], bed[k], qk[1], wp.abs(u), gravity, dry, momentum_mode))
+            if by[fy] == 3:
+                ay = wp.max(ay, stage_signal(sy[fy], bed[k], qk[2], wp.abs(v), gravity, dry, momentum_mode))
     rate = ax / dx + ay / dy
     if rate > zero:
         bound = warp_cfl_extremum(cfl / rate, False)

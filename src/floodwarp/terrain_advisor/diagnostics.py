@@ -176,6 +176,11 @@ def terrain(*, z, dx, areas, channel_area, window_m):
         )
     ).sum()
     sj = slope[valid]
+    face_drops = np.concatenate((
+        np.abs(z[:, 1:] - z[:, :-1])[valid[:, 1:] & valid[:, :-1]],
+        np.abs(z[1:, :] - z[:-1, :])[valid[1:, :] & valid[:-1, :]],
+    ))
+    drop_median, drop_upper = np.percentile(face_drops, (50, 90)) if face_drops.size else (None, None)
     outcells = valid & (receiver < 0)
     qs = np.percentile(sj, [5, 25, 50, 75, 95, 99])
     summary = dict(
@@ -195,6 +200,8 @@ def terrain(*, z, dx, areas, channel_area, window_m):
         gentle_fraction=float(areas[slope < 0.002].sum() / valid_area),
         relief_m=np.ptp(z[valid]),
         local_relief_p50_m=np.median(relief[valid]),
+        face_drop_p50_m=drop_median,
+        face_drop_p90_m=drop_upper,
         valley_fraction=areas[valley].sum() / valid_area,
         mean_convergence_per_m=float(np.mean(-plan[valid])),
         channel_density_m_per_m2=length / valid_area,

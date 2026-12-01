@@ -186,6 +186,12 @@ def diagnostics(*, model):
                   numerical=solver.numerical_configuration(), **ledger)
     if isinstance(solver, FullSWESolver):
         result["precision"] = solver.numerical_precision()
+        result["execution_mode"] = solver.execution_mode
+        result["cuda_graph"] = solver.last_cuda_graph
+        if result["numerical"]["solver_method"] == "fv1":
+            result["numerical"].update(bed_reconstruction=solver.bed_reconstruction,
+                                       cfl_depth_bound=solver.cfl_depth_bound,
+                                       cfl_trace_revision=solver.cfl_trace_revision)
     if result["numerical"].get("solver_method") == "fv1_hancock" and "structures" in result["numerical"]:
         result["structure_transfers"] = solver.get_structure_diagnostics()
     return result

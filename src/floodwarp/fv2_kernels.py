@@ -391,6 +391,18 @@ def inverse_depth(
 
 
 @wp.func
+def limited_velocity32(a: wp.float32, b: wp.float32, mc: int):
+    """Limit FP32 velocity differences without multiplying their signs."""
+    zero = wp.float32(0.0)
+    if a == zero or b == zero or (a < zero) != (b < zero):
+        return zero
+    magnitude = wp.min(wp.abs(a), wp.abs(b))
+    if mc != 0:
+        magnitude = wp.min(wp.float32(2.0) * magnitude, wp.float32(0.5) * wp.abs(a + b))
+    return wp.sign(a) * magnitude
+
+
+@wp.func
 def slope(
     k: int,
     axis: int,
@@ -405,6 +417,7 @@ def slope(
     dry: wp.float64,
     mc: int,
     free_slope: int,
+    mixed_predictor: int = 0,
 ):
     a = neighbor(k, axis, -1, nx, ny)
     b = neighbor(k, axis, 1, nx, ny)
@@ -455,6 +468,22 @@ def slope(
     geometry = surface_bed_slopes(da, db, h - q[a][0], q[b][0] - h, rule)
     se = geometry[0]
     sz = geometry[1]
+    if wp.abs(se - sz) >= wp.float64(2.0) * h:
+        return wp.vec4d(zero)
+    if mixed_predictor != 0:
+        centre = wp.vec2f(wp.float32(q[k][1]), wp.float32(q[k][2])) * wp.float32(inverse[k])
+        left_velocity = wp.vec2f(wp.float32(q[a][1]), wp.float32(q[a][2])) * wp.float32(inverse[a])
+        right_velocity = wp.vec2f(wp.float32(q[b][1]), wp.float32(q[b][2])) * wp.float32(inverse[b])
+        limit = wp.float32(1.0e18)
+        if (wp.length_sq(centre) < limit and wp.length_sq(left_velocity) < limit
+            and wp.length_sq(right_velocity) < limit):
+            backward = centre - left_velocity
+            forward = right_velocity - centre
+            return wp.vec4d(
+                se, sz,
+                wp.float64(limited_velocity32(backward[0], forward[0], rule)),
+                wp.float64(limited_velocity32(backward[1], forward[1], rule)),
+            )
     velocities = wp.vec2d(q[k][1], q[k][2]) * inverse[k]
     va = wp.vec2d(q[a][1], q[a][2]) * inverse[a]
     vb = wp.vec2d(q[b][1], q[b][2]) * inverse[b]
@@ -464,9 +493,6 @@ def slope(
         limited(velocities[0] - va[0], vb[0] - velocities[0], rule),
         limited(velocities[1] - va[1], vb[1] - velocities[1], rule),
     )
-    if wp.abs(se - sz) >= wp.float64(2.0) * h:
-        # A zero order trace is safer than an almost empty moving face.
-        return wp.vec4d(zero)
     return s
 
 
@@ -486,13 +512,14 @@ def slopes(
     types_x: wp.array(dtype=wp.int32),
     types_y: wp.array(dtype=wp.int32),
     free_slope: int,
+    mixed_predictor: int,
     work: Any,
 ):
     k = scheduled_index(wp.tid(), work)
     if k < 0:
         return
-    sx[k] = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope)
-    sy[k] = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope)
+    sx[k] = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope, mixed_predictor)
+    sy[k] = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope, mixed_predictor)
 
 
 @wp.func

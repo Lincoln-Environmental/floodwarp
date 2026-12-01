@@ -23,6 +23,8 @@ def run(*, directory, terrains, grids, objective, model_path=None):
     outputs = []
     with TemporaryDirectory() as temporary:
         work = Path(temporary)
+        cli_model = work / "archived_model.json"
+        runner.write_json(path=cli_model, data=model)
         for name, expected_loss in terrains.items():
             dem = work / (name + ".tif")
             for dx in grids:
@@ -107,7 +109,8 @@ def run(*, directory, terrains, grids, objective, model_path=None):
                         str(ctl),
                         "--hydraulic-json",
                         str(hyd),
-                        *(["--model", str(model_path)] if model_path else []),
+                        "--model",
+                        str(cli_model),
                     ],
                     cwd=work,
                     check=True,

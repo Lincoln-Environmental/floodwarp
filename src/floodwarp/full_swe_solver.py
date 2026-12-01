@@ -15,7 +15,9 @@ import numpy as np
 import warp as wp
 
 from floodwarp import full_swe_kernels as kernels
-from floodwarp.solver_defaults import DEFAULT_FULL_SWE_FLUX, FV1_ENDPOINT_FLUXES, full_swe_precision
+from floodwarp.solver_defaults import (
+    DEFAULT_FULL_SWE_FLUX, FV1_ENDPOINT_FLUXES, full_swe_precision, fv1_cfl_options,
+)
 
 
 class FullSWESolver:
@@ -24,7 +26,7 @@ class FullSWESolver:
                  maximum_dt=1., minimum_dt=0., stage_boundary_momentum='velocity_extrapolation',
                  flux_scheme=DEFAULT_FULL_SWE_FLUX, execution_mode='sparse', tile_size=8,
                  dense_fraction=.65, structures=(), bed_reconstruction="constant",
-                 cfl_depth_bound="doubled"):
+                 cfl_depth_bound=None, cfl_trace_revision=None):
         """Prescribed stages use an explicitly selected ghost momentum closure.
 
         Finite-velocity extrapolation is the default. Historical discharge
@@ -56,7 +58,9 @@ class FullSWESolver:
             backward-Euler Manning drag.
         :param cfl_depth_bound: Use "trace_envelope" for a source-aware
             bound with limited-linear FV1 or "doubled" for the original
-            FV1 timestep selection.
+            FV1 timestep selection. The default depends on the bed reconstruction.
+        :param cfl_trace_revision: Use 1 to replay an endpoint-only trace
+            checkpoint. New trace envelopes include the dry-side fan (2).
         """
         modes = ('discharge_extrapolation','velocity_extrapolation','characteristic')
         if stage_boundary_momentum not in modes:
@@ -74,11 +78,10 @@ class FullSWESolver:
         self._linear_bed = int(bed_reconstruction == "limited_linear")
         if self._linear_bed and (flux_scheme not in FV1_ENDPOINT_FLUXES or getattr(self, "method_name", "fv1") != "fv1"):
             raise ValueError("Limited-linear bed reconstruction requires uniform FV1 with an endpoint HLL flux")
-        if cfl_depth_bound not in ("doubled", "trace_envelope"):
-            raise ValueError("FV1 cfl_depth_bound requires doubled or trace_envelope")
-        if cfl_depth_bound == "trace_envelope" and not self._linear_bed:
-            raise ValueError("The FV1 trace envelope requires limited-linear bed reconstruction")
-        self.cfl_depth_bound = cfl_depth_bound
+        self.cfl_depth_bound, self.cfl_trace_revision = fv1_cfl_options(
+            bed_reconstruction=bed_reconstruction, cfl_depth_bound=cfl_depth_bound,
+            cfl_trace_revision=cfl_trace_revision,
+        )
         if not np.isfinite([nx, ny, dx, dy, gravity, dry_depth, cfl, maximum_dt, minimum_dt]).all():
             raise ValueError("Finite numerical parameters required")
         if nx < 1 or ny < 1 or min(dx, dy, gravity, maximum_dt) <= 0:
@@ -94,6 +97,7 @@ class FullSWESolver:
         self.initial_volume = 0.
         self.steps = 0
         self._graph = None
+        self.last_cuda_graph = None
         self._sparse_execution = None
         self._fields = {}
         shape = (self.ny, self.nx)
@@ -112,7 +116,7 @@ class FullSWESolver:
         self.q = wp.zeros(self.nx * self.ny, dtype=wp.vec3d, device=self.device)
         self._source_depths = (
             wp.empty(self.q.size, dtype=wp.vec2d, device=self.device)
-            if cfl_depth_bound == "trace_envelope" else None
+            if self.cfl_depth_bound == "trace_envelope" else None
         )
         self._fields["q"] = self.q
         self._fields["dt_histogram"] = wp.zeros(64, dtype=wp.int64, device=self.device)
@@ -239,6 +243,7 @@ class FullSWESolver:
                 solver=self, tile_size=tile_size, dense_fraction=dense_fraction)
         else:
             self._sparse_execution = None
+        self.execution_mode = mode
         self._graph = None
 
     def execution_diagnostics(self):
@@ -268,7 +273,8 @@ class FullSWESolver:
             wp.launch(kernel=fv1_cfl.reduce_trace_cfl, dim=self.q.size,
                 inputs=[self.q, f["active"], self._source_depths, f["bed"], f["types_x"],
                         f["types_y"], f["stages_x"], f["stages_y"], self.nx, self.ny, self.ctrl,
-                        self.dx, self.dy, self.gravity, self.dry_depth, self.cfl, self._stage_momentum_mode],
+                        self.dx, self.dy, self.gravity, self.dry_depth, self.cfl, self._stage_momentum_mode,
+                        self.cfl_trace_revision],
                 device=self.device)
         if self._flux_mode >= 2:
             wp.launch(kernels.star_cfl_reduce,dim=self.nx*self.ny,
@@ -402,6 +408,7 @@ class FullSWESolver:
             raise ArithmeticError("FV1 stable timestep below configured failure threshold")
         if ctrl[7] or self.time != target:
             raise ArithmeticError(f"FV1 invalid state or step budget exhausted: t={self.time}, target={target}, errors={ctrl[7]}")
+        self.last_cuda_graph = bool(graph)
         stats = dict(steps=done, time_s=self.time, loop_seconds=elapsed, compilation_seconds=compilation,
                     graph_capture_seconds=capture_seconds, dt_min_s=float(ctrl[4]), dt_max_s=float(ctrl[5]),
                     dt_mean_s=duration / done, dt_rms_s=float(np.sqrt(ctrl[6] / done)),
@@ -434,6 +441,7 @@ class FullSWESolver:
             raise ArithmeticError("FV1 stable timestep below configured failure threshold")
         if ctrl[7]:
             raise ArithmeticError("Invalid finite-volume step")
+        self.last_cuda_graph = False
         return float(ctrl[2])
 
     def get_conservative_state(self):
@@ -484,6 +492,8 @@ class FullSWESolver:
             configuration["bed_reconstruction"] = self.bed_reconstruction
         if self._source_depths is not None:
             configuration["cfl_depth_bound"] = self.cfl_depth_bound
+            if self.cfl_trace_revision == 2:
+                configuration["cfl_trace_revision"] = self.cfl_trace_revision
         if self._culverts is not None:
             configuration['culverts'] = dict(version='fv1_disjoint_circular_v1', sha256=self._culverts.identity,
                 momentum='proportional_withdrawal_zero_jet_mixing', splitting='after_surface',
@@ -502,6 +512,7 @@ class FullSWESolver:
         return full_swe_precision(
             manning_precision=getattr(self, "manning_precision", "fp64"),
             flux_precision=getattr(self, "flux_precision", "fp64"),
+            predictor_precision=getattr(self, "predictor_precision", "fp64"),
         )
 
     def capture_state(self):
@@ -541,6 +552,7 @@ class FullSWESolver:
             self._fields[name].assign(values)
         self.ctrl.assign(state["control"])
         self.time, self.steps, self.initial_volume = state["time"], state["steps"], state["initial_volume"]
+        self.last_cuda_graph = None
         if self._sparse_execution is not None:
             self._sparse_execution.invalidate()
 
@@ -554,6 +566,12 @@ class FullSWESolver:
         metadata = {name: value for name, value in state.items() if name not in ("arrays", "rain_times", "rain_rates", "control")}
         arrays = dict(state["arrays"], rain_times=state["rain_times"], rain_rates=state["rain_rates"], control=state["control"])
         metadata["numerical_method"] = self._checkpoint_method()
+        resolved = dict(precision=self.numerical_precision(), execution_mode=self.execution_mode,
+                        cuda_graph=self.last_cuda_graph)
+        if metadata["numerical_method"]["solver_method"] == "fv1":
+            resolved.update(bed_reconstruction=self.bed_reconstruction,
+                            cfl_depth_bound=self.cfl_depth_bound, cfl_trace_revision=self.cfl_trace_revision)
+        metadata["resolved_numerical"] = resolved
         metadata["sha256"] = {name: hashlib.sha256(value.tobytes()).hexdigest() for name, value in arrays.items()}
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(path.suffix + ".partial")

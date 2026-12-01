@@ -46,6 +46,8 @@ def test_default_factories_and_cross_formulation_restart(tmp_path):
     assert type(baseline.solver) is FullSWESolver
     assert baseline.solver.execution_diagnostics()['execution'] == 'sparse_uniform'
     assert baseline.solver.numerical_configuration()['bed_reconstruction'] == 'limited_linear'
+    assert baseline.solver.cfl_depth_bound == 'trace_envelope'
+    assert baseline.solver.cfl_trace_revision == 2
     dense = create_model(terrain=terrain, solver_method='fv1', execution_mode='dense')
     assert dense.solver.execution_diagnostics()['execution'] == 'dense_uniform'
     li = create_model(terrain=terrain, solver_method='li', rainfall=.001)
@@ -58,9 +60,11 @@ def test_default_factories_and_cross_formulation_restart(tmp_path):
     advance(model=default, end_time=.1)
     save_checkpoint(model=default, path=tmp_path/'hancock.npz')
     with np.load(tmp_path/'hancock.npz', allow_pickle=False) as saved:
-        identity = json.loads(str(saved['metadata']))['numerical_method']
-    assert identity == dict(solver_method='fv1_hancock', limiter='adaptive',
-                            integration='unsplit_hancock_strang_drag', flux_scheme='contact_hll')
+        metadata = json.loads(str(saved['metadata']))
+    assert metadata['numerical_method'] == dict(solver_method='fv1_hancock', limiter='adaptive',
+        integration='unsplit_hancock_strang_drag', flux_scheme='contact_hll')
+    assert metadata['resolved_numerical'] == dict(precision=default.solver.numerical_precision(),
+        execution_mode='dense', cuda_graph=False)
     with pytest.raises(ValueError, match='provenance'):
         load_checkpoint(model=li, path=tmp_path/'hancock.npz')
 
@@ -72,6 +76,10 @@ def test_default_factories_and_cross_formulation_restart(tmp_path):
     ({"solver_method": "fv1_hancock", "limiter": "adaptive"}, "fv1_hancock", "adaptive"),
     ({"solver_method": "hancock", "manning_precision": "fp32_power"}, "fv1_hancock", "adaptive"),
     ({"solver_method": "fv1", "bed_reconstruction": "limited_linear"}, "fv1", None),
+    ({"solver_method": "fv1", "bed_reconstruction": "limited_linear",
+      "cfl_depth_bound": "trace_envelope"}, "fv1", None),
+    ({"solver_method": "fv1", "bed_reconstruction": "limited_linear",
+      "cfl_depth_bound": "trace_envelope", "cfl_trace_revision": 2}, "fv1", None),
 ])
 def test_saved_direct_options_retain_historical_method(options, method, limiter):
     terrain = terrain_from_array(elevation=np.zeros((3, 4)), dx=2., dy=2.,
@@ -81,6 +89,9 @@ def test_saved_direct_options_retain_historical_method(options, method, limiter)
     assert (config["solver_method"], config.get("limiter")) == (method, limiter)
     if method == "fv1":
         assert model.solver.bed_reconstruction == options.get("bed_reconstruction", "constant")
+        assert model.solver.cfl_depth_bound == options.get("cfl_depth_bound", "doubled")
+        if model.solver.cfl_depth_bound == "trace_envelope":
+            assert model.solver.cfl_trace_revision == options.get("cfl_trace_revision", 1)
     if method == "fv1_hancock":
         assert model.solver.manning_precision == options.get("manning_precision", "fp64")
 
