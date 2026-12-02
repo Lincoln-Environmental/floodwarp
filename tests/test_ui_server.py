@@ -48,9 +48,11 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_met
     def launch_process(*, args, stdout, stderr):
         return RunningProcess()
 
-    def verify_worker(*, config, output, expected_inputs):
+    def verify_worker(*, config, output, expected_inputs, expected_signature):
         prepared = prepare_run(config=config)
         assert prepared.summary['inputs'] == expected_inputs
+        if expected_signature is not None:
+            assert prepared.summary['prepared_signature'] == expected_signature
         solver = create_run_model(prepared=prepared).solver
         assert solver.numerical_configuration()['solver_method'] == 'fv1'
         assert solver.cfl == 0.4

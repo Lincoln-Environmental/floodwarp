@@ -1,13 +1,18 @@
 """Read-only browser access to completed local FloodWarp runs."""
 import csv
+import gzip
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import secrets
+from zipfile import BadZipFile
+
+import numpy as np
 
 from floodwarp.ui_maps import domain_footprint, map_overlay
-from floodwarp.inputs import read_terrain
+from floodwarp.inputs import read_terrain, terrain_from_array, with_active_mask
 
 
 PRODUCTS = (
@@ -93,17 +98,164 @@ def depth_terrain(*, path, config):
     return read_terrain(path=path, vertical_datum=datum)
 
 
-def saved_terrain_path(*, directory, record):
+def sha256_file(*, path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def array_hash(*, values):
+    return hashlib.sha256(np.ascontiguousarray(values)).hexdigest()
+
+
+def match_grid(*, terrain, shape=None, transform=None, crs=None, cell_size=None):
+    from rasterio.crs import CRS
+
+    if shape is not None and tuple(shape) != terrain.active.shape:
+        raise ValueError('grid dimensions differ')
+    if transform is not None and tuple(transform) != tuple(terrain.metadata['transform']):
+        raise ValueError('grid transforms differ')
+    if crs is not None and CRS.from_user_input(crs) != CRS.from_user_input(terrain.metadata['crs']):
+        raise ValueError('grid CRS differs')
+    if cell_size is not None and tuple(cell_size) != (terrain.dx, terrain.dy):
+        raise ValueError('grid spacing differs')
+
+
+def checkpoint_documents(*, archive):
+    direct = json.loads(str(archive['_direct_manifest'])) if '_direct_manifest' in archive.files else {}
+    native = json.loads(str(archive['metadata'])) if 'metadata' in archive.files else {}
+    return direct, native
+
+
+def match_terrain_hashes(*, terrain, identities):
+    for expected in identities:
+        if expected.get('bed') and array_hash(values=np.where(terrain.active, terrain.elevation, 0.0)) != expected['bed']:
+            raise ValueError('terrain elevations differ from the recorded hash')
+        if expected.get('active') and array_hash(values=terrain.active) != expected['active']:
+            raise ValueError('active mask differs from the recorded hash')
+
+
+def verified_checkpoint_terrain(*, path, grid, identity):
+    with np.load(file=path, allow_pickle=False) as archive:
+        direct, native = checkpoint_documents(archive=archive)
+        bed, mask = archive['bed'], archive['active']
+        if bed.size != grid.active.size or not np.array_equal(mask.reshape(grid.active.shape), grid.active):
+            raise ValueError('checkpoint bed or active grid differs from the saved depth')
+        for name, values in (('bed', bed), ('active', mask)):
+            hashes = [document.get('sha256', {}).get(name) for document in (direct, native)]
+            hashes = [expected for expected in hashes if expected]
+            if not hashes and not identity.get(name):
+                raise ValueError(f'checkpoint has no recorded hash for {name}')
+            if hashes and any(expected != array_hash(values=values) for expected in hashes):
+                raise ValueError(f'checkpoint {name} checksum differs')
+    configuration = native.get('configuration', {})
+    direct_identity = direct.get('identity', {})
+    if any(key in configuration and configuration[key] != value for key, value in (
+        ('nx', grid.active.shape[1]), ('ny', grid.active.shape[0]), ('dx', grid.dx), ('dy', grid.dy),
+    )):
+        raise ValueError('checkpoint dimensions or spacing differ from the saved depth')
+    if any(key in direct_identity and direct_identity[key] != value for key, value in (
+        ('dx', grid.dx), ('dy', grid.dy), ('vertical_datum', grid.metadata['vertical_datum']),
+    )):
+        raise ValueError('checkpoint spacing or datum differs from the saved depth')
+    terrain = terrain_from_array(elevation=bed.reshape(grid.active.shape), active=grid.active,
+        dx=grid.dx, dy=grid.dy, row_order='south_to_north',
+        vertical_datum=grid.metadata['vertical_datum'], crs=grid.metadata['crs'])
+    terrain.metadata['transform'] = grid.metadata['transform']
+    match_terrain_hashes(terrain=terrain, identities=(identity, direct_identity.get('fields', {})))
+    return terrain
+
+
+def verified_raster_terrain(*, path, grid, identities, checksum=None, external=False):
+    if checksum and sha256_file(path=path) != checksum:
+        raise ValueError('DEM checksum differs from the recorded source')
+    terrain = read_terrain(path=path, vertical_datum=grid.metadata['vertical_datum'])
+    match_grid(terrain=terrain, shape=grid.active.shape, transform=grid.metadata['transform'],
+               crs=grid.metadata['crs'])
+    if external:
+        if np.any(grid.active & ~terrain.active):
+            raise ValueError('external DEM does not cover the saved active mask')
+        terrain = with_active_mask(terrain=terrain, active=grid.active)
+        if sha256_file(path=path) != checksum:
+            raise ValueError('external DEM changed while it was being read')
+    elif not np.array_equal(terrain.active, grid.active):
+        raise ValueError('archived terrain active mask differs from the saved depth')
+    match_terrain_hashes(terrain=terrain, identities=identities)
+    return terrain
+
+
+def verified_saved_terrain(*, directory, record, grid):
+    resolved = record.get('resolved', {})
+    match_grid(terrain=grid, shape=resolved.get('shape'), transform=resolved.get('transform'),
+               crs=resolved.get('crs'), cell_size=resolved.get('cell_size_m'))
+    if 'active_cells' in resolved and resolved['active_cells'] != np.count_nonzero(grid.active):
+        raise ValueError('saved depth active-cell count differs from the run record')
+    provenance = record.get('terrain_identity', {})
+    identity = {key: provenance.get(key + '_sha256') for key in ('bed', 'active')}
+    checkpoint = directory / 'checkpoint.npz'
+    checkpoint_fields = {}
+    if checkpoint.is_file() and not checkpoint.is_symlink():
+        try:
+            with np.load(file=checkpoint, allow_pickle=False) as archive:
+                direct, _ = checkpoint_documents(archive=archive)
+                checkpoint_fields = direct.get('identity', {}).get('fields', {})
+        except (OSError, ValueError, KeyError, EOFError, BadZipFile):
+            pass
+    identities = (identity, checkpoint_fields)
+    errors = []
     stored = directory / 'terrain.tif'
     if stored.is_file() and not stored.is_symlink():
-        return stored
-    source = record.get('config', {}).get('dem')
-    if source:
-        path = Path(source).expanduser()
-        path = path if path.is_absolute() else directory / path
+        try:
+            return verified_raster_terrain(path=stored, grid=grid, identities=identities,
+                                           checksum=provenance.get('archive_sha256'))
+        except (OSError, ValueError, RuntimeError) as error:
+            errors.append(f'archived terrain: {error}')
+    if checkpoint.is_file() and not checkpoint.is_symlink():
+        try:
+            return verified_checkpoint_terrain(path=checkpoint, grid=grid, identity=identity)
+        except (OSError, ValueError, KeyError, EOFError, BadZipFile) as error:
+            errors.append(f'checkpoint terrain: {error}')
+    source = resolved.get('inputs', record.get('inputs', {})).get('dem', {})
+    original = source.get('path') or record.get('config', {}).get('dem')
+    if original and source.get('sha256'):
+        path = Path(original).expanduser()
+        if not path.is_absolute():
+            path = directory / path
         if path.is_file():
-            return path
-    return None
+            try:
+                return verified_raster_terrain(path=path, grid=grid, identities=identities,
+                                               checksum=source['sha256'], external=True)
+            except (OSError, ValueError, RuntimeError) as error:
+                errors.append(f'original DEM: {error}')
+    if not errors:
+        errors.append('no archived terrain, verified checkpoint bed or matching original DEM is available')
+    raise ValueError('. '.join(errors))
+
+
+def verified_capture(*, directory, grid):
+    root = directory / 'viewer'
+    manifest = read_document(path=root / 'data/manifest.json')
+    if not manifest:
+        return None
+    if not manifest.get('complete') or not manifest.get('frames'):
+        raise ValueError('the saved animation manifest is incomplete')
+    geometry = manifest['grid']
+    if grid is not None:
+        match_grid(terrain=grid, shape=geometry['shape'], transform=geometry.get('transform'),
+                   crs=manifest.get('crs'), cell_size=(geometry['dx'], geometry['dy']))
+    entry = manifest['terrain']
+    path = (root / entry['path']).resolve()
+    if not path.is_relative_to(root.resolve()) or not path.is_file():
+        raise ValueError('the recorded animation terrain file is unavailable')
+    if sha256_file(path=path) != entry['sha256']:
+        raise ValueError('the recorded animation terrain checksum differs')
+    if grid is not None:
+        count = grid.active.size
+        with gzip.open(filename=path, mode='rb') as stream:
+            stream.seek(count * 16)
+            active = np.frombuffer(stream.read(count), dtype=np.uint8)
+        if not np.array_equal(active, grid.active.ravel()):
+            raise ValueError('recorded animation and saved depth masks differ')
+    return manifest
 
 
 def depth_product(*, directory):
@@ -132,29 +284,52 @@ def saved_footprint(*, directory, maps):
         return domain_footprint(active=active, transform=transform, crs=source.crs)
 
 
-def saved_maps(*, directory, record):
+def saved_maps(*, directory, record, terrain):
     config = record.get('config', {})
     maps = read_document(path=directory / 'map.json')
-    terrain_path = saved_terrain_path(directory=directory, record=record)
-    for key, path in (('terrain', terrain_path), ('maximum', directory / 'maximum_depth.tif'),
-                      ('final', directory / 'final_depth.tif')):
+    maps.pop('terrain', None)
+    if terrain is not None:
+        maps['terrain'] = map_overlay(terrain=terrain, values=terrain.elevation, label='Terrain elevation (m)')
+    for key, path in (('maximum', directory / 'maximum_depth.tif'), ('final', directory / 'final_depth.tif')):
         existing = maps.get(key)
         if existing and existing.get('file') in PRODUCTS and (directory / existing['file']).is_file():
             continue
         maps.pop(key, None)
         if path is not None and path.is_file():
             raster = depth_terrain(path=path, config=config)
-            label = 'Terrain elevation (m)' if key == 'terrain' else key.title() + ' water depth (m)'
-            maps[key] = map_overlay(terrain=raster, values=raster.elevation, label=label, water=key != 'terrain')
+            maps[key] = map_overlay(terrain=raster, values=raster.elevation,
+                                    label=key.title() + ' water depth (m)', water=True)
     return {key: maps[key] for key in ('terrain', 'maximum', 'final', 'boundaries') if key in maps}
 
 
 def inspect_saved_run(*, directory):
     status = saved_status(directory=directory)
     record = saved_record(directory=directory)
+    terrain = grid = None
+    terrain_issue = None
+    final = directory / 'final_depth.tif'
+    depth = final if final.is_file() else depth_product(directory=directory)
+    try:
+        if depth is None:
+            raise ValueError('no saved depth grid is available to check the terrain')
+        grid = depth_terrain(path=depth, config=record.get('config', {}))
+        terrain = verified_saved_terrain(directory=directory, record=record, grid=grid)
+    except (OSError, ValueError, RuntimeError) as error:
+        terrain_issue = f'2D terrain unavailable: {error}. Saved depth and diagnostics remain available.'
+    viewer_issue = None
+    try:
+        captured = verified_capture(directory=directory, grid=grid)
+    except (OSError, ValueError, KeyError, EOFError) as error:
+        captured = None
+        viewer_issue = f'Recorded animation unavailable: {error}.'
+    viewer_available = captured is not None or (final.is_file() and terrain is not None)
+    if not viewer_available:
+        reason = 'verified terrain is unavailable' if terrain is None else 'saved final depth is missing'
+        viewer_issue = ' '.join(filter(None, (viewer_issue, f'3D view unavailable: {reason}.')))
     return dict(
         summary=result_summary(directory=directory, status=status, record=record),
-        maps=saved_maps(directory=directory, record=record),
+        maps=saved_maps(directory=directory, record=record, terrain=terrain),
+        terrain_issue=terrain_issue, viewer_issue=viewer_issue, viewer_available=viewer_available,
         files=[name for name in PRODUCTS if (directory / name).is_file() and not (directory / name).is_symlink()],
         hydrograph=read_columns(path=directory / 'boundary_flow.csv', columns=(
             'time_s', 'aggregate_boundary_outflow_m3_s', 'aggregate_boundary_inflow_m3_s')),

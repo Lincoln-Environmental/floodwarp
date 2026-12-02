@@ -1,6 +1,6 @@
 'use strict';
 let token = '', pickerTarget = '', browseDirectory = '', busy = false, ordinaryDefaults = null, exampleInputs = null;
-let currentReview = null, displayedResult = '', validating = false;
+let currentReview = null, reviewRevision = 0, reviewSource = null, displayedResult = '', workerRunning = false;
 function byId(id) { return document.getElementById(id); }
 const numeric = ['duration_s', 'manning_n', 'infiltration_mm_h', 'interval_s', 'checkpoint_interval_s'];
 function config() {
@@ -40,10 +40,57 @@ function chart(summary) {
   }
   byId('rain-label').textContent = summary.rainfall+' · Scaling multiplier: ' + summary.multiplier_range.map(formatMapValue).join(' to ');
 }
-function review(result, focus=false) {
+function stageChart(svg, times, levels, range) {
+  const [minimum, maximum] = range;
+  const spread = maximum - minimum || 1;
+  const end = times.at(-1);
+  const points = times.map(function point(time, index) {
+    return `${68+408*time/end},${200-174*(levels[index]-minimum)/spread}`;
+  }).join(' ');
+  svg.append(chartNode('path', {d:'M 68 26 V 200 H 476', fill:'none', stroke:'#56706a'}),
+    chartNode('polyline', {points, fill:'none', stroke:'#0089a6', 'stroke-width':2}),
+    chartNode('text', {x:5,y:22}, formatMapValue(maximum)+' m'),
+    chartNode('text', {x:5,y:204}, formatMapValue(minimum)+' m'),
+    chartNode('text', {x:68,y:226}, '0 s'),
+    chartNode('text', {x:380,y:226}, formatRunDuration(end)));
+}
+function reviewStages(summary, context) {
+  const panel = byId('stage-review'), content = byId('stage-forcing');
+  const conditions = summary.stage_conditions || [];
+  panel.hidden = !conditions.length;
+  content.replaceChildren();
+  for (const condition of conditions) {
+    const {axis, faces, kind, range_m, source, vertical_datum} = condition;
+    const entry = document.createElement('div');
+    const timeVarying = kind === 'time_varying';
+    const label = timeVarying ? 'Time-varying stage' : 'Constant stage';
+    const levels = range_m[0] === range_m[1] ? formatMapValue(range_m[0]) : range_m.map(formatMapValue).join(' to ');
+    entry.append(textNode('h4', `${label} · ${axis}`),
+      textNode('p', `${faces} prescribed ${faces === 1 ? 'face' : 'faces'} on ${axis} · ${levels} m · ${vertical_datum}`),
+      textNode('small', (timeVarying ? 'Stage series file: ' : 'Boundary faces file: ')+source.path));
+    if (timeVarying) {
+      const upstream = context?.coastal_boundary?.source;
+      if (upstream?.path && upstream.path !== source.path) entry.append(textNode('small', 'Preparation source: '+upstream.path));
+      const svg = chartNode('svg', {viewBox:'0 0 500 240', role:'img', 'aria-label':`${axis} prescribed water level over time`});
+      stageChart(svg, ...summary.stage_series[axis], range_m);
+      entry.append(svg);
+    }
+    content.append(entry);
+  }
+}
+function beginReview(source) {
+  reviewSource = source;
+  currentReview = null;
+  byId('run').disabled = true;
+  byId('review').hidden = true;
+  return ++reviewRevision;
+}
+function isCurrentReview(revision) { return revision === reviewRevision; }
+function review(result, revision, focus=false, signature=null) {
+  if (!isCurrentReview(revision)) return false;
   const s = result.summary;
-  currentReview = result.review_id;
-  byId('run').disabled = busy;
+  currentReview = {id:result.review_id, signature};
+  byId('run').disabled = busy || workerRunning;
   byId('launch-message').textContent = '';
   byId('review').hidden = false;
   const roughness=s.roughness_mode==='map'?'spatial Manning n '+s.roughness_range.map(formatMapValue).join('–'):'Manning n '+s.manning_n;
@@ -76,26 +123,41 @@ function review(result, focus=false) {
   const context = result.preparation_context;
   byId('review-context').hidden = !context;
   byId('review-provenance').textContent = context ? JSON.stringify(context, null, 2) : '';
-  chart(s); showTerrainMap(result);
+  chart(s); reviewStages(s, context); showTerrainMap(result);
   if (focus) byId('review').scrollIntoView({block:'start'});
+  return true;
 }
-async function validate(submitted) {
+async function validate(submitted, revision) {
   if (submitted instanceof Event) submitted.preventDefault();
   if (!byId('run-form').reportValidity()) return;
-  if (validating) return;
-  validating = true;
-  currentReview = null;
+  if (revision === undefined) revision = beginReview('manual');
+  const form = config(), signature = JSON.stringify(form);
+  const values = submitted instanceof Event || submitted === undefined ? form : submitted;
   byId('message').textContent = 'Validating local inputs…';
-  try { const result = await api('/validate', submitted instanceof Event || submitted === undefined ? config() : submitted); review(result, true); byId('message').textContent = 'Inputs ready for review.'; return result; }
-  catch(error) { byId('message').textContent = error.message; }
-  finally { validating = false; }
+  try {
+    const result = await api('/validate', values);
+    if (!isCurrentReview(revision)) return;
+    if (signature !== JSON.stringify(config())) {
+      invalidateManualReview();
+      return;
+    }
+    review(result, revision, true, signature);
+    byId('message').textContent = 'Inputs ready for review.';
+    return result;
+  } catch(error) {
+    if (isCurrentReview(revision)) byId('message').textContent = error.message;
+  }
 }
 async function start(event) {
   event.preventDefault();
   if (busy || !currentReview) return;
+  if (reviewSource === 'manual' && currentReview.signature !== JSON.stringify(config())) {
+    invalidateManualReview();
+    return;
+  }
   busy = true; byId('run').disabled = true;
   try {
-    await api('/run-reviewed', {review_id:currentReview});
+    await api('/run-reviewed', {review_id:currentReview.id});
     byId('launch-message').textContent = 'Simulation started.';
     await refresh();
   } catch(error) { byId('launch-message').textContent = error.message; }
@@ -104,7 +166,8 @@ async function start(event) {
 async function refresh() {
   try {
     const s = await api('/status');
-    byId('run').disabled = busy || s.state === 'running' || !currentReview;
+    workerRunning = s.state === 'running';
+    byId('run').disabled = busy || workerRunning || !currentReview;
     if (s.state === 'idle') return;
     byId('progress').hidden = false;
     byId('state').textContent = s.state.charAt(0).toUpperCase()+s.state.slice(1);
@@ -164,22 +227,25 @@ function loadSmallExample() {
   visibility(); byId('preset-message').textContent='Small synthetic control loaded · 120 s.';
 }
 async function loadOrton() {
+  const revision = beginReview('manual');
   byId('preset-message').textContent='Checking original inputs and preparing the full-domain setup…';
   try {
     const result=await api('/preset/orton',{directory:byId('orton_directory').value,output_parent:byId('output_parent').value});
+    if (!isCurrentReview(revision)) return;
     setForm(result.config);
-    const checked=await validate(result.config);
-    if (!checked) throw new Error(byId('message').textContent);
+    if (!await validate(result.config, revision) || !isCurrentReview(revision)) return;
     byId('preset-message').textContent='Orton Bradley full domain loaded · '+result.manifest.active_cells.toLocaleString()+' active cells · '+result.manifest.coastal_stage_faces+' explicit coastal contacts · 72-hour event.';
-  } catch(error) {byId('preset-message').textContent=error.message;}
+  } catch(error) {
+    if (isCurrentReview(revision)) byId('preset-message').textContent=error.message;
+  }
 }
-function invalidateReview({nz=false}={}) {
-  if (!currentReview || nz === byId('review-context').hidden) return;
-  currentReview = null;
-  byId('run').disabled = true;
-  byId('launch-message').textContent = 'Inputs changed. Validate and review again before launching.';
+function invalidateReview(source) {
+  if (reviewSource !== source) return;
+  beginReview(source);
+  const message = source === 'nz' ? 'nz-message' : 'message';
+  byId(message).textContent = 'Inputs changed. Review the updated inputs before launching.';
 }
-function invalidateManualReview() { invalidateReview(); }
+function invalidateManualReview() { invalidateReview('manual'); }
 async function init() {
   try {
     const b=await api('/bootstrap'); token=b.token; browseDirectory=b.directory; ordinaryDefaults=b.ordinary_defaults; exampleInputs=b.example;
@@ -189,10 +255,10 @@ async function init() {
     byId('device').value = b.defaults.device;
     initializeResults(b.ordinary_defaults.output_parent);
     initializeNZ(b);
-    if (b.validated) review(b.validated);
     byId('example').onclick=loadSmallExample; byId('orton').onclick=loadOrton;
     for(const name of ['domain_mode','distribution','roughness_mode','infiltration_mode','boundary']) byId(name).onchange=visibility;
     byId('run-form').onsubmit=validate; byId('run').onclick=start;
+    byId('orton_directory').addEventListener('input', invalidateManualReview);
     byId('run-form').addEventListener('input', invalidateManualReview);
     for(const button of document.querySelectorAll('[data-browse]')) button.onclick=function openPicker() {pickerTarget=button.dataset.browse; byId('choose-directory').hidden=!['output_parent','orton_directory','saved-parent','saved-directory','nz-root','nz-output','nz-prepared'].includes(pickerTarget); byId('picker').showModal(); browse(byId(pickerTarget).value || browseDirectory);};
     byId('browse-go').onclick=function goToPath() { browse(byId('browse-path').value); };

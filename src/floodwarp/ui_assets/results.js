@@ -146,6 +146,9 @@ async function openSavedRun(directory, focus) {
     byId('saved-directory').value = result.summary.directory;
     byId('saved-title').textContent = result.summary.name;
     byId('saved-summary').textContent = runDescription(result.summary);
+    const terrainStatus = byId('saved-terrain-status');
+    terrainStatus.textContent = [result.terrain_issue, result.viewer_issue].filter(Boolean).join(' ');
+    terrainStatus.hidden = !terrainStatus.textContent;
     byId('open-3d').hidden = !result.viewer_available;
     byId('saved-message').textContent = '';
     byId('saved-details').hidden = false;

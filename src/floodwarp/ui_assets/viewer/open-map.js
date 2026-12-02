@@ -40,7 +40,7 @@ export class OpenMapLayer {
       if (!result.available) throw new Error(result.message);
       const buffer = await this.loadBinary(result.metadata.resource);
       if (buffer.byteLength !== this.valid.length*8) throw new Error('Map coordinates do not match the saved terrain');
-      this.geometry.setAttribute('mapUv', new THREE.BufferAttribute(new Float32Array(buffer), 2));
+      this.geometry.setAttribute('mapUv', new THREE.InstancedBufferAttribute(new Float32Array(buffer), 2));
       this.metadata = result.metadata;
     })().finally(() => { this.preparing = null; });
     await this.preparing;
@@ -78,7 +78,7 @@ export class OpenMapLayer {
   visibleBounds() {
     this.camera.updateMatrixWorld();
     const matrix = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse).elements;
-    const positions = this.geometry.attributes.position.array, uv = this.geometry.attributes.mapUv.array;
+    const positions = this.geometry.attributes.cellCenter.array, uv = this.geometry.attributes.mapUv.array;
     let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
     for (let i=0; i<this.valid.length; i++) {
       if (!this.valid[i]) continue;

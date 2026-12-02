@@ -27,7 +27,9 @@ function boundaryStyle(feature) {
 }
 function describeBoundary(feature, layer) {
   const p = feature.properties;
-  const stage = p.stage_m == null ? '' : ' · '+p.stage_m+' m';
+  let stage = '';
+  if (p.stage_forcing === 'time_varying') stage = ' · time-varying stage';
+  else if (p.stage_m != null) stage = ' · constant stage '+p.stage_m+' m';
   layer.bindTooltip(`${p.axis}[${p.row},${p.col}] · ${p.closure}${stage}`);
 }
 function showTerrainMap(result) {

@@ -2,6 +2,7 @@
 from dataclasses import fields
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import tempfile
 from threading import Thread
@@ -152,13 +153,19 @@ class NZPreparation:
         with (directory / 'worker.log').open('wb') as stream:
             process = subprocess.Popen(args=[str(self.python), '-I', '-m', 'floodwarp.nz_demo.jobs', str(directory)],
                                        cwd=parent, env=environment, stdout=stream, stderr=subprocess.STDOUT)
-        self.job = dict(process=process, directory=directory, action=action, started=time.monotonic(),
+        identifier = secrets.token_urlsafe(18)
+        self.job = dict(id=identifier, process=process, directory=directory, action=action, started=time.monotonic(),
                         parent=parent, device=request.get('device', 'auto'))
         if action != 'prepare':
             Thread(target=watch_selection, kwargs=dict(job=self.job, timeout=timeout), daemon=True).start()
-        return dict(state='running')
+        return dict(state='running', job_id=identifier)
 
-    def status(self):
+    def check_job(self, *, identifier):
+        if identifier is not None and (self.job is None or self.job['id'] != identifier):
+            raise ValueError('This NZ preparation job was superseded')
+
+    def status(self, *, identifier=None):
+        self.check_job(identifier=identifier)
         if self.job is None:
             return dict(state='idle')
         job = self.job
@@ -171,16 +178,17 @@ class NZPreparation:
             return dict(status, state='running', elapsed_s=elapsed)
         response = read_document(path=directory / 'response.json')
         if job['process'].returncode == 0 and status.get('state') == 'completed' and response:
-            return dict(state='completed', action=job['action'], result=response)
+            return dict(state='completed', job_id=job['id'], action=job['action'], result=response)
         return dict(state='failed', message=status.get('message', 'NZ preparation failed'), log=str(directory / 'worker.log'))
 
-    def prepared(self):
-        if self.status().get('state') != 'completed' or self.job['action'] != 'prepare':
+    def prepared(self, *, identifier):
+        if self.status(identifier=identifier).get('state') != 'completed' or self.job['action'] != 'prepare':
             raise ValueError('Complete NZ preparation before requesting a review')
         return reviewed_plan(path=self.job['directory'] / 'plan.json', output_parent=self.job['parent'],
                              device=self.job['device'])
 
-    def cancel(self, *, message='NZ preparation cancelled'):
+    def cancel(self, *, identifier=None, message='NZ preparation cancelled'):
+        self.check_job(identifier=identifier)
         if self.job:
             stop_job(job=self.job, message=message)
         return dict(state='failed', message=message)

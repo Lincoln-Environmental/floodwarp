@@ -2,6 +2,7 @@
 
 let nzMap = null, nzDataset = null, nzSelection = null, nzAccepted = false;
 let nzDomain = null, nzMarkers = null, nzDrawing = null, nzBusy = false, nzDelineated = false;
+let nzRevision = 0, nzJob = null;
 
 function updateNZControls() {
   byId('nz-draw').disabled = nzBusy || !nzDataset || Boolean(nzDrawing);
@@ -31,27 +32,33 @@ function currentNZRequest(action) {
     ...nzSelection
   };
 }
-async function waitForNZTask(action) {
+function changeNZInputs() {
+  nzRevision++;
+  invalidateReview('nz');
+}
+async function waitForNZTask(action, revision) {
+  const request = currentNZRequest(action);
   nzBusy = true;
   updateNZControls();
   byId('nz-cancel').hidden = false;
   try {
-    await api('/nz/task', currentNZRequest(action));
+    const started = await api('/nz/task', request);
+    nzJob = started.job_id;
     while (true) {
-      const status = await api('/nz/job');
-      if (status.state === 'completed') return status.result;
+      const status = await api('/nz/job?job_id='+encodeURIComponent(started.job_id));
+      if (status.state === 'completed') return revision === nzRevision ? status : null;
       if (status.state === 'failed') throw new Error(status.message);
-      setNZMessage(status.message || 'Preparing local data…');
+      if (revision === nzRevision) setNZMessage(status.message || 'Preparing local data…');
       await new Promise(function schedulePoll(resolve) { setTimeout(resolve, 700); });
     }
   } finally {
+    nzJob = null;
     nzBusy = false;
     byId('nz-cancel').hidden = true;
     updateNZControls();
   }
 }
 function invalidateNZDomain() {
-  invalidateReview({nz:true});
   nzDelineated = false;
   if (nzDomain) { nzMap.removeLayer(nzDomain); nzDomain = null; }
   byId('nz-domain-summary').textContent = '';
@@ -64,11 +71,14 @@ function fillNZDurations() {
   else if ([...select.options].some(function standard(option) { return Number(option.value) === nzDataset.event.duration_h; })) select.value = nzDataset.event.duration_h;
 }
 async function loadNZDataset() {
+  changeNZInputs();
+  const revision = nzRevision;
   nzBusy = true; updateNZControls();
   setNZMessage('Checking local source coverage and identities…');
   try {
     const root = byId('nz-root').value;
     const result = await api('/nz/bootstrap', {root, output_parent:byId('nz-output').value});
+    if (revision !== nzRevision) return;
     nzDataset = {...result, root, storms:result.storm_options || {[result.event.ari_years]:result.storm_durations_h}};
     nzSelection = null; nzAccepted = false; nzDrawing = null; nzDelineated = false; nzDomain = null;
     byId('nz-candidates').replaceChildren(); byId('nz-domain-summary').textContent = '';
@@ -93,7 +103,7 @@ async function loadNZDataset() {
     byId('nz-roughness').value = result.source_mode === 'national' ? 'fill' : 'error';
     byId('nz-map-note').textContent = result.qualification || '';
     setNZMessage('Click a stream outlet on the offline map or draw an area.');
-  } catch(error) { setNZMessage(error.message); }
+  } catch(error) { if (revision === nzRevision) setNZMessage(error.message); }
   finally { nzBusy = false; updateNZControls(); }
 }
 async function selectNZPoint(event) {
@@ -105,6 +115,8 @@ async function selectNZPoint(event) {
     updateNZControls();
     return;
   }
+  changeNZInputs();
+  const revision = nzRevision;
   invalidateNZDomain();
   nzSelection = {point:[event.latlng.lng, event.latlng.lat]}; nzAccepted = false;
   nzMarkers.clearLayers(); byId('nz-candidates').replaceChildren();
@@ -115,7 +127,9 @@ async function selectNZPoint(event) {
     return;
   }
   try {
-    const result = await waitForNZTask('snap');
+    const completed = await waitForNZTask('snap', revision);
+    if (!completed || revision !== nzRevision) return;
+    const result = completed.result;
     L.geoJSON(result.network, {style:{color:'#25799a', weight:2}, interactive:false}).addTo(nzMarkers);
     for (const candidate of result.candidates) {
       const label = `Accept stream · ${candidate.distance_m.toFixed(0)} m away · ${(candidate.contributing_area_m2/1e6).toFixed(3)} km² screening area`;
@@ -128,10 +142,12 @@ async function selectNZPoint(event) {
       byId('nz-candidates').append(button);
     }
     setNZMessage(result.message);
-  } catch(error) { setNZMessage(error.message); }
+  } catch(error) { if (revision === nzRevision) setNZMessage(error.message); }
 }
 function nzLatLng(point) { return [point[1], point[0]]; }
 function acceptNZOutlet(point, original) {
+  changeNZInputs();
+  invalidateNZDomain();
   nzSelection = {point, original_point:original}; nzAccepted = true;
   L.circleMarker(nzLatLng(point), {radius:8, color:'#128257'}).addTo(nzMarkers);
   byId('nz-candidates').replaceChildren();
@@ -139,12 +155,14 @@ function acceptNZOutlet(point, original) {
   updateNZControls();
 }
 function drawNZArea() {
+  changeNZInputs();
   nzDrawing = []; nzSelection = null; nzAccepted = false;
   invalidateNZDomain(); nzMarkers.clearLayers(); byId('nz-candidates').replaceChildren();
   setNZMessage('Click at least three corners, then finish the area.');
   updateNZControls();
 }
 function finishNZArea() {
+  changeNZInputs();
   const ring = [...nzDrawing, nzDrawing[0]];
   nzSelection = {polygon:{type:'Polygon', coordinates:[ring]}}; nzDrawing = null; nzAccepted = true;
   nzMarkers.clearLayers();
@@ -153,9 +171,13 @@ function finishNZArea() {
   updateNZControls();
 }
 async function delineateNZ() {
+  changeNZInputs();
+  const revision = nzRevision;
+  invalidateNZDomain();
   try {
-    const result = await waitForNZTask('delineate');
-    invalidateNZDomain();
+    const completed = await waitForNZTask('delineate', revision);
+    if (!completed || revision !== nzRevision) return;
+    const result = completed.result;
     nzDomain = L.layerGroup().addTo(nzMap);
     L.geoJSON(result.contributing_geojson, {style:{color:'#128257', dashArray:'5 4'}, interactive:false}).addTo(nzDomain);
     L.geoJSON(result.domain_geojson, {style:{color:'#b66b24'}, interactive:false}).addTo(nzDomain);
@@ -163,27 +185,37 @@ async function delineateNZ() {
     nzDelineated = result.preflight?.accepted !== false;
     byId('nz-domain-summary').textContent = `${(result.contributing_area_m2/1e6).toFixed(3)} km² contributing · boundary types ${result.boundary_types.join(', ')}`;
     setNZMessage(nzDelineated ? 'Choose the design storm, then prepare the model.' : 'The complete catchment exceeds the preparation budget.');
-  } catch(error) { setNZMessage(error.message); }
+  } catch(error) { if (revision === nzRevision) setNZMessage(error.message); }
   finally { updateNZControls(); }
 }
 async function prepareNZ() {
+  const revision = nzRevision;
+  const reviewTicket = beginReview('nz');
+  const recordFrames = byId('nz-record-frames').checked;
   try {
-    await waitForNZTask('prepare');
-    review(await api('/nz/review', {record_frames:byId('nz-record-frames').checked}), true);
+    const completed = await waitForNZTask('prepare', revision);
+    if (!completed || revision !== nzRevision || !isCurrentReview(reviewTicket)) return;
+    const result = await api('/nz/review', {job_id:completed.job_id, record_frames:recordFrames});
+    if (revision !== nzRevision || !review(result, reviewTicket, true)) return;
     setNZMessage('Prepared inputs are ready for the shared model review.');
-  } catch(error) { setNZMessage(error.message); }
+  } catch(error) { if (isCurrentReview(reviewTicket)) setNZMessage(error.message); }
 }
 async function openNZPreparation() {
+  const revision = nzRevision;
+  const reviewTicket = beginReview('nz');
   try {
     const result = await api('/nz/open-prepared', {directory:byId('nz-prepared').value,
       output_parent:byId('nz-output').value, device:byId('nz-device').value,
       record_frames:byId('nz-record-frames').checked});
-    review(result, true);
+    if (revision !== nzRevision || !review(result, reviewTicket, true)) return;
     setNZMessage('Saved preparation opened for review.');
-  } catch(error) { setNZMessage(error.message); }
+  } catch(error) { if (isCurrentReview(reviewTicket)) setNZMessage(error.message); }
 }
 async function cancelNZ() {
-  try { await api('/nz/cancel', {}); }
+  const job = nzJob;
+  if (!job) return;
+  changeNZInputs();
+  try { await api('/nz/cancel', {job_id:job}); setNZMessage('NZ preparation cancelled.'); }
   catch(error) { setNZMessage(error.message); }
 }
 function updateNZBoundaryFields() {
@@ -191,10 +223,26 @@ function updateNZBoundaryFields() {
   byId('nz-series-field').hidden = byId('nz-coast').value !== 'time_series';
 }
 function nzRootChanged() {
-  invalidateReview({nz:true});
+  changeNZInputs();
+  invalidateNZDomain();
+  nzDataset = null; nzSelection = null; nzDrawing = null; nzAccepted = false;
   byId('nz-selection').hidden = true;
   byId('nz-map').hidden = true;
   setNZMessage('Open the selected dataset to use its offline map.');
+}
+function nzInputChanged(event) {
+  if (event.target.id === 'nz-root') {
+    nzRootChanged();
+    return;
+  }
+  changeNZInputs();
+  if (['nz-routing', 'nz-radius', 'nz-stream-area'].includes(event.target.id)) {
+    invalidateNZDomain();
+    nzSelection = null; nzAccepted = false;
+    if (nzMarkers) nzMarkers.clearLayers();
+    byId('nz-candidates').replaceChildren();
+    updateNZControls();
+  }
 }
 function initializeNZ(bootstrap) {
   if (!bootstrap.nz_available) return;
@@ -202,14 +250,13 @@ function initializeNZ(bootstrap) {
   byId('nz-output').value = bootstrap.ordinary_defaults.output_parent;
   for (const device of bootstrap.devices) byId('nz-device').add(new Option(device, device));
   byId('nz-load').onclick = loadNZDataset;
-  byId('nz-root').onchange = nzRootChanged;
   byId('nz-draw').onclick = drawNZArea;
   byId('nz-finish').onclick = finishNZArea;
   byId('nz-accept').onclick = function confirmOutlet() { acceptNZOutlet(nzSelection.point, nzSelection.point); };
   byId('nz-delineate').onclick = delineateNZ;
   byId('nz-ari').onchange = fillNZDurations;
   byId('nz-coast').onchange = updateNZBoundaryFields;
-  byId('nz-quick').addEventListener('input', function nzInputChanged() { invalidateReview({nz:true}); });
+  byId('nz-quick').addEventListener('input', nzInputChanged);
   byId('nz-prepare').onclick = prepareNZ;
   byId('nz-open-prepared').onclick = openNZPreparation;
   byId('nz-cancel').onclick = cancelNZ;

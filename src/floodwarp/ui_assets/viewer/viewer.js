@@ -4,7 +4,7 @@ import { OpenMapLayer } from './open-map.js';
 
 const element = (id) => document.getElementById(id);
 const state = { index: -1, request: 0, playing: false, frame: null, cache: new Map(), cacheLimit: 6, timer: null, ready: false };
-let manifest, renderer, scene, camera, controls, water, terrainIndices, waterIndices, depthAttribute;
+let manifest, renderer, scene, camera, controls, water, terrainCentres, waterCentres, depthAttribute;
 let canvasWidth = 1, canvasHeight = 1, modelBounds, terrainColourAttribute, baseTerrainColours, aerialTerrainColours;
 let mapLayer;
 function nearestIndex(times,seconds){let best=0;for(let i=1;i<times.length;i++)if(Math.abs(times[i]-seconds)<Math.abs(times[best]-seconds))best=i;return best;}
@@ -84,52 +84,61 @@ async function loadBinary(resource, signal) {
   if (hash !== resource.raw_sha256) throw new Error('Display data checksum differs');
   return buffer;
 }
-function buildTerrainIndices(valid, ny, nx) {
-  const indices = new Uint32Array((ny - 1) * (nx - 1) * 6);
-  let length = 0;
-  for (let row = 0; row < ny - 1; row++) {
-    for (let col = 0; col < nx - 1; col++) {
-      const a = row * nx + col, b = a + 1, c = a + nx, d = c + 1;
-      if (valid[a] && valid[b] && valid[c]) { indices[length++] = a; indices[length++] = b; indices[length++] = c; }
-      if (valid[b] && valid[d] && valid[c]) { indices[length++] = b; indices[length++] = d; indices[length++] = c; }
-    }
-  }
-  return indices.slice(0, length);
+function cellGeometry(dx, dy) {
+  const x = dx / 2, z = dy / 2;
+  const geometry = new THREE.InstancedBufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    -x, 0, z, x, 0, z, -x, 0, -z, x, 0, -z,
+  ], 3));
+  geometry.setIndex([0, 1, 2, 1, 3, 2]);
+  return geometry;
 }
-function buildWaterIndices(wet) {
-  let length = 0;
-  for (let j = 0; j < terrainIndices.length; j += 3) {
-    const a = terrainIndices[j], b = terrainIndices[j + 1], c = terrainIndices[j + 2];
-    if (wet[a] && wet[b] && wet[c]) { waterIndices[length++] = a; waterIndices[length++] = b; waterIndices[length++] = c; }
+function showWetCells(depth, wet) {
+  let count = 0;
+  const centres = waterCentres.array, depths = depthAttribute.array;
+  for (let i = 0; i < wet.length; i++) {
+    if (!wet[i]) continue;
+    const from = 3 * i, to = 3 * count;
+    centres[to] = terrainCentres[from];
+    centres[to + 1] = terrainCentres[from + 1];
+    centres[to + 2] = terrainCentres[from + 2];
+    depths[count++] = depth[i];
   }
-  return length;
+  waterCentres.needsUpdate = true;
+  depthAttribute.needsUpdate = true;
+  water.geometry.instanceCount = count;
 }
 function setupScene(buffer) {
-  const [ny, nx] = manifest.grid.shape;
+  const {shape:[ny, nx], dx, dy} = manifest.grid;
   const count = ny * nx;
-  const positions = new Float32Array(buffer, 0, count * 3);
+  terrainCentres = new Float32Array(buffer, 0, count * 3);
   const colours = new Uint8Array(buffer, count * 12, count * 3);
   const valid = new Uint8Array(buffer, count * 15, count);
-  terrainIndices = buildTerrainIndices(valid, ny, nx);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  // Matching cell tops keep the interpolated height of a dry neighbour
+  // from hiding water inside a wet footprint.
+  const geometry = cellGeometry(dx, dy);
+  geometry.instanceCount = count;
+  geometry.setAttribute('cellCenter', new THREE.InstancedBufferAttribute(terrainCentres, 3));
+  geometry.setAttribute('cellValid', new THREE.InstancedBufferAttribute(valid, 1));
   baseTerrainColours=colours.slice();
   if (state.aerialBuffer) {
     const rgb=new Uint8Array(state.aerialBuffer,0,count*3), covered=new Uint8Array(state.aerialBuffer,count*3,count);
     aerialTerrainColours=colours.slice();
     for(let i=0;i<count;i++) if(covered[i]) {aerialTerrainColours[i*3]=rgb[i*3];aerialTerrainColours[i*3+1]=rgb[i*3+1];aerialTerrainColours[i*3+2]=rgb[i*3+2];}
   }
-  terrainColourAttribute=new THREE.BufferAttribute(colours,3,true);
+  terrainColourAttribute=new THREE.InstancedBufferAttribute(colours,3,true);
   geometry.setAttribute('color',terrainColourAttribute);
-  geometry.setIndex(new THREE.BufferAttribute(terrainIndices, 1));
-  geometry.computeBoundingSphere();
-  modelBounds = geometry.boundingSphere.clone();
+  const [low, high] = manifest.elevation_range_m;
+  modelBounds = new THREE.Box3(new THREE.Vector3(-nx*dx/2, low, -ny*dy/2),
+    new THREE.Vector3(nx*dx/2, high, ny*dy/2)).getBoundingSphere(new THREE.Sphere());
   const terrainMaterial = new THREE.ShaderMaterial({
     uniforms: { mapEnabled:{value:0}, mapTexture:{value:null}, mapTransform:{value:new THREE.Vector4(1,1,0,0)} },
     vertexShader: `#include <common>
       #include <logdepthbuf_pars_vertex>
-      attribute vec3 color; attribute vec2 mapUv; varying vec3 vColor; varying vec2 vMapUv;
-      void main(){vColor=color;vMapUv=mapUv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+      attribute vec3 color; attribute vec3 cellCenter; attribute float cellValid;
+      attribute vec2 mapUv; varying vec3 vColor; varying vec2 vMapUv;
+      void main(){vColor=color;vMapUv=mapUv;
+      gl_Position=cellValid>0.5?projectionMatrix*modelViewMatrix*vec4(position+cellCenter,1.0):vec4(2.,2.,2.,1.);
       #include <logdepthbuf_vertex>
       }`,
     fragmentShader: `#include <logdepthbuf_pars_fragment>
@@ -146,20 +155,21 @@ function setupScene(buffer) {
   });
   terrainMaterial.defaultAttributeValues.mapUv=[0,0];
   scene = new THREE.Scene();
-  scene.add(new THREE.Mesh(geometry, terrainMaterial));
-  const waterGeometry = new THREE.BufferGeometry();
-  waterGeometry.setAttribute('position', geometry.getAttribute('position'));
-  depthAttribute = new THREE.BufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
+  const land = new THREE.Mesh(geometry, terrainMaterial);
+  land.frustumCulled = false;
+  scene.add(land);
+  const waterGeometry = cellGeometry(dx, dy);
+  waterCentres = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  depthAttribute = new THREE.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
+  waterGeometry.setAttribute('cellCenter', waterCentres);
   waterGeometry.setAttribute('depth', depthAttribute);
-  waterIndices = new Uint32Array(terrainIndices.length);
-  waterGeometry.setIndex(new THREE.BufferAttribute(waterIndices, 1).setUsage(THREE.DynamicDrawUsage));
-  waterGeometry.setDrawRange(0, 0);
+  waterGeometry.instanceCount = 0;
   const waterMaterial = new THREE.ShaderMaterial({
     uniforms: { opacity: { value: Number(element('opacity').value) }, minimum: { value: manifest.configuration.wet_threshold_m }, maximum: { value: manifest.configuration.depth_maximum_m } },
     vertexShader: `#include <common>
       #include <logdepthbuf_pars_vertex>
-      attribute float depth; varying float vDepth;
-      void main(){vec3 p=position;p.y+=depth;vDepth=depth;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);
+      attribute vec3 cellCenter; attribute float depth; varying float vDepth;
+      void main(){vec3 p=position+cellCenter;p.y+=depth;vDepth=depth;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);
       #include <logdepthbuf_vertex>
       }`,
     fragmentShader: `#include <logdepthbuf_pars_fragment>
@@ -286,12 +296,7 @@ async function selectFrame(index) {
     state.cache.delete(index); state.cache.set(index, buffer);
     while (state.cache.size > state.cacheLimit) state.cache.delete(state.cache.keys().next().value);
     const count = manifest.grid.shape[0] * manifest.grid.shape[1];
-    depthAttribute.array.set(new Float32Array(buffer, 0, count));
-    depthAttribute.needsUpdate = true;
-    const wet = new Uint8Array(buffer, count * 4, count);
-    const length = buildWaterIndices(wet);
-    water.geometry.index.needsUpdate = true;
-    water.geometry.setDrawRange(0, length);
+    showWetCells(new Float32Array(buffer, 0, count), new Uint8Array(buffer, count * 4, count));
     state.index = index; state.frame = record;
     const second = record.time_s, diagnostic = diagnosticAtTime(second);
     element('clock').textContent = formatClock(second);
@@ -410,9 +415,21 @@ async function start() {
   document.documentElement.dataset.viewerReady = 'true';
   window.addEventListener('pagehide', () => mapLayer?.disable());
   // Read-only diagnostics support repeatable browser QA without exposing solver actions.
-  window.floodwarpViewer = { inspect: () => ({ ready: state.ready, index: state.index, time_s: state.frame?.time_s, backend: 'webgl', wet_triangles: water.geometry.drawRange.count / 3, cached_frames: state.cache.size, camera: camera.position.toArray(), target: controls.target.toArray(), rendered_frames: renderer.info.render.frame, depth_buffer: renderer.capabilities.reversedDepthBuffer ? 'reversed' : 'logarithmic' }) };
+  window.floodwarpViewer = {inspect: inspectViewer};
 }
-start().then(() => { window.floodwarpViewer.inspectMap = () => mapLayer?.inspect(); }).catch(fail);
+function inspectViewer() {
+  const footprint = water.geometry.attributes.position.array;
+  const cellArea = (footprint[3] - footprint[0]) * (footprint[2] - footprint[8]);
+  return {ready:state.ready, index:state.index, time_s:state.frame?.time_s, backend:'webgl',
+    wet_triangles:water.geometry.instanceCount * 2, wet_cells:water.geometry.instanceCount,
+    wet_area_m2:water.geometry.instanceCount * cellArea,
+    cached_frames:state.cache.size, camera:camera.position.toArray(), target:controls.target.toArray(),
+    rendered_frames:renderer.info.render.frame,
+    depth_buffer:renderer.capabilities.reversedDepthBuffer ? 'reversed' : 'logarithmic'};
+}
+function inspectViewerMap() { return mapLayer?.inspect(); }
+function exposeMapDiagnostics() { window.floodwarpViewer.inspectMap = inspectViewerMap; }
+start().then(exposeMapDiagnostics).catch(fail);
 
 async function refreshLocalAerial(){
   const button=element('refresh-aerial');button.disabled=true;

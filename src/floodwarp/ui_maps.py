@@ -63,7 +63,7 @@ def domain_footprint(*, active, transform, crs):
 
 
 def boundary_features(*, terrain, qx, qy, maximum_faces=20000,
-                      stage_x=None, stage_y=None, include_closed=False):
+                      stage_x=None, stage_y=None, stage_series=(), include_closed=False):
     from affine import Affine
     from pyproj import Transformer
     transform = Affine(*terrain.metadata['transform'][:6])
@@ -89,9 +89,13 @@ def boundary_features(*, terrain, qx, qy, maximum_faces=20000,
                 longitude, latitude = converter.transform(xx=east, yy=north)
                 coordinates.append([longitude, latitude])
             code = codes[row, col]
-            features.append(dict(type='Feature', properties=dict(axis=axis, row=int(row), col=int(col),
-                closure=code_names[code], stage_m=float(stages[row, col]) if code == 3 and stages is not None else None),
-                geometry=dict(type='LineString', coordinates=coordinates)))
+            properties = dict(axis=axis, row=int(row), col=int(col), closure=code_names[code])
+            if code == 3:
+                properties['stage_forcing'] = 'time_varying' if axis in stage_series else 'constant'
+                if properties['stage_forcing'] == 'constant' and stages is not None:
+                    properties['stage_m'] = float(stages[row, col])
+            features.append(dict(type='Feature', properties=properties,
+                                 geometry=dict(type='LineString', coordinates=coordinates)))
     count = sum(counts.values())
     return dict(type='FeatureCollection', features=features, counts=counts,
                 total_faces=count, truncated=count > len(features))
@@ -107,7 +111,10 @@ def save_result_maps(*, output, model, boundary_qx, boundary_qy):
         (output/(key+'_map.png')).write_bytes(base64.b64decode(overlay.pop('png')))
         overlay['file'] = key+'_map.png'
         metadata[key] = overlay
-    metadata['boundaries'] = boundary_features(terrain=model.terrain, qx=boundary_qx, qy=boundary_qy)
+    series = {axis for axis, nodes in (('qx', model.stage_series_x), ('qy', model.stage_series_y))
+              if nodes is not None}
+    metadata['boundaries'] = boundary_features(terrain=model.terrain, qx=boundary_qx, qy=boundary_qy,
+                                               stage_series=series)
     metadata['domain'] = domain_footprint(active=model.terrain.active[::-1],
         transform=model.terrain.metadata['transform'], crs=model.terrain.metadata['crs'])
     (output/'map.json').write_text(json.dumps(metadata, indent=2)+'\n')

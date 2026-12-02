@@ -19,8 +19,8 @@ from floodwarp.ui_runner import (RunConfig, available_devices, create_run_direct
 from floodwarp.ui_fields import boundary_template
 from floodwarp.ui_review import preparation_review
 from floodwarp.ui_nz import NZPreparation, reviewed_plan
-from floodwarp.ui_saved import PRODUCTS, SavedRuns, completed_runs, inundation_result, read_document, run_product, saved_record
-from floodwarp.ui_animation import SavedViewers, viewer_available, viewer_resource
+from floodwarp.ui_saved import PRODUCTS, SavedRuns, completed_runs, inundation_result, read_document, run_product
+from floodwarp.ui_animation import SavedViewers, viewer_resource
 from floodwarp.viewer_maps import viewer_map_coordinates
 from floodwarp.ui_presets import find_orton_archive, prepare_orton_bradley, preset_catalog, ui_start_directory
 
@@ -92,7 +92,9 @@ class LocalApplication:
             self.output = create_run_directory(parent=Path(config.output_parent).expanduser())
             self.started = time.monotonic()
             options = resolved_run_config(config=config, summary=summary)
-            write_json(path=self.output/'request.json', value=dict(config=options, inputs=inputs))
+            options['device'] = summary['device']
+            write_json(path=self.output/'request.json', value=dict(
+                config=options, inputs=inputs, prepared_signature=summary['prepared_signature']))
             if self.validated['context'] is not None:
                 write_json(path=self.output/'preparation.json', value=self.validated['context'])
             write_json(path=self.output/'status.json', value=dict(state='running', time_s=0.,
@@ -227,7 +229,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self.respond(data=app.status())
             elif parsed.path == '/nz/job':
                 with app.lock:
-                    self.respond(data=app.nz_adapter().status())
+                    identifier = parse_qs(parsed.query).get('job_id', [None])[0]
+                    self.respond(data=app.nz_adapter().status(identifier=identifier))
             elif parsed.path == '/runs/file':
                 query = parse_qs(parsed.query)
                 directory = app.saved_runs.directory(identifier=query.get('id', [''])[0])
@@ -269,8 +272,6 @@ class LocalHandler(BaseHTTPRequestHandler):
                 result = app.launch_reviewed(identifier=request['review_id'])
             elif self.path == '/runs/open':
                 result = app.saved_runs.open(directory=request['directory'])
-                directory = app.saved_runs.directory(identifier=result['id'])
-                result['viewer_available'] = viewer_available(directory=directory, record=saved_record(directory=directory))
             elif self.path == '/viewer/open':
                 identifier = request['id']
                 directory = app.saved_runs.directory(identifier=identifier)
@@ -296,12 +297,12 @@ class LocalHandler(BaseHTTPRequestHandler):
                     result = app.nz_adapter().start(request=request)
             elif self.path == '/nz/cancel':
                 with app.lock:
-                    result = app.nz_adapter().cancel()
+                    result = app.nz_adapter().cancel(identifier=request.get('job_id'))
             elif self.path in ('/nz/review', '/nz/open-prepared'):
                 with app.lock:
                     adapter = app.nz_adapter()
                     if self.path == '/nz/review':
-                        config, context = adapter.prepared()
+                        config, context = adapter.prepared(identifier=request['job_id'])
                     else:
                         path = Path(request['directory']).expanduser().resolve() / 'plan.json'
                         config, context = reviewed_plan(path=path,

@@ -6,8 +6,7 @@ from threading import Lock
 
 import numpy as np
 
-from floodwarp.inputs import read_terrain, terrain_from_array, with_active_mask
-from floodwarp.ui_saved import read_document, result_summary, saved_record, saved_status, saved_terrain_path
+from floodwarp.ui_saved import depth_terrain, result_summary, saved_record, saved_status, verified_capture, verified_saved_terrain
 from floodwarp.viewer_data import terrain_payload, depth_payload, write_binary, relative_record
 
 
@@ -91,53 +90,15 @@ class AnimationRecorder:
         return manifest
 
 
-def viewer_available(*, directory, record):
-    return ((directory / 'viewer/data/manifest.json').is_file()
-            or ((directory / 'final_depth.tif').is_file()
-                and (saved_terrain_path(directory=directory, record=record) is not None
-                     or (directory / 'checkpoint.npz').is_file())))
-
-
-def terrain_from_checkpoint(*, path, raster, active, datum):
-    if not path.is_file():
-        raise ValueError('The saved terrain GeoTIFF or checkpoint bed is unavailable')
-    with np.load(file=path, allow_pickle=False) as archive:
-        if not {'bed', 'active'}.issubset(archive.files):
-            raise ValueError('The saved checkpoint has no native bed and active mask')
-        bed, mask = archive['bed'], archive['active']
-    if bed.size != active.size or not np.array_equal(mask.reshape(active.shape), active):
-        raise ValueError('Saved checkpoint and final-depth active grids differ')
-    transform = raster.transform
-    if raster.crs is None or not raster.crs.is_projected or raster.crs.linear_units != 'metre':
-        raise ValueError('Saved final depth needs a projected metre CRS')
-    terrain = terrain_from_array(elevation=bed.reshape(active.shape), active=active, dx=transform.a,
-        dy=-transform.e, row_order='south_to_north', vertical_datum=datum, crs=raster.crs.to_wkt())
-    terrain.metadata['transform'] = list(transform)
-    return terrain
-
-
-def final_snapshot(*, directory, root, record, status):
-    import rasterio
-
-    source = saved_terrain_path(directory=directory, record=record)
-    with rasterio.open(fp=directory / 'final_depth.tif') as final:
-        active = final.read_masks(1)[::-1] > 0
-        depth = final.read(1, masked=True).filled(0.0)[::-1]
-        datum = final.tags().get('vertical_datum') or record.get('config', {}).get('vertical_datum') or 'local'
-        if source is None:
-            terrain = terrain_from_checkpoint(path=directory / 'checkpoint.npz', raster=final,
-                                              active=active, datum=datum)
-        else:
-            terrain = read_terrain(path=source, vertical_datum=datum)
-            if (final.shape != terrain.active.shape or list(final.transform) != terrain.metadata['transform']
-                    or final.crs != rasterio.crs.CRS.from_wkt(terrain.metadata['crs'])):
-                raise ValueError('Saved final-depth and terrain grids differ')
-            terrain = with_active_mask(terrain=terrain, active=active)
+def final_snapshot(*, directory, root, record, status, final):
+    if final is None:
+        raise ValueError('Saved final depth is unavailable for a 3D snapshot')
+    terrain = verified_saved_terrain(directory=directory, record=record, grid=final)
     summary = result_summary(directory=directory, status=status, record=record)
     seconds = float(summary['duration_s'] or 0.0)
     recorder = AnimationRecorder(root=root, terrain=terrain, duration_s=seconds, title=directory.name,
                                  solver=summary['solver_method'], snapshot=True)
-    recorder.append(seconds=seconds, depth=depth)
+    recorder.append(seconds=seconds, depth=final.elevation)
     return recorder.publish()
 
 
@@ -160,10 +121,13 @@ class SavedViewers:
             source = directory / 'viewer'
             scratch = temporary / 'viewer'
             captured = source / 'data/manifest.json'
-            if captured.is_file():
-                manifest = read_document(path=captured)
-                if not manifest.get('complete') or not manifest.get('frames'):
-                    raise ValueError('The saved animation manifest is incomplete')
+            final_path = directory / 'final_depth.tif'
+            final = depth_terrain(path=final_path, config=record.get('config', {})) if final_path.is_file() else None
+            try:
+                manifest = verified_capture(directory=directory, grid=final)
+            except (OSError, ValueError, KeyError, EOFError):
+                manifest = None
+            if manifest is not None:
                 (scratch / 'data').mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src=captured, dst=scratch / 'data/manifest.json')
                 native = source / 'native/terrain.npz'
@@ -171,7 +135,7 @@ class SavedViewers:
                     (scratch / 'native').mkdir()
                     (scratch / 'native/terrain.npz').symlink_to(native)
             else:
-                manifest = final_snapshot(directory=directory, root=scratch, record=record, status=status)
+                manifest = final_snapshot(directory=directory, root=scratch, record=record, status=status, final=final)
             session = dict(source=source, scratch=scratch, temporary=temporary, manifest=manifest)
             self.sessions[identifier] = session
             return session

@@ -300,6 +300,45 @@ def ui_cuda_graph(*, device):
         return wp.is_conditional_graph_supported()
 
 
+def stage_conditions(*, qx, qy, sx, sy, series, identities, datum):
+    conditions = []
+    for axis, codes, stages in (('qx', qx, sx), ('qy', qy, sy)):
+        constant = stages[codes == 3]
+        if constant.size == 0:
+            continue
+        time_varying = axis in series
+        levels = np.asarray(series[axis][1]) if time_varying else constant
+        source = identities['boundary_series_json' if time_varying else 'boundary_csv']
+        conditions.append(dict(axis=axis, faces=int(constant.size), source=source,
+            kind='time_varying' if time_varying else 'constant',
+            range_m=[float(levels.min()), float(levels.max())], vertical_datum=datum))
+    return conditions
+
+
+def prepared_signature(*, prepared):
+    """Bind review to loaded fields as well as the source-file identities."""
+    digest = hashlib.sha256()
+    summary = prepared.summary
+    controls = {key: summary[key] for key in (
+        'solver', 'limiter', 'precision', 'execution', 'numerical_defaults', 'device',
+        'cuda_graph', 'shape', 'cell_size_m', 'crs', 'transform', 'vertical_datum',
+        'duration_s', 'interval_s', 'checkpoint_interval_s', 'record_frames', 'stage_series',
+    )}
+    controls['rainfall_end'] = prepared.config.rainfall_end
+    digest.update(json.dumps(controls, sort_keys=True).encode())
+    fields = (prepared.terrain.elevation, prepared.terrain.active, prepared.times_s, prepared.rates_m_s,
+        prepared.multiplier, prepared.roughness, prepared.infiltration, prepared.qx, prepared.qy,
+        prepared.stage_x, prepared.stage_y)
+    if prepared.exponential_soil is not None:
+        soil = prepared.exponential_soil
+        fields += (soil['f0'], soil['fd'], soil['conductivity'])
+    for values in fields:
+        array = np.ascontiguousarray(values)
+        digest.update(repr((array.shape, array.dtype.str)).encode())
+        digest.update(memoryview(array).cast('B'))
+    return digest.hexdigest()
+
+
 def prepare_run(*, config):
     sample_targets(duration=config.duration_s, interval=config.interval_s)
     if not isinstance(config.record_frames, bool):
@@ -380,7 +419,6 @@ def prepare_run(*, config):
         boundary_rule = 'FREE opens exterior-connected inactive interfaces and active raster edges; enclosed holes closed'
     if config.preset_manifest:
         identities['preset_manifest'] = file_identity(path=Path(config.preset_manifest).expanduser())
-    stages = np.r_[sx[qx == 3], sy[qy == 3]]
     preview_times, preview_rates = times, rates
     if config.rainfall_end == 'finite_support' and times[-1] < config.duration_s:
         preview_times, preview_rates = np.r_[times, times[-1], config.duration_s], np.r_[rates, 0., 0.]
@@ -404,11 +442,17 @@ def prepare_run(*, config):
             codes = qx if axis == 'qx' else qy
             if not (codes == 3).any():
                 raise ValueError(f'{axis} stage series requires prescribed-stage faces')
+            if row.get('vertical_datum', config.boundary_stage_datum) != config.boundary_stage_datum:
+                raise ValueError(f'{axis} stage series datum differs from the declared boundary datum')
             times_stage, levels = series_values(series=(row['times_s'], row['stages_m']), name=axis + ' stage')
             if times_stage[-1] < config.duration_s:
                 raise ValueError('Stage series must cover the full simulation')
             stage_series[axis] = (times_stage.tolist(), levels.tolist())
         identities['boundary_series_json'] = file_identity(path=path)
+    conditions = stage_conditions(qx=qx, qy=qy, sx=sx, sy=sy, series=stage_series,
+                                  identities=identities, datum=config.boundary_stage_datum)
+    stage_range = [min(row['range_m'][0] for row in conditions),
+                   max(row['range_m'][1] for row in conditions)] if conditions else None
     limiter = DEFAULT_HANCOCK_LIMITER if method == 'fv1_hancock' else None
     if method in ('fv2', 'fv1_muscl_euler'):
         limiter = 'mc'
@@ -427,8 +471,8 @@ def prepare_run(*, config):
         device=device, cuda_graph=ui_cuda_graph(device=device), boundary=config.boundary,
         open_faces=int(np.count_nonzero(qx >= 2) + np.count_nonzero(qy >= 2)),
         free_faces=int(np.count_nonzero(qx == 2) + np.count_nonzero(qy == 2)),
-        stage_faces=int(stages.size), stage_range_m=None if not stages.size else [float(stages.min()), float(stages.max())],
-        stage_series=stage_series,
+        stage_faces=sum(row['faces'] for row in conditions), stage_range_m=stage_range,
+        stage_series=stage_series, stage_conditions=conditions,
         boundary_rule=boundary_rule,
         manning_n=config.manning_n, roughness_mode=config.roughness_mode,
         roughness_range=active_range(values=roughness, terrain=terrain),
@@ -446,10 +490,12 @@ def prepare_run(*, config):
         rainfall=f'{config.rainfall_units}; linear interpolation; {config.rainfall_end}; zero recession',
         rainfall_preview_times_s=preview_times.tolist(), rainfall_preview_rates_m_s=preview_rates.tolist(),
         rainfall_times_s=times.tolist(), rainfall_rates_m_s=rates.tolist())
-    return PreparedRun(config=config, terrain=terrain, times_s=times, rates_m_s=rates,
+    prepared = PreparedRun(config=config, terrain=terrain, times_s=times, rates_m_s=rates,
         multiplier=multiplier, qx=qx, qy=qy, summary=summary, roughness=roughness,
         infiltration=infiltration, exponential_soil=exponential, stage_x=sx, stage_y=sy,
         stage_series=stage_series)
+    summary['prepared_signature'] = prepared_signature(prepared=prepared)
+    return prepared
 
 
 def create_run_model(*, prepared):
@@ -493,7 +539,7 @@ def source_identity():
     return dict(commit=None, source='unidentified source; use a stamped release distribution for revision provenance')
 
 
-def execute_run(*, config, output, expected_inputs=None):
+def execute_run(*, config, output, expected_inputs=None, expected_signature=None):
     """Headless execution path used by the worker. Checkpoint each completed sample."""
     started = time.monotonic()
     status = dict(state='running', time_s=0., end_time_s=config.duration_s,
@@ -505,6 +551,8 @@ def execute_run(*, config, output, expected_inputs=None):
         prepared = prepare_run(config=config)
         if expected_inputs is not None and prepared.summary['inputs'] != expected_inputs:
             raise ValueError('Inputs changed after validation; validate again before running')
+        if expected_signature is not None and prepared.summary['prepared_signature'] != expected_signature:
+            raise ValueError('Resolved inputs changed after review; review again before running')
         model = create_run_model(prepared=prepared)
         animation = None
         if config.record_frames:
@@ -586,6 +634,10 @@ def execute_run(*, config, output, expected_inputs=None):
             values=model.solver.get_water_depth(), quantity='final_water_depth')
         write_raster(path=output/'terrain.tif', terrain=prepared.terrain,
             values=prepared.terrain.elevation, quantity='terrain_elevation')
+        resolved['terrain_identity'] = dict(
+            archive_sha256=file_identity(path=output/'terrain.tif')['sha256'],
+            bed_sha256=model.identity['fields']['bed'], active_sha256=model.identity['fields']['active'],
+        )
         if animation is not None:
             animation.publish()
         (output/'maximum_depth.png').write_bytes(depth_preview(terrain=prepared.terrain,

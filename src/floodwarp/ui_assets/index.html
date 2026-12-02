@@ -93,6 +93,7 @@
 <section id="review" class="card" hidden><h2>Review model inputs</h2><p id="summary"></p>
 <div id="map-panel" hidden><div class="map-controls"><label><input type="checkbox" id="basemap"> OpenStreetMap</label><label for="map-layer">Layer</label><select id="map-layer"><option value="terrain">Terrain &amp; domain</option></select><label for="map-opacity">Opacity</label><input id="map-opacity" type="range" min="0" max="1" step="0.05" value="0.76"></div><div id="model-map" aria-label="Prepared terrain, domain, contributing catchment and boundary faces"></div><p id="map-legend"></p><small>Orange: FREE faces. Cyan: prescribed stage. Grey: Closed. Green dashed: contributing catchment. Purple: active hydraulic domain.</small><p id="map-message" role="status"></p></div>
 <div class="grid"><div><h3>Rainfall hyetograph</h3><svg id="rain-chart" viewBox="0 0 500 270" role="img" aria-label="Rainfall intensity in millimetres per hour against time in hours"></svg><p id="rain-label"></p></div><div><h3>Run settings</h3><dl id="review-settings" class="data-list"></dl></div></div>
+<section id="stage-review" hidden><h3>Prescribed boundary water levels</h3><div class="grid" id="stage-forcing"></div></section>
 <details id="review-context" hidden><summary>Preparation provenance and coverage</summary><pre id="review-provenance"></pre></details>
 <div class="actions"><button id="run" class="primary" type="button">Launch reviewed model</button><span id="launch-message" role="status"></span></div>
 </section>
@@ -104,7 +105,7 @@
 <p id="saved-message" role="status"></p>
 <div id="saved-map-panel" hidden><div class="map-controls"><label><input type="checkbox" id="saved-basemap"> OpenStreetMap</label><label for="saved-layer">Saved layer</label><select id="saved-layer"></select></div><div id="saved-map" class="local-map" aria-label="Completed run footprints and saved depth layers"></div></div>
 <div id="saved-details" hidden>
-<h3 id="saved-title"></h3><p id="saved-summary"></p><button id="open-3d" type="button" hidden>Open 3D viewer</button>
+<h3 id="saved-title"></h3><p id="saved-summary"></p><p id="saved-terrain-status" role="status" hidden></p><button id="open-3d" type="button" hidden>Open 3D viewer</button>
 <div id="inundation-controls" class="map-controls" hidden><label for="saved-threshold">Inundation threshold (m)</label><input id="saved-threshold" type="number" min="0.001" step="any" value="0.10"><button id="saved-inundation" type="button">Show inundation</button><output id="saved-area"></output></div>
 <div class="grid"><div id="saved-hydrograph" hidden><h3>Aggregate outlet hydrograph</h3><svg id="outlet-chart" viewBox="0 0 500 240" role="img" aria-label="Boundary outflow and inflow in cubic metres per second"></svg><small>Outflow in blue · inflow in orange</small></div><div><h3>Water balance at final sample</h3><dl id="saved-water" class="data-list"></dl><h3>Runtime</h3><dl id="saved-runtime" class="data-list"></dl></div></div>
 <div id="saved-downloads" class="actions"></div>

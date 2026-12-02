@@ -79,8 +79,11 @@ Use **Validate & review** to inspect the exact active hydraulic domain, terrain,
 Manning roughness, rainfall multiplier and hyetograph, infiltration and boundary
 faces that the worker will use. The review lists the resolved solver and
 numerical settings. A supplied contributing catchment is shown as a dashed
-outline. Select **Launch reviewed model** once the inputs are ready. Changes
-to an input file after review require validation again.
+outline. Time-varying stage boundaries show the complete water-level series,
+affected faces, datum and forcing source alongside the rainfall review.
+Select **Launch reviewed model** once the inputs are ready. Editing inputs
+invalidates an in-progress or completed review. The worker checks the reviewed
+file identities and prepared fields before running.
 
 ### Explore completed runs
 
@@ -98,6 +101,11 @@ Select **Open 3D viewer** on a saved run. The viewer uses WebGL2. When recorded
 frames are present, playback follows their actual output times. Older runs
 with final depth and a matching terrain GeoTIFF or checkpoint bed show a
 labelled final snapshot.
+The browser verifies terrain against the saved grid and recorded checksums.
+It uses an external DEM only when the recorded file hash matches. Saved depth
+and diagnostics remain accessible when the original terrain is unavailable.
+The viewer draws each wet cell at its saved bed elevation plus depth over the
+cell's native footprint.
 New runs save the terrain with their result rasters. Check **Record depth
 frames for the 3D viewer** before review to save the initial depth and each
 diagnostic sample. The extra files and encoding cost apply only to that run.

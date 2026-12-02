@@ -36,6 +36,7 @@ def preparation_review(*, prepared, context=None):
                                        crs=terrain.metadata['crs']),
         boundary_geojson=boundary_features(terrain=terrain, qx=prepared.qx, qy=prepared.qy,
                                            stage_x=prepared.stage_x, stage_y=prepared.stage_y,
+                                           stage_series=prepared.stage_series,
                                            include_closed=True),
         preparation_context=context,
     )
