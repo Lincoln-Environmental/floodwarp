@@ -5,6 +5,46 @@ import pytest
 import warp as wp
 
 from floodwarp.full_swe_solver import FullSWESolver
+from floodwarp.inputs import terrain_from_array
+from floodwarp.model import create_model
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param(
+    "cuda:0", marks=pytest.mark.skipif(not wp.is_cuda_available(), reason="CUDA unavailable"),
+)])
+@pytest.mark.parametrize("axis", [0, 1])
+@pytest.mark.parametrize(("method", "options"), [
+    pytest.param("fv1", {"execution_mode": "dense"}, id="fv1-dense"),
+    pytest.param("fv1", {}, id="fv1-sparse"),
+    pytest.param("fv1_hancock", {}, id="hancock"),
+    pytest.param("fv1_hancock", {"flux_precision": "fp32_wet", "predictor_precision": "fp32_advection"},
+                 id="hancock-combined"),
+])
+def test_closed_thin_film_transport_and_lake_balance(device, axis, method, options):
+    shape = (3, 1) if axis == 0 else (1, 3)
+    film_depth = 0.00005
+    initial = np.array([0.0, film_depth, 0.0]).reshape(shape)
+    bed = np.zeros(shape)
+    for elevation in (bed, -initial):
+        terrain = terrain_from_array(elevation=elevation, dx=1.0, dy=1.0,
+                                     row_order="south_to_north", vertical_datum="local")
+        solver = create_model(terrain=terrain, solver_method=method, device=device,
+                              initial_depth=initial, explicit_maximum_dt=1.0,
+                              dry_depth=0.0001, **options).solver
+        solver.run_device_loop(duration=1.0)
+        depth = solver.get_water_depth().ravel()
+        assert solver.time == 1.0
+        assert np.isfinite(depth).all() and depth.min() >= 0.0
+        assert depth.sum() == pytest.approx(film_depth, abs=1e-18)
+        budget = solver.cumulative_accounting()
+        assert budget["boundary_inflow"] == budget["boundary_outflow"] == 0.0
+        assert abs(budget["residual"]) < 1e-18
+        if elevation is bed:
+            transfer = 0.5 * film_depth * np.sqrt(solver.gravity * film_depth)
+            np.testing.assert_allclose(depth[[0, 2]], transfer, rtol=2e-14, atol=0.0)
+        else:
+            np.testing.assert_array_equal(depth, initial.ravel())
+            np.testing.assert_array_equal(solver.get_momentum(), np.zeros((2, *shape)))
 
 
 def test_trace_cfl_uses_undoubled_uniform_depth(tmp_path):

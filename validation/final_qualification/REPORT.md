@@ -22,9 +22,18 @@ trace can be dry, including prescribed-stage ghosts. If an uphill neighbour
 stays dry throughout the source interval, both bed traces are constant and
 the sill height can be subtracted exactly from the incoming depth bound.
 An unsubmerged sill therefore imposes no extra dry-fan constraint. Uniform
-wet interiors retain the endpoint envelope. The global step still uses the same CFL
-coefficient and the same conservative mass flux, limiter and water ledger.
+wet interiors retain the endpoint envelope. The global step uses the same CFL
+coefficient, conservative update, limiter and water ledger.
 [Analytical dry-state solution](https://www.clawpack.org/riemann_book/html/Shallow_water.html)
+
+When both face depths are at or below the dry threshold, FV1 and Hancock
+use symmetric HLL speeds of ± the larger film gravity-wave speed. The
+one-sided fan still applies when exactly one face state is wet. A stationary
+0.05 mm film in the centre of three closed, flat 1 m cells transfers 1.107%
+of its initial volume to each neighbour in one second. Depth stays
+nonnegative and the water ledger closes in both directions on CPU and CUDA.
+A lake at rest over a bed step also retains its initial state.
+[Thin-film and lake controls](../../tests/test_fv1_trace_cfl.py)
 
 The focused checks exercise the analytical uniform lake, a dry neighbour,
 a steep sill that cuts a wet neighbour dry, rain-driven wetting, a sonic
@@ -170,7 +179,8 @@ error relative to a finer solution.
 
 ## Interpreting the Orton Bradley inundation differences
 
-At 20 m, the 72-hour FV1 and Hancock maxima give 0.749, 0.923 and 0.932
+At 20 m, the 72-hour maxima from endpoint-only FV1 trace revision 1 and
+adaptive Hancock with FP32 Manning power and wet faces give 0.749, 0.923 and 0.932
 intersection-over-union at 10, 50 and 100 mm. Among 2,672 disagreements at
 10 mm, 2,454 cells are FV1-only and 218 are Hancock-only. In 2,669 of these
 cells both peak depths stay below 50 mm. About 70% are within one cell
@@ -192,14 +202,25 @@ to 72 h. RK2 uses the same 20 m
 terrain and related MUSCL reconstruction, so the comparison supports
 formulation sensitivity on that grid. At 10 m the archived forcing and
 the measured Hancock candidate have virtually all threshold maxima by
-48 h. [Adaptive RK2 event](../fv2_review/regimes/20m_event.json)
+48 h. [Selected adaptive RK2 event](../fv2_review/regimes/final/20m_fv2_adaptive_dense.json)
 
-On the common 48-hour hydrograph, corrected FV1 and Hancock differ
-from the adaptive RK2 reference by 0.63% and 0.19% NRMSE, respectively.
-Their cumulative outlet volumes differ from RK2 by −0.23% and +0.022%,
-with peak bins offset by one minute and zero minutes, respectively.
-This supports considering corrected FV1 for hydrograph applications with
-those tolerances. [Common-window discharge comparison](orton20_hydrograph_reference.json)
+For the 20 m outlet comparison, native interval volumes were summed into
+five-minute bins over the common first 48 hours. Mean net discharge in each
+bin determines the peak and its interval-end time. NRMSE uses the binned RK2
+peak for normalization. The FV1 runs and the RK2 reference were archived
+before the thin-film correction above.
+
+| Archived 20 m numerical revision | Archive cadence / horizon | Peak (m³/s) | Peak bin end | 48 h exported volume (m³) | NRMSE vs RK2 | Peak error / lag | Export error |
+|---|---|---:|---|---:|---:|---:|---:|
+| Selected adaptive MUSCL with ordered bed/velocity and SSP-RK2, dense | 1 min / 48 h | 167.191 | 24 h 30 min | 1,618,869.60 | Reference | Reference | Reference |
+| Limited-linear FV1, dry-fan trace revision 2 with uphill-sill condition, dense | 5 min / 72 h | 167.332 | 24 h 30 min | 1,614,755.75 | 0.647% | +0.0843% / 0 min | −0.2541% |
+| Limited-linear FV1, initial dry-fan trace revision 2, sparse | 5 min / 72 h | 167.332 | 24 h 30 min | 1,614,749.71 | 0.647% | +0.0844% / 0 min | −0.2545% |
+| Limited-linear FV1, endpoint-only trace revision 1 | 1 min / 72 h | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable |
+| Adaptive Hancock, FP32 Manning power and FP32 wet contact-HLL faces | 1 min / 72 h | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable |
+
+The two one-minute candidates retain summary receipts. Their interval
+series are unavailable, so five-minute NRMSE, peak discharge, peak timing
+and 48-hour export cannot be recalculated. [Common-window discharge comparison](orton20_hydrograph_reference.json) · [Earlier run summaries](../next_performance_review/qualification.json)
 
 The existing 1 m Orton coastal-tile reference separates represented terrain
 from hydraulic spacing. For the historical FV1 within that tile, refining

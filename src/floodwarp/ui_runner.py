@@ -64,12 +64,19 @@ class RunConfig:
     cfl_trace_revision: int | None = None
 
     @classmethod
+    def from_submission(cls, *, options):
+        """Resolve browser submissions and methodless historical payloads."""
+        if "solver_method" in options:
+            return cls(**options)
+        return cls.from_saved(options=options)
+
+    @classmethod
     def from_saved(cls, *, options):
         """Supply the recorded-era defaults for requests saved before these controls."""
         replay = {"solver_method": "fv1", **options}
         if canonical_solver_method(method=replay["solver_method"]) == "fv1":
-            if "solver_method" not in options:
-                replay.setdefault("bed_reconstruction", "constant")
+            if "solver_method" not in options and replay.get("bed_reconstruction") is None:
+                replay["bed_reconstruction"] = "constant"
             replay.setdefault("cfl_depth_bound", "doubled")
             if replay["cfl_depth_bound"] == "trace_envelope":
                 replay.setdefault("cfl_trace_revision", 1)
@@ -261,12 +268,13 @@ def fv1_ui_options(*, config, method):
 
 
 def resolved_run_config(*, config, summary):
-    """Record explicit FV1 controls in a persisted UI request.
+    """Record the resolved method and FV1 controls in a persisted UI request.
 
     :param config: Submitted UI configuration.
     :param summary: Resolved preview created from the submitted configuration.
     """
     options = asdict(config)
+    options["solver_method"] = summary["solver"]
     if summary["solver"] == "fv1":
         settings = summary["numerical_defaults"]
         options.update({name: settings[name] for name in

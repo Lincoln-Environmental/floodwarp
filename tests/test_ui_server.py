@@ -11,7 +11,8 @@ import pytest
 pytest.importorskip('pyogrio')
 pytest.importorskip('matplotlib')
 from floodwarp.ui import make_server
-from floodwarp.ui_runner import RunConfig
+from floodwarp.ui_runner import RunConfig, create_run_model, prepare_run
+from floodwarp.ui_worker import run_request
 
 
 def request_json(*, url, data=None, token=None, host=None):
@@ -26,8 +27,13 @@ def request_json(*, url, data=None, token=None, host=None):
         return json.load(fp=response)
 
 
-def test_local_requests_and_duplicate_start(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("submitted_method", "bed", "bound", "revision"), [
+    ("fv1", "limited_linear", "trace_envelope", 2),
+    (None, "constant", "doubled", 0),
+])
+def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_method, bed, bound, revision):
     import floodwarp.ui as ui
+    import floodwarp.ui_worker as worker
     import floodwarp
     assets = Path(floodwarp.__file__).parent/'ui_assets/example'
     server = make_server(port=0, initial_directory=tmp_path)
@@ -42,7 +48,18 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch):
     def launch_process(*, args, stdout, stderr):
         return RunningProcess()
 
+    def verify_worker(*, config, output, expected_inputs):
+        prepared = prepare_run(config=config)
+        assert prepared.summary['inputs'] == expected_inputs
+        solver = create_run_model(prepared=prepared).solver
+        assert solver.numerical_configuration()['solver_method'] == 'fv1'
+        assert solver.cfl == 0.4
+        assert solver.bed_reconstruction == bed
+        assert solver.cfl_depth_bound == bound
+        assert solver.cfl_trace_revision == revision
+
     monkeypatch.setattr(target=ui.subprocess, name='Popen', value=launch_process)
+    monkeypatch.setattr(target=worker, name='execute_run', value=verify_worker)
     try:
         boot = request_json(url=url+'/bootstrap')
         assert boot['defaults']['manning_n'] == .03
@@ -56,12 +73,24 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch):
         request = asdict(config)
         for name in ('bed_reconstruction', 'cfl_depth_bound', 'cfl_trace_revision'):
             del request[name]
+        if submitted_method is None:
+            del request['solver_method']
+        expected = dict(bed_reconstruction=bed, cfl_depth_bound=bound, cfl_trace_revision=revision)
         preview = request_json(url=url+'/validate', data=request, token=boot['token'])
-        assert preview['summary']['numerical_defaults']['cfl_trace_revision'] == 2
+        assert preview['summary']['solver'] == 'fv1'
+        settings = preview['summary']['numerical_defaults']
+        assert settings['cfl'] == 0.4
+        assert {name: settings[name] for name in expected} == expected
         first = request_json(url=url+'/run', data=request, token=boot['token'])
-        saved = json.loads((Path(first['output'])/'request.json').read_text())
-        assert saved['config']['cfl_depth_bound'] == 'trace_envelope'
-        assert saved['config']['cfl_trace_revision'] == 2
+        request_path = Path(first['output'])/'request.json'
+        saved = json.loads(request_path.read_text())
+        assert saved['config']['solver_method'] == 'fv1'
+        assert {name: saved['config'][name] for name in expected} == expected
+        run_request(request_path=request_path)
+        if submitted_method is None:
+            legacy_path = tmp_path/'legacy_request.json'
+            legacy_path.write_text(json.dumps(dict(config=request, inputs=saved['inputs'])))
+            run_request(request_path=legacy_path)
         assert first['state'] == 'running'
         with pytest.raises(HTTPError):
             request_json(url=url+'/run', data=request, token=boot['token'])

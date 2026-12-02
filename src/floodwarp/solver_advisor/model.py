@@ -534,14 +534,19 @@ def recommend_catchment(*, features, objective, pilot=None, tolerance=None, hard
     :param pilot: Optional complete-event comparison on this grid. It records a
         reference, event, resolution_m, hardware, limits and solver runs.
         Limits are upper bounds on absolute errors in the named metrics.
-    :param tolerance: Override for hydrograph NRMSE or maximum-depth RMSE (m).
+    :param tolerance: Override for hydrograph NRMSE, maximum-depth RMSE (m),
+        or the requested extent's IoU error (1 minus IoU).
     :param hardware: GPU on which the production model will run.
     :param memory_mib: Optional available GPU memory in MiB.
     """
     hydrograph = objective in ("discharge", "outlet_discharge", "peak_discharge", "peak_timing",
                                "full_hydrograph", "hydrograph_shape", "hydrograph")
+    extent_metric = {
+        "maximum_inundation_5cm": "extent_50mm_iou_error",
+        "maximum_inundation_10cm": "extent_100mm_iou_error",
+    }.get(objective)
     inundation = objective in ("inundation", "inundation_extent", "maximum_depth", "maximum_flood_depth",
-                               "detailed_inundation", "maximum_inundation_5cm", "maximum_inundation_10cm")
+                               "detailed_inundation") or extent_metric is not None
     width = features.get("channel_width_m")
     depth = features.get("expected_depth_m")
     speed = features.get("expected_velocity_m_s")
@@ -567,7 +572,7 @@ def recommend_catchment(*, features, objective, pilot=None, tolerance=None, hard
     )
     result = dict(
         status="insufficient_evidence", method=None, resolution_m=dx, objective=objective,
-        application="hydrograph" if hydrograph else "detailed_inundation",
+        application=objective if extent_metric else ("hydrograph" if hydrograph else "detailed_inundation"),
         represented_area_m2=features.get("area_m2"),
         hardware=hardware, warnings=[], candidates=[], physical_indicators=physical,
         reason="A matched, reference-checked event is needed to rank the corrected formulations for this objective.",
@@ -590,23 +595,30 @@ def recommend_catchment(*, features, objective, pilot=None, tolerance=None, hard
         or (hardware and hardware.casefold() != str(pilot.get("hardware", "")).casefold())):
         result["reason"] = "The comparison needs a documented reference, the requested spacing and a matching GPU."
         return result
-    metrics = (("hydrograph_nrmse", "peak_relative_error", "peak_timing_s", "volume_relative_error") if hydrograph
-               else ("max_depth_rmse_m", "extent_10mm_iou_error", "extent_50mm_iou_error",
-                     "extent_100mm_iou_error", "channel_depth_rmse_m"))
+    if extent_metric:
+        metrics = (extent_metric,)
+    elif hydrograph:
+        metrics = ("hydrograph_nrmse", "peak_relative_error", "peak_timing_s", "volume_relative_error")
+    else:
+        metrics = ("max_depth_rmse_m", "extent_10mm_iou_error", "extent_50mm_iou_error",
+                   "extent_100mm_iou_error", "channel_depth_rmse_m")
     limits = dict(pilot.get("limits", {}))
     if tolerance is not None:
         limits[metrics[0]] = tolerance
-    if any(key not in limits or not np.isfinite(limits[key]) or limits[key] < 0 for key in metrics):
+    if any(limits.get(key) is None or not np.isfinite(limits[key]) or limits[key] < 0 for key in metrics):
         result["reason"] = "The comparison needs explicit acceptance limits for the requested application."
         return result
+    missing_extent = False
     for method, row in pilot.get("runs", {}).items():
         runtime = row.get("runtime_s")
         memory = row.get("peak_memory_mib")
         errors = row.get("errors", {})
         if method not in ("fv1", "fv1_hancock") or not np.isfinite(runtime or 0.0) or (runtime or 0.0) <= 0:
             continue
-        passed = all(key in errors and np.isfinite(errors[key]) and abs(errors[key]) <= limits[key]
-                     for key in metrics)
+        complete = all(errors.get(key) is not None and np.isfinite(errors[key]) for key in metrics)
+        if extent_metric and not complete:
+            missing_extent = True
+        passed = complete and all(abs(errors[key]) <= limits[key] for key in metrics)
         fits = memory_mib is None or (memory is not None and np.isfinite(memory) and 0 <= memory <= memory_mib)
         result["candidates"].append(dict(method=method, runtime_s=runtime, peak_memory_mib=memory,
                                          errors=errors, feasible=bool(passed and fits)))
@@ -616,6 +628,8 @@ def recommend_catchment(*, features, objective, pilot=None, tolerance=None, hard
         result.update(status="recommended", method=best["method"], runtime_s=best["runtime_s"],
                       hardware=pilot.get("hardware"), reference=pilot["reference"],
                       reason="The selected formulation is the fastest measured candidate that meets the stated limits.")
+    elif missing_extent:
+        result["reason"] = f"The comparison lacks the requested extent evidence ({extent_metric})."
     elif result["candidates"]:
         result.update(status="no_feasible_candidate",
                       reason="No measured candidate meets the stated accuracy and GPU memory limits.")

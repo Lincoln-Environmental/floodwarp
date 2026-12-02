@@ -69,6 +69,21 @@ def source_state(inside: wp.vec3d, added: wp.float64, removed: wp.float64):
 
 
 @wp.func
+def endpoint_hll_speeds(hl: wp.float64, hr: wp.float64, ul: wp.float64, ur: wp.float64,
+                        cl: wp.float64, cr: wp.float64, dry: wp.float64):
+    if hr <= dry:
+        if hl > dry:
+            return wp.vec2d(ul - cl, ul + wp.float64(2.0) * cl)
+        # Both traces may hold water. Symmetric gravity-wave bounds retain
+        # film transport and hydrostatic pressure when the face is reflected.
+        film_signal = wp.max(cl, cr)
+        return wp.vec2d(-film_signal, film_signal)
+    if hl <= dry:
+        return wp.vec2d(ur - wp.float64(2.0) * cr, ur + cr)
+    return wp.vec2d(wp.min(ul - cl, ur - cr), wp.max(ul + cl, ur + cr))
+
+
+@wp.func
 def hll_speeds(left: wp.vec3d, right: wp.vec3d, g: wp.float64, dry: wp.float64, flux_mode: int):
     ul = wp.vec2d(wp.float64(0.0))
     ur = wp.vec2d(wp.float64(0.0))
@@ -78,23 +93,14 @@ def hll_speeds(left: wp.vec3d, right: wp.vec3d, g: wp.float64, dry: wp.float64, 
         ur = wp.vec2d(right[1], right[2]) / right[0]
     cl = wp.sqrt(g * left[0])
     cr = wp.sqrt(g * right[0])
-    sl = wp.min(ul[0] - cl, ur[0] - cr)
-    sr = wp.max(ul[0] + cl, ur[0] + cr)
     if flux_mode >= 2 and left[0] > dry and right[0] > dry:
         predictor = wp.float64(0.5)*(cl+cr)+wp.float64(0.25)*(ul[0]-ur[0])
         # A negative two-rarefaction predictor denotes vacuum. Squaring it
         # would create an unphysical positive star depth; use endpoint bounds.
         if predictor > wp.float64(0.0):
             us = wp.float64(0.5)*(ul[0]+ur[0])+cl-cr
-            sl = wp.min(ul[0]-cl,us-predictor)
-            sr = wp.max(ur[0]+cr,us+predictor)
-    if right[0] <= dry:
-        sl = ul[0] - cl
-        sr = ul[0] + wp.float64(2.0) * cl
-    if left[0] <= dry:
-        sl = ur[0] - wp.float64(2.0) * cr
-        sr = ur[0] + cr
-    return wp.vec2d(sl,sr)
+            return wp.vec2d(wp.min(ul[0]-cl,us-predictor), wp.max(ur[0]+cr,us+predictor))
+    return endpoint_hll_speeds(left[0], right[0], ul[0], ur[0], cl, cr, dry)
 
 
 @wp.func

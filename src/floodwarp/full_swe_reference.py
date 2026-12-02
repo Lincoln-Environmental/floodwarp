@@ -39,7 +39,7 @@ def exact_ponded_infiltration(*, time_s, initial_capacity_m_s, decay_depth_m, co
 
 
 def hll_wave_speeds(*, left, right, gravity, dry_depth, flux_scheme='legacy_hll'):
-    """Normal/tangential states; include the exact dry-side rarefaction bounds."""
+    """Include the one-sided rarefaction and symmetric thin-film bounds."""
     hl, hr = left[..., 0], right[..., 0]
     ul = np.divide(left[..., 1:], hl[..., None], out=np.zeros_like(left[..., 1:]), where=hl[..., None] > dry_depth)
     ur = np.divide(right[..., 1:], hr[..., None], out=np.zeros_like(right[..., 1:]), where=hr[..., None] > dry_depth)
@@ -54,10 +54,16 @@ def hll_wave_speeds(*, left, right, gravity, dry_depth, flux_scheme='legacy_hll'
         us = (ul[..., 0]+ur[..., 0])/2+cl-cr
         sl = np.where(valid,np.minimum(ul[..., 0]-cl,us-predictor),sl)
         sr = np.where(valid,np.maximum(ur[..., 0]+cr,us+predictor),sr)
-    sl = np.where(hr <= dry_depth, ul[..., 0] - cl, sl)
-    sr = np.where(hr <= dry_depth, ul[..., 0] + 2 * cl, sr)
-    sl = np.where(hl <= dry_depth, ur[..., 0] - 2 * cr, sl)
-    sr = np.where(hl <= dry_depth, ur[..., 0] + cr, sr)
+    wet_left = hl > dry_depth
+    wet_right = hr > dry_depth
+    wet_left_only = wet_left & ~wet_right
+    wet_right_only = wet_right & ~wet_left
+    # With two dry-classified traces, the endpoint bounds above are
+    # symmetric: both velocities are zero and positive film depths remain.
+    sl = np.where(wet_left_only, ul[..., 0] - cl, sl)
+    sr = np.where(wet_left_only, ul[..., 0] + 2 * cl, sr)
+    sl = np.where(wet_right_only, ur[..., 0] - 2 * cr, sl)
+    sr = np.where(wet_right_only, ur[..., 0] + cr, sr)
     return sl,sr,ul,ur
 
 

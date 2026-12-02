@@ -5,7 +5,7 @@ from typing import Any
 import warp as wp
 
 from floodwarp.hancock_tiles import scheduled_index, scheduled_kernel
-from floodwarp.full_swe_kernels import hll_speeds, stage_boundary_state, low_froude_pressure
+from floodwarp.full_swe_kernels import endpoint_hll_speeds, hll_speeds, stage_boundary_state, low_froude_pressure
 
 
 @wp.func_native("""
@@ -581,14 +581,8 @@ def primitive_contact(left: wp.vec3d, right: wp.vec3d, g: wp.float64, dry: wp.fl
         vr = zero
     cl = wp.sqrt(g * l[0])
     cr = wp.sqrt(g * r[0])
-    sl = wp.min(ul - cl, ur - cr)
-    sr = wp.max(ul + cl, ur + cr)
-    if r[0] <= dry:
-        sl = ul - cl
-        sr = ul + wp.float64(2.0) * cl
-    if l[0] <= dry:
-        sl = ur - wp.float64(2.0) * cr
-        sr = ur + cr
+    speeds = endpoint_hll_speeds(l[0], r[0], ul, ur, cl, cr, dry)
+    sl, sr = speeds[0], speeds[1]
     fl = wp.vec3d(l[1], l[1] * ul + wp.float64(0.5) * g * l[0] * l[0], l[1] * vl)
     fr = wp.vec3d(r[1], r[1] * ur + wp.float64(0.5) * g * r[0] * r[0], r[1] * vr)
     result = fl

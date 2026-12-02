@@ -1,22 +1,73 @@
 {
-  "reference_path": "validation/fv2_review/regimes/20m_event.json",
-  "horizon_h": 48,
-  "interval_s": 60,
-  "reference_volume_m3": 1618400.559718925,
+  "comparison_horizon_s": 172800,
+  "comparison_interval_s": 300,
+  "discharge_definition": "Net outlet volume summed within each bin and divided by its duration",
+  "nrmse_normalization": "Reference peak on the common window",
+  "reference": {
+    "source": "validation/fv2_review/regimes/final/20m_fv2_adaptive_dense.json",
+    "numerical_revision": "Adaptive MUSCL with ordered bed/velocity and SSP-RK2, dense",
+    "archive_interval_s": 60,
+    "archive_horizon_s": 172800,
+    "peak_m3_s": 167.1907243268285,
+    "peak_interval_end_s": 88200,
+    "exported_volume_m3": 1618869.5995755922
+  },
   "candidates": {
-    "corrected-envelope": {
-      "hydrograph_nrmse": 0.006254929954050287,
-      "peak_relative_error": -0.008352786335061296,
-      "peak_timing_s": 60,
-      "volume_relative_error": -0.0022519672619846407,
-      "volume_at_48h_m3": 1614755.9746416602
-    },
-    "hancock-hll": {
-      "hydrograph_nrmse": 0.0019336006839189345,
-      "peak_relative_error": 0.0073959187669116345,
+    "orton20_fv1_dense": {
+      "source": "outputs/final_qualification/orton20_fv1_dense.npz",
+      "archive_receipt": "validation/final_qualification/orton20_fv1_dense.json",
+      "numerical_revision": "Limited-linear FV1 with dry-fan trace revision 2 and uphill-sill condition, dense",
+      "archive_interval_s": 300,
+      "archive_horizon_s": 259200,
+      "peak_m3_s": 167.331695033268,
+      "peak_interval_end_s": 88200,
+      "exported_volume_m3": 1614755.7473080684,
+      "hydrograph_nrmse": 0.006467388234227065,
+      "peak_relative_error": 0.0008431730109854652,
       "peak_timing_s": 0,
-      "volume_relative_error": 0.000219677735045636,
-      "volume_at_48h_m3": 1618756.0862882806
+      "volume_relative_error": -0.0025411881652495083
+    },
+    "orton20_fv1_sparse": {
+      "source": "outputs/final_qualification/orton20_fv1_sparse.npz",
+      "archive_receipt": "validation/final_qualification/orton20_fv1_sparse.json",
+      "numerical_revision": "Limited-linear FV1 with initial dry-fan trace revision 2, sparse",
+      "archive_interval_s": 300,
+      "archive_horizon_s": 259200,
+      "peak_m3_s": 167.3318739159681,
+      "peak_interval_end_s": 88200,
+      "exported_volume_m3": 1614749.7112363754,
+      "hydrograph_nrmse": 0.006471098295089806,
+      "peak_relative_error": 0.0008442429429498244,
+      "peak_timing_s": 0,
+      "volume_relative_error": -0.0025449167371460746
+    },
+    "envelope": {
+      "archive_receipt": "validation/next_performance_review/qualification.json",
+      "numerical_revision": "Limited-linear FV1 with endpoint-only trace envelope, revision 1",
+      "archive_interval_s": 60,
+      "archive_horizon_s": 259200,
+      "hydrograph_nrmse": null,
+      "peak_m3_s": null,
+      "peak_interval_end_s": null,
+      "peak_relative_error": null,
+      "peak_timing_s": null,
+      "exported_volume_m3": null,
+      "volume_relative_error": null,
+      "evidence_gap": "The native interval series is unavailable. The archived peak and volume summaries use the native cadence and full run horizon."
+    },
+    "hancock_hll": {
+      "archive_receipt": "validation/next_performance_review/qualification.json",
+      "numerical_revision": "Adaptive Hancock with FP32 Manning power and FP32 wet contact-HLL faces",
+      "archive_interval_s": 60,
+      "archive_horizon_s": 259200,
+      "hydrograph_nrmse": null,
+      "peak_m3_s": null,
+      "peak_interval_end_s": null,
+      "peak_relative_error": null,
+      "peak_timing_s": null,
+      "exported_volume_m3": null,
+      "volume_relative_error": null,
+      "evidence_gap": "The native interval series is unavailable. The archived peak and volume summaries use the native cadence and full run horizon."
     }
   }
 }

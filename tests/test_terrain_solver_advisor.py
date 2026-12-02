@@ -134,3 +134,37 @@ def test_catchment_selection_uses_reference_for_the_requested_observable():
     extent = recommend_catchment(features=features, objective="inundation_extent", pilot=pilot)
     assert extent["status"] == "insufficient_evidence"
     assert extent["method"] is None
+
+
+@pytest.mark.parametrize(("objective", "metric"), [
+    ("maximum_inundation_5cm", "extent_50mm_iou_error"),
+    ("maximum_inundation_10cm", "extent_100mm_iou_error"),
+])
+@pytest.mark.parametrize("thin_film_error", [0.8, None])
+def test_catchment_maximum_extent_uses_requested_threshold(objective, metric, thin_film_error):
+    errors = dict(extent_50mm_iou_error=0.5, extent_100mm_iou_error=0.5,
+                  max_depth_rmse_m=0.5, channel_depth_rmse_m=0.5)
+    if thin_film_error is not None:
+        errors["extent_10mm_iou_error"] = thin_film_error
+    errors[metric] = 1.0 - 0.99
+    limits = dict.fromkeys((*errors, "extent_10mm_iou_error"), 0.1)
+    pilot = dict(event="matched event", reference="fine-grid solution",
+                 resolution_m=10.0, hardware="CUDA device", limits=limits,
+                 runs=dict(fv1=dict(runtime_s=100.0, errors=errors)))
+    features = dict(resolution=10.0)
+
+    decision = recommend_catchment(features=features, objective=objective, pilot=pilot)
+    assert decision["status"] == "recommended"
+    assert decision["method"] == "fv1"
+    assert decision["candidates"][0]["errors"] == errors
+    detailed = recommend_catchment(features=features, objective="detailed_inundation", pilot=pilot)
+    assert detailed["status"] == "no_feasible_candidate"
+
+    errors[metric] = 0.2
+    failing = recommend_catchment(features=features, objective=objective, pilot=pilot)
+    assert failing["status"] == "no_feasible_candidate"
+    del errors[metric]
+    missing = recommend_catchment(features=features, objective=objective, pilot=pilot)
+    assert missing["status"] == "insufficient_evidence"
+    assert missing["method"] is None
+    assert metric in missing["reason"]

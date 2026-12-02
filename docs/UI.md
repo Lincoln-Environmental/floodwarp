@@ -75,8 +75,10 @@ rainfall CSV. Discharge in m³/s is not supported as rainfall.
 
 The interface starts adaptive Hancock on an initially dry, uniform grid. It
 shows FP64 state storage separately from the FP32 Manning depth-power
-arithmetic. Ordinary FV1 uses limited-linear bed reconstruction, the
-dry-fan trace CFL envelope, FP64 arithmetic and sparse execution. The matched
+arithmetic. An explicit ordinary FV1 selection uses limited-linear bed
+reconstruction, dry-fan trace CFL revision 2, FP64 arithmetic and sparse
+execution. Saved requests without a solver method resolve to FV1 with
+constant-bed reconstruction and the original doubled-depth CFL bound. The matched
 Orton Bradley profile uses its archived constant-bed settings. Ordinary runs
 use contact HLL, velocity-extrapolated stages, CFL 0.4, dry depth 1e-4 m and
 factory timestep bounds 0.001–60 s. The preview reports CUDA graph support,

@@ -277,9 +277,11 @@ width estimated from the DEM is a proxy for channel confinement.
 For a discharge application, supply a matched complete-event reference and
 compare hydrograph shape, peak discharge, peak timing and cumulative discharge.
 For detailed inundation, check maximum depth, maximum extents at 10, 50 and
-100 mm, and channel depth. The advisor checks terrain connectivity and can
-return insufficient evidence for either application. It selects the lowest
-measured runtime among candidates meeting the limits for that application.
+100 mm, and channel depth. The `maximum_inundation_5cm` and
+`maximum_inundation_10cm` objectives use IoU at 50 and 100 mm, respectively.
+Other supplied errors remain visible as diagnostics. The advisor checks
+terrain connectivity and can return insufficient evidence. It selects the
+lowest measured runtime among candidates meeting the limits for that application.
 
 Include the optional `matched_pilot` object in the hydraulic JSON. It takes
 `event`, `reference`, `hardware`, `resolution_m`, `limits` and `runs`.
@@ -290,7 +292,8 @@ Each run is keyed by `fv1` or `fv1_hancock` and supplies `runtime_s`,
 (1 minus intersection-over-union). Use seconds for `peak_timing_s` and metres
 for `max_depth_rmse_m` and `channel_depth_rmse_m`. Supply the same metric names
 in `limits`. The reference and pilot must share physical inputs, gauges and
-evaluation support. `--tolerance` overrides hydrograph NRMSE for discharge
-or maximum-depth RMSE for inundation.
+evaluation support. `--tolerance` overrides hydrograph NRMSE for discharge,
+maximum-depth RMSE for detailed inundation, or the requested IoU error for
+a threshold-specific inundation objective.
 
 The archived fit remains reproducible with an explicit `--model` path.

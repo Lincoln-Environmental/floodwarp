@@ -12,6 +12,17 @@ from rasterio.transform import Affine
 from examples.orton_bradley.reproduce import write_raster
 from examples.orton_bradley.run_model import run, sample_targets
 from floodwarp.model import model_time
+from validation.final_catchment_maps import aggregate_interval_volumes, outlet_metrics
+
+
+def test_orton_common_window_aggregates_volume_before_picking_peak():
+    times = np.array([60, 300, 420, 600, 900])
+    rates = np.array([[10., 0.], [0., 1.], [5., 1.], [3., 0.], [99., 0.]])
+    volumes = aggregate_interval_volumes(times=times, discharge=rates, interval_s=300, horizon_s=600)
+    np.testing.assert_array_equal(volumes, [[600., 240.], [1140., 120.]])
+    discharge, metrics = outlet_metrics(volumes=volumes, interval_s=300)
+    np.testing.assert_allclose(discharge, [1.2, 3.4])
+    assert metrics == dict(peak_m3_s=3.4, peak_interval_end_s=600, exported_volume_m3=1740.)
 
 
 def write_replay_inputs(*, directory, shape, rain):

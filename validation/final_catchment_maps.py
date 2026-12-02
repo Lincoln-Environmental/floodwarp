@@ -170,6 +170,98 @@ def characterize_orton(*, directory, archive, reference, output, thresholds, nea
     atomic_json(path=output, value=result)
 
 
+def aggregate_interval_volumes(*, times, discharge, interval_s, horizon_s):
+    """Sum native volumes into complete bins on the common comparison window."""
+    if horizon_s <= 0 or interval_s <= 0 or horizon_s % interval_s:
+        raise ValueError("The comparison window must contain whole intervals")
+    ends = np.arange(interval_s, horizon_s + interval_s, interval_s)
+    durations = np.diff(times, prepend=0.0)
+    bins = np.searchsorted(times, ends)
+    if (times.size == 0 or discharge.shape != (times.size, 2) or np.any(durations <= 0)
+        or bins[-1] >= times.size or not np.array_equal(times[bins], ends)):
+        raise ValueError("Native intervals must cover the full window and align with each bin end")
+    stop = bins[-1] + 1
+    volumes = discharge[:stop] * durations[:stop, None]
+    if not np.isfinite(volumes).all():
+        raise ValueError("The comparison window must have finite interval volumes")
+    return np.add.reduceat(volumes, np.r_[0, bins[:-1] + 1], axis=0)
+
+
+def outlet_metrics(*, volumes, interval_s):
+    """Return interval-mean net discharge and the exported volume statistics."""
+    discharge = (volumes[:, 0] - volumes[:, 1]) / interval_s
+    peak = int(np.argmax(discharge))
+    return discharge, dict(
+        peak_m3_s=float(discharge[peak]),
+        peak_interval_end_s=(peak + 1) * interval_s,
+        exported_volume_m3=float(volumes[:, 0].sum()),
+    )
+
+
+def compare_orton_hydrographs(*, reference, candidates, historical, interval_s, horizon_s):
+    """Compare retained 20 m outlet interval means over the common event window."""
+    reference_run = json.loads(reference.read_text())
+    reference_history = reference_run["hydrograph"]
+    times = np.array([row["t"] for row in reference_history])
+    rates = np.array([row["outflow_m3_s"] for row in reference_history])
+    if reference_run["ledger"]["boundary_inflow"] != 0.0:
+        raise ValueError("The selected reference has no retained interval inflow series")
+    volumes = aggregate_interval_volumes(
+        times=times, discharge=np.column_stack((rates, np.zeros_like(rates))),
+        interval_s=interval_s, horizon_s=horizon_s,
+    )
+    reference_discharge, reference_metrics = outlet_metrics(volumes=volumes, interval_s=interval_s)
+    result = dict(
+        comparison_horizon_s=horizon_s, comparison_interval_s=interval_s,
+        discharge_definition="Net outlet volume summed within each bin and divided by its duration",
+        nrmse_normalization="Reference peak on the common window",
+        reference=dict(
+            source=str(reference),
+            numerical_revision="Adaptive MUSCL with ordered bed/velocity and SSP-RK2, dense",
+            archive_interval_s=int(times[0]), archive_horizon_s=int(times[-1]),
+            **reference_metrics,
+        ),
+        candidates={},
+    )
+    for published, series, revision in candidates:
+        run = json.loads(published.read_text())
+        if run["provenance"]["forcing"] != reference_run["forcing"]:
+            raise ValueError(f"Rainfall forcing differs for {published}")
+        if run["provenance"]["geometry"] != reference_run["geometry"]:
+            raise ValueError(f"Outlet geometry differs for {published}")
+        with np.load(series) as archive:
+            volumes = aggregate_interval_volumes(
+                times=archive["times"], discharge=archive["discharge"],
+                interval_s=interval_s, horizon_s=horizon_s,
+            )
+        discharge, metrics = outlet_metrics(volumes=volumes, interval_s=interval_s)
+        result["candidates"][series.stem] = dict(
+            source=str(series), archive_receipt=str(published), numerical_revision=revision,
+            archive_interval_s=run["sample_s"], archive_horizon_s=run["end_s"],
+            **metrics,
+            hydrograph_nrmse=float(np.sqrt(np.mean((discharge - reference_discharge) ** 2))
+                                  / reference_metrics["peak_m3_s"]),
+            peak_relative_error=metrics["peak_m3_s"] / reference_metrics["peak_m3_s"] - 1,
+            peak_timing_s=metrics["peak_interval_end_s"] - reference_metrics["peak_interval_end_s"],
+            volume_relative_error=metrics["exported_volume_m3"] / reference_metrics["exported_volume_m3"] - 1,
+        )
+    older_runs = json.loads(historical.read_text())["measurements"]["orton"]
+    for name, revision in (
+        ("envelope", "Limited-linear FV1 with endpoint-only trace envelope, revision 1"),
+        ("hancock_hll", "Adaptive Hancock with FP32 Manning power and FP32 wet contact-HLL faces"),
+    ):
+        run = older_runs[name]
+        result["candidates"][name] = dict(
+            archive_receipt=str(historical), numerical_revision=revision,
+            archive_interval_s=run["end_s"] // run["common_intervals"], archive_horizon_s=run["end_s"],
+            hydrograph_nrmse=None, peak_m3_s=None, peak_interval_end_s=None,
+            peak_relative_error=None, peak_timing_s=None, exported_volume_m3=None, volume_relative_error=None,
+            evidence_gap="The native interval series is unavailable. The archived peak and volume "
+                         "summaries use the native cadence and full run horizon.",
+        )
+    return result
+
+
 def compare_runs(*, directory, case, left_run, right_run, thresholds, reference_channel):
     """Compare two runs sharing the event, terrain and hydrograph sampling.
 
@@ -312,12 +404,30 @@ if __name__ == "__main__":
     directory = Path("outputs/final_qualification")
     archives = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/floodwarp-next")
     reference = Path("outputs/fv2_regime_hirds48/final/20m_fv2_adaptive_dense/hour-48.npz")
+    receipts = Path("validation/final_qualification")
+    hydrograph_reference = Path("validation/fv2_review/regimes/final/20m_fv2_adaptive_dense.json")
+    historical_receipt = Path("validation/next_performance_review/qualification.json")
+    hydrograph_interval_s = 300
+    hydrograph_horizon_s = 48 * 3600
+    fv1_candidates = [
+        (receipts / f"{name}.json", directory / f"{name}.npz", revision)
+        for name, revision in (
+            ("orton20_fv1_dense", "Limited-linear FV1 with dry-fan trace revision 2 and uphill-sill condition, dense"),
+            ("orton20_fv1_sparse", "Limited-linear FV1 with initial dry-fan trace revision 2, sparse"),
+        )
+    ]
     evidence = directory / "orton20_spatial.json"
     thresholds = (0.01, 0.05, 0.1)
     near_stage_m = 200.0
     if (archives / "orton20.npz").exists() and reference.exists():
         characterize_orton(directory=directory, archive=archives, reference=reference,
                            output=evidence, thresholds=thresholds, near_stage_m=near_stage_m)
+    if all(series.exists() for _, series, _ in fv1_candidates):
+        hydrographs = compare_orton_hydrographs(
+            reference=hydrograph_reference, candidates=fv1_candidates, historical=historical_receipt,
+            interval_s=hydrograph_interval_s, horizon_s=hydrograph_horizon_s,
+        )
+        atomic_json(path=directory / "orton20_hydrograph_reference.json", value=hydrographs)
     channel_files = {
         "orton": Path("../floodfm_data/examples/purau_point_1575902_5166615_catchment_model/hydrology/channel_mask.tif"),
         "purau": Path("../floodfm_data/examples/purau_point_1579834_5167991_catchment_model/hydrology/channel_mask.tif"),
