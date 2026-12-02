@@ -1,8 +1,7 @@
-# Local rainfall interface — v0.1.2
+# Local FloodWarp interface
 
-For the current v0.1.3 UI with spatial coefficients, explicit stage faces,
-Orton Bradley and OpenStreetMap, see [the spatial UI guide](UI_SPATIAL.md).
-The following records the prepared v0.1.2 interface.
+For spatial coefficients, explicit stage faces and the retained Orton Bradley
+workflow, see [the spatial UI guide](UI_SPATIAL.md).
 
 Install on Python 3.14 with `python -m pip install 'floodwarp[ui]'`, or use
 `python -m pip install '.[ui]'` from this source checkout. Launch with
@@ -73,6 +72,89 @@ rainfall CSV. Discharge in m³/s is not supported as rainfall.
 
 ## Settings and boundaries
 
+### Review and launch
+
+Use **Validate & review** to inspect the exact active hydraulic domain, terrain,
+Manning roughness, rainfall multiplier and hyetograph, infiltration and boundary
+faces that the worker will use. The review lists the resolved solver and
+numerical settings. A supplied contributing catchment is shown as a dashed
+outline. Time-varying stage boundaries show the complete water-level series,
+affected faces, datum and forcing source alongside the rainfall review.
+Select **Launch reviewed model** once the inputs are ready. Editing inputs
+invalidates an in-progress or completed review. The worker checks the reviewed
+file identities and prepared fields before running.
+
+### Explore completed runs
+
+Enter a saved run directory or select **Find runs** under a results parent.
+Click a mapped footprint to choose among runs covering the location. Older
+runs can be opened directly from their depth rasters even when they predate
+`map.json`. The result view shows maximum and final depth, exported boundary
+flow, water balance and runtime as available. The inundation area counts
+native active cells at or above the chosen maximum-depth threshold. Opening
+saved results after restarting the local server reads the saved files.
+
+### 3D saved results
+
+Opening a saved run with recorded frames loads its animation in the results
+browser. **Open 3D viewer** opens the same viewer in its own tab. The viewer
+uses WebGL2 and works with the standard UI installation. Rotate, pan, zoom or
+switch to plan view. Play, scrub or step through actual saved output times.
+The rainfall and discharge charts track the selected time. Use the depth
+legend and opacity control to see the terrain beneath the water. Older runs
+with final depth and compatible terrain show a labelled final snapshot.
+Saved results distinguish checksum-verified terrain from archived terrain that
+matches the grid and active mask but lacks proof of elevation identity. Both
+views label that historical uncertainty. An external DEM requires a matching
+recorded file hash. Missing or incompatible terrain leaves saved depth and
+diagnostics available. The viewer draws each wet cell at its saved bed elevation
+plus depth over its native footprint. Vertical terrain faces join adjacent
+active cell tops while preserving the stored elevations and wet mask.
+New runs save the terrain with their result rasters. Check **Record depth
+frames for the 3D viewer** before review and enter an animation interval.
+Leave it blank to use the diagnostic interval. The viewer always records
+the initial and final states. Frame capture adds depth transfers and encoding.
+An independent cadence also adds solver stops at the requested sample times.
+
+Hillshade works offline. OpenStreetMap textures load only when selected.
+For optional local NZ aerial imagery, configure the NZ preparation interpreter
+and set `FLOODWARP_NZ_AERIAL_DIRECTORY` to its local imagery cache. The viewer
+can then request those tiles and display their attribution and coverage.
+
+### Optional NZ Quick Model
+
+Install the NZ preparation environment separately and set its interpreter
+path before starting the ordinary FloodWarp UI:
+
+```sh
+FLOODWARP_NZ_PREPARATION_PYTHON=/path/to/nz-preparation/.venv/bin/python python -m floodwarp.ui
+```
+
+Open the local dataset map, confirm an outlet or draw a polygon, delineate the
+catchment, and choose a source-backed storm. **Prepare & review** and **Review
+prepared model** open the shared review. The independent NZ environment owns
+dataset discovery, HIRDS, LiDAR, land use and soil preparation, and coverage
+checks. The default hydraulic grid is 10 m where available. Choose 5 m where
+the local source supports it. Portable datasets use their prepared grid.
+The routing DEM has its own resolution. Select adaptive MUSCL–Hancock (the
+default) or corrected FV1. Choose a source-backed rainfall duration and set the
+dry recession separately. Set recession to zero to stop at the end of rainfall.
+Set diagnostic and checkpoint intervals and, when recording frames, the
+animation interval. A checkpoint interval of zero saves at every diagnostic.
+Time-varying prescribed stage requires Hancock and coverage through the end of
+recession. Review shows a conservative memory estimate for the selected solver
+and grid. Runtime is unmeasured for these configurations.
+
+FloodWarp uses the ordinary local input path to execute the reviewed model.
+`preparation.json` records the selected settings, preparation coverage,
+boundary assumptions, source manifest and input identities. This entry point
+supports exported Closed, FREE and prescribed-stage boundaries. Optional NZ
+culvert, lake and full-bay preparation controls stay in the standalone demo.
+
+Integration starting revisions were FloodWarp `dev`
+`ad850214f18a3f7bfddfbdcd8bc22c568b8482c4` and demo `dev`
+`80a40670db58939c712480fe821e124e560de80b`.
+
 The interface starts adaptive Hancock on an initially dry, uniform grid. It
 shows FP64 state storage separately from the FP32 Manning depth-power
 arithmetic. An explicit ordinary FV1 selection uses limited-linear bed
@@ -108,8 +190,8 @@ fails explicitly. Large arrays are loaded for preparation, then released by
 the server; progress requests read only small status files. The worker loads
 its run once. Progress advances at the chosen diagnostic interval (default
 60 simulated seconds) and can stay at zero while kernels compile. Shorter
-intervals give more frequent progress and more checkpoint IO. Every duration
-includes the exact final time once, including durations below the interval.
+intervals give more frequent progress. Checkpoint and animation times can be
+set independently. Every output cadence includes the exact final time once.
 
 Each run creates a distinct `floodwarp-<UTC timestamp>-<unique suffix>` directory:
 
@@ -119,17 +201,18 @@ Each run creates a distinct `floodwarp-<UTC timestamp>-<unique suffix>` director
 | `final_depth.tif` | Simultaneous depth at the requested final time, metres |
 | `water_balance.csv`, `diagnostics.json` | Sampled cumulative source/boundary volumes in m³, storage and residual |
 | `boundary_flow.csv` | Interval-mean aggregate boundary inflow/outflow in m³/s; not a selected river outlet |
-| `checkpoint.npz` | Atomic complete restart at the last completed diagnostic sample |
+| `checkpoint.npz` | Atomic restart at the last completed checkpoint time |
+| `viewer/` | Opt-in instantaneous depths, terrain and animation metadata |
 | `run_config.json` | Inputs/checksums, interpretation, domain/grid, resolved numerical settings, device, version/source and actual final time |
 | `status.json`, `run.log` | Progress/completion/failure and detailed worker output |
 
 Output GeoTIFFs preserve the complete DEM grid, CRS, transform, active mask
-and datum. Inactive cells are NoData. Maximum depth is not final depth, and
-summing cellwise maxima is not simultaneous storage. Only scalar diagnostics
-are retained over time; full depth snapshots are not accumulated. An initial
-checkpoint and one per completed sample are saved. A later failure retains
-the last completed checkpoint and flushed diagnostics. The UI shows the error
-and log link, including abnormal worker exits. Automatic restart is excluded.
+and datum. Inactive cells are NoData. Maximum depth records the peak in each
+cell and final depth records a simultaneous state. The default time series
+contains scalar diagnostics. The initial checkpoint is followed by checkpoints
+at the selected interval. A later failure retains the last complete checkpoint
+and flushed diagnostics. The UI shows the error and log link, including
+abnormal worker exits.
 
 The reusable `floodwarp.ui_runner` module can prepare and execute the same run
 without a browser. For restart, construct `RunConfig` from the saved `config`,
@@ -137,13 +220,15 @@ then call `prepare_run`, `create_run_model` and
 `floodwarp.model.load_checkpoint(model=model, path=checkpoint_path)`.
 Keep input files unchanged and verify their recorded SHA-256 identities.
 `create_run_model` binds the spatial multiplier into direct-model checkpoint
-identity. Changing formulations or inputs fails rather than reinterpreting an
-archive. To continue beyond the original duration, provide an explicitly
+identity. Full-SWE checkpoints record the symmetric thin-film flux as revision 2.
+Checkpoints without a matching flux revision require the producing version to
+resume. Their saved outputs remain available for review. To continue beyond the
+original duration, provide an explicitly
 extended rainfall series and follow the ordinary API's forcing identity rules;
 there is no UI resume operation.
 
-The interface supports rainfall-driven FV1 with uniform constant infiltration
-and two boundary presets. Spatial roughness, native exponential infiltration,
-LI, experimental SGS and arbitrary stage/outlet control remain Python tasks.
+The interface supports rainfall-driven full SWE with spatial roughness,
+uniform or spatial infiltration, and explicit FREE and prescribed-stage faces.
+The Python API also supports local inertia and experimental SGS.
 Completion does not establish calibration, observed-event validation or grid
 convergence. The existing scientific evidence applies within its recorded scope.

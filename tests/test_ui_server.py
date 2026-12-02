@@ -48,9 +48,11 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_met
     def launch_process(*, args, stdout, stderr):
         return RunningProcess()
 
-    def verify_worker(*, config, output, expected_inputs):
+    def verify_worker(*, config, output, expected_inputs, expected_signature):
         prepared = prepare_run(config=config)
         assert prepared.summary['inputs'] == expected_inputs
+        if expected_signature is not None:
+            assert prepared.summary['prepared_signature'] == expected_signature
         solver = create_run_model(prepared=prepared).solver
         assert solver.numerical_configuration()['solver_method'] == 'fv1'
         assert solver.cfl == 0.4
@@ -81,6 +83,10 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_met
         settings = preview['summary']['numerical_defaults']
         assert settings['cfl'] == 0.4
         assert {name: settings[name] for name in expected} == expected
+        assert preview['domain_geojson']['type'] in ('Polygon', 'MultiPolygon')
+        assert set(preview['review_layers']) == {'roughness', 'rainfall', 'infiltration'}
+        with pytest.raises(HTTPError):
+            request_json(url=url+'/run-reviewed', data=dict(review_id='expired'), token=boot['token'])
         first = request_json(url=url+'/run', data=request, token=boot['token'])
         request_path = Path(first['output'])/'request.json'
         saved = json.loads(request_path.read_text())

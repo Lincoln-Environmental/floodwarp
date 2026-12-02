@@ -6,6 +6,7 @@ import hashlib
 import io
 import inspect
 import json
+import math
 from pathlib import Path
 import subprocess
 import tempfile
@@ -16,12 +17,12 @@ import numpy as np
 from floodwarp import __version__, FullSWESolver, create_overland_solver
 from floodwarp.inputs import (boundary_faces, read_active_mask, read_aligned_field,
                              read_terrain, with_active_mask, write_raster)
-from floodwarp.model import advance, create_model, diagnostics, model_time, save_checkpoint
+from floodwarp.model import advance, create_model, diagnostics, model_time, save_checkpoint, series_values
 from floodwarp.sampling import sample_targets
 from floodwarp.run_metrics import new_run_metrics, accumulate_advance, finish_run_metrics
 from floodwarp.solver_defaults import (
     DEFAULT_FV1_BED_RECONSTRUCTION, DEFAULT_HANCOCK_LIMITER, DEFAULT_HANCOCK_MANNING_PRECISION,
-    DEFAULT_SOLVER_METHOD,
+    DEFAULT_SOLVER_METHOD, THIN_FILM_FLUX_REVISION,
     canonical_solver_method, full_swe_precision, fv1_cfl_options,
 )
 from floodwarp.ui_fields import aligned_coefficient, active_range, rate_factor, read_boundary_csv, numerical_options
@@ -62,6 +63,9 @@ class RunConfig:
     bed_reconstruction: str | None = None
     cfl_depth_bound: str | None = None
     cfl_trace_revision: int | None = None
+    boundary_series_json: str = ''
+    record_frames: bool = False
+    animation_interval_s: float | None = None
 
     @classmethod
     def from_submission(cls, *, options):
@@ -98,6 +102,7 @@ class PreparedRun:
     exponential_soil: dict | None
     stage_x: np.ndarray
     stage_y: np.ndarray
+    stage_series: dict
 
 
 def file_identity(*, path):
@@ -232,13 +237,15 @@ def numerical_defaults(*, profile='ordinary'):
     native = inspect.signature(obj=FullSWESolver).parameters
     factory = inspect.signature(obj=create_overland_solver).parameters
     resolved = dict(cfl=native['cfl'].default, dry_depth_m=native['dry_depth'].default,
+        gravity_m_s2=native['gravity'].default,
         minimum_dt_s=factory['explicit_minimum_dt'].default,
         maximum_dt_s=factory['explicit_maximum_dt'].default,
-        flux_scheme=native['flux_scheme'].default,
+        flux_scheme=native['flux_scheme'].default, thin_film_flux_revision=THIN_FILM_FLUX_REVISION,
         stage_boundary_momentum=native['stage_boundary_momentum'].default)
     overrides = numerical_options(profile=profile)
     for option, key in (('explicit_minimum_dt', 'minimum_dt_s'), ('explicit_maximum_dt', 'maximum_dt_s'),
-            ('cfl', 'cfl'), ('dry_depth', 'dry_depth_m'), ('stage_boundary_momentum', 'stage_boundary_momentum')):
+            ('cfl', 'cfl'), ('dry_depth', 'dry_depth_m'), ('gravity', 'gravity_m_s2'),
+            ('stage_boundary_momentum', 'stage_boundary_momentum')):
         if option in overrides:
             resolved[key] = overrides[option]
     return resolved
@@ -275,6 +282,7 @@ def resolved_run_config(*, config, summary):
     """
     options = asdict(config)
     options["solver_method"] = summary["solver"]
+    options["animation_interval_s"] = summary["animation_interval_s"]
     if summary["solver"] == "fv1":
         settings = summary["numerical_defaults"]
         options.update({name: settings[name] for name in
@@ -295,8 +303,54 @@ def ui_cuda_graph(*, device):
         return wp.is_conditional_graph_supported()
 
 
+def stage_conditions(*, qx, qy, sx, sy, series, identities, datum):
+    conditions = []
+    for axis, codes, stages in (('qx', qx, sx), ('qy', qy, sy)):
+        constant = stages[codes == 3]
+        if constant.size == 0:
+            continue
+        time_varying = axis in series
+        levels = np.asarray(series[axis][1]) if time_varying else constant
+        source = identities['boundary_series_json' if time_varying else 'boundary_csv']
+        conditions.append(dict(axis=axis, faces=int(constant.size), source=source,
+            kind='time_varying' if time_varying else 'constant',
+            range_m=[float(levels.min()), float(levels.max())], vertical_datum=datum))
+    return conditions
+
+
+def prepared_signature(*, prepared):
+    """Bind review to loaded fields as well as the source-file identities."""
+    digest = hashlib.sha256()
+    summary = prepared.summary
+    controls = {key: summary[key] for key in (
+        'solver', 'limiter', 'precision', 'execution', 'numerical_defaults', 'device',
+        'cuda_graph', 'shape', 'cell_size_m', 'crs', 'transform', 'vertical_datum',
+        'duration_s', 'interval_s', 'checkpoint_interval_s', 'record_frames', 'animation_interval_s', 'stage_series',
+    )}
+    controls['rainfall_end'] = prepared.config.rainfall_end
+    digest.update(json.dumps(controls, sort_keys=True).encode())
+    fields = (prepared.terrain.elevation, prepared.terrain.active, prepared.times_s, prepared.rates_m_s,
+        prepared.multiplier, prepared.roughness, prepared.infiltration, prepared.qx, prepared.qy,
+        prepared.stage_x, prepared.stage_y)
+    if prepared.exponential_soil is not None:
+        soil = prepared.exponential_soil
+        fields += (soil['f0'], soil['fd'], soil['conductivity'])
+    for values in fields:
+        array = np.ascontiguousarray(values)
+        digest.update(repr((array.shape, array.dtype.str)).encode())
+        digest.update(memoryview(array).cast('B'))
+    return digest.hexdigest()
+
+
 def prepare_run(*, config):
     sample_targets(duration=config.duration_s, interval=config.interval_s)
+    if not isinstance(config.record_frames, bool):
+        raise ValueError('Choose whether to record 3D frames')
+    frame_interval = config.animation_interval_s
+    if frame_interval is not None and (not np.isfinite(frame_interval) or frame_interval <= 0.):
+        raise ValueError('Animation interval must be finite and positive')
+    if config.record_frames and frame_interval is None:
+        frame_interval = config.interval_s
     if not np.isfinite(config.checkpoint_interval_s) or config.checkpoint_interval_s < 0.:
         raise ValueError('Checkpoint interval must be finite and non-negative; zero uses every diagnostic')
     if ((config.roughness_mode == 'uniform' and (not np.isfinite(config.manning_n) or config.manning_n <= 0)) or
@@ -373,7 +427,6 @@ def prepare_run(*, config):
         boundary_rule = 'FREE opens exterior-connected inactive interfaces and active raster edges; enclosed holes closed'
     if config.preset_manifest:
         identities['preset_manifest'] = file_identity(path=Path(config.preset_manifest).expanduser())
-    stages = np.r_[sx[qx == 3], sy[qy == 3]]
     preview_times, preview_rates = times, rates
     if config.rainfall_end == 'finite_support' and times[-1] < config.duration_s:
         preview_times, preview_rates = np.r_[times, times[-1], config.duration_s], np.r_[rates, 0., 0.]
@@ -385,6 +438,29 @@ def prepare_run(*, config):
         raise ValueError("Choose a full-SWE method in the UI. Use create_model(solver_method='li') for local inertia.")
     if config.numerical_profile == 'orton_bradley_matched' and method != 'fv1':
         raise ValueError("The matched Orton Bradley profile requires FV1. Choose FV1 or the ordinary profile.")
+    stage_series = {}
+    if config.boundary_series_json:
+        if method == 'fv1' or config.boundary != 'custom':
+            raise ValueError('Time-varying stage in the UI requires explicit faces and a reconstructed solver')
+        path = Path(config.boundary_series_json).expanduser()
+        document = json.loads(path.read_text())
+        if not document or document.keys() - {'qx', 'qy'}:
+            raise ValueError('Stage series must identify the qx or qy axis')
+        for axis, row in document.items():
+            codes = qx if axis == 'qx' else qy
+            if not (codes == 3).any():
+                raise ValueError(f'{axis} stage series requires prescribed-stage faces')
+            if row.get('vertical_datum', config.boundary_stage_datum) != config.boundary_stage_datum:
+                raise ValueError(f'{axis} stage series datum differs from the declared boundary datum')
+            times_stage, levels = series_values(series=(row['times_s'], row['stages_m']), name=axis + ' stage')
+            if times_stage[-1] < config.duration_s:
+                raise ValueError('Stage series must cover the full simulation, including recession')
+            stage_series[axis] = (times_stage.tolist(), levels.tolist())
+        identities['boundary_series_json'] = file_identity(path=path)
+    conditions = stage_conditions(qx=qx, qy=qy, sx=sx, sy=sy, series=stage_series,
+                                  identities=identities, datum=config.boundary_stage_datum)
+    stage_range = [min(row['range_m'][0] for row in conditions),
+                   max(row['range_m'][1] for row in conditions)] if conditions else None
     limiter = DEFAULT_HANCOCK_LIMITER if method == 'fv1_hancock' else None
     if method in ('fv2', 'fv1_muscl_euler'):
         limiter = 'mc'
@@ -403,7 +479,8 @@ def prepare_run(*, config):
         device=device, cuda_graph=ui_cuda_graph(device=device), boundary=config.boundary,
         open_faces=int(np.count_nonzero(qx >= 2) + np.count_nonzero(qy >= 2)),
         free_faces=int(np.count_nonzero(qx == 2) + np.count_nonzero(qy == 2)),
-        stage_faces=int(stages.size), stage_range_m=None if not stages.size else [float(stages.min()), float(stages.max())],
+        stage_faces=sum(row['faces'] for row in conditions), stage_range_m=stage_range,
+        stage_series=stage_series, stage_conditions=conditions,
         boundary_rule=boundary_rule,
         manning_n=config.manning_n, roughness_mode=config.roughness_mode,
         roughness_range=active_range(values=roughness, terrain=terrain),
@@ -411,6 +488,7 @@ def prepare_run(*, config):
         infiltration_range_mm_h=active_range(values=np.asarray(infiltration)*3.6e6, terrain=terrain),
         exponential_ranges=None if exponential is None else {key: active_range(values=value, terrain=terrain) for key,value in exponential.items()},
         duration_s=config.duration_s, interval_s=config.interval_s, output_parent=str(parent),
+        record_frames=config.record_frames, animation_interval_s=frame_interval if config.record_frames else None,
         checkpoint_interval_s=config.checkpoint_interval_s,
         active_cells=int(terrain.active.sum()), shape=list(terrain.active.shape),
         cell_size_m=[terrain.dx, terrain.dy], crs=terrain.metadata['crs'],
@@ -420,9 +498,12 @@ def prepare_run(*, config):
         rainfall=f'{config.rainfall_units}; linear interpolation; {config.rainfall_end}; zero recession',
         rainfall_preview_times_s=preview_times.tolist(), rainfall_preview_rates_m_s=preview_rates.tolist(),
         rainfall_times_s=times.tolist(), rainfall_rates_m_s=rates.tolist())
-    return PreparedRun(config=config, terrain=terrain, times_s=times, rates_m_s=rates,
+    prepared = PreparedRun(config=config, terrain=terrain, times_s=times, rates_m_s=rates,
         multiplier=multiplier, qx=qx, qy=qy, summary=summary, roughness=roughness,
-        infiltration=infiltration, exponential_soil=exponential, stage_x=sx, stage_y=sy)
+        infiltration=infiltration, exponential_soil=exponential, stage_x=sx, stage_y=sy,
+        stage_series=stage_series)
+    summary['prepared_signature'] = prepared_signature(prepared=prepared)
+    return prepared
 
 
 def create_run_model(*, prepared):
@@ -431,6 +512,7 @@ def create_run_model(*, prepared):
         manning_n=prepared.roughness, infiltration=prepared.infiltration,
         rainfall_series=(prepared.times_s, prepared.rates_m_s), boundary_qx=prepared.qx,
         boundary_qy=prepared.qy, stage_qx=prepared.stage_x, stage_qy=prepared.stage_y,
+        stage_series_qx=prepared.stage_series.get('qx'), stage_series_qy=prepared.stage_series.get('qy'),
         stage_datum=config.boundary_stage_datum or None, device=prepared.summary['device'],
         rainfall_end_behavior='finite_support' if config.rainfall_end == 'finite_support' else 'require_coverage',
         **fv1_ui_options(config=config, method=prepared.summary["solver"]))
@@ -465,8 +547,43 @@ def source_identity():
     return dict(commit=None, source='unidentified source; use a stamped release distribution for revision provenance')
 
 
-def execute_run(*, config, output, expected_inputs=None):
-    """Headless execution path used by the worker. Checkpoint each completed sample."""
+def output_targets(*, summary):
+    """Yield each required advance time and the products due at that time."""
+    events = {}
+    duration = summary['duration_s']
+    diagnostic = sample_targets(duration=duration, interval=summary['interval_s'])
+    for target in diagnostic:
+        events[target] = {'diagnostic'}
+    for name, interval in (('checkpoint', summary['checkpoint_interval_s']),
+                           ('animation', summary['animation_interval_s'])):
+        if interval is None:
+            continue
+        for target in sample_targets(duration=duration, interval=interval) if interval else diagnostic:
+            events.setdefault(target, set()).add(name)
+    previous = None
+    for target in sorted(events):
+        # Coalesce binary rounding differences in nominally identical times.
+        if previous is not None:
+            if math.isclose(previous, target, rel_tol=8 * np.finfo(float).eps):
+                events[target].update(events[previous])
+            else:
+                yield float(previous), events[previous]
+        previous = target
+    yield float(previous), events[previous]
+
+
+def runtime_sample(*, time_s, cumulative, interval):
+    return dict(time_s=time_s, accepted_steps=cumulative['accepted_steps'],
+        steps_interval=interval['accepted_steps'], hydraulic_seconds_interval=interval['hydraulic_seconds'],
+        hydraulic_seconds_cumulative=cumulative['hydraulic_seconds'],
+        advance_wall_seconds_interval=interval['advance_wall_seconds'],
+        dt_min_s=interval['dt_min_s'], dt_max_s=interval['dt_max_s'],
+        dt_mean_s=interval['dt_mean_s'], dt_rms_s=interval['dt_rms_s'],
+        compilation_seconds=interval['compilation_seconds'], graph_capture_seconds=interval['graph_capture_seconds'])
+
+
+def execute_run(*, config, output, expected_inputs=None, expected_signature=None):
+    """Headless execution path used by the worker."""
     started = time.monotonic()
     status = dict(state='running', time_s=0., end_time_s=config.duration_s,
         elapsed_s=0., output=str(output), error=None)
@@ -477,15 +594,26 @@ def execute_run(*, config, output, expected_inputs=None):
         prepared = prepare_run(config=config)
         if expected_inputs is not None and prepared.summary['inputs'] != expected_inputs:
             raise ValueError('Inputs changed after validation; validate again before running')
+        if expected_signature is not None and prepared.summary['prepared_signature'] != expected_signature:
+            raise ValueError('Resolved inputs changed after review; review again before running')
         model = create_run_model(prepared=prepared)
+        animation = None
+        if config.record_frames:
+            from floodwarp.ui_animation import AnimationRecorder
+            animation = AnimationRecorder(root=output/'viewer', terrain=prepared.terrain,
+                duration_s=config.duration_s, title=output.name, solver=prepared.summary['solver'],
+                interval_s=prepared.summary['animation_interval_s'])
+            animation.append(seconds=0., depth=model.solver.get_water_depth(), ledger=diagnostics(model=model))
         resolved = dict(config=resolved_run_config(config=config, summary=prepared.summary),
             resolved=prepared.summary,
             numerical=model.solver.numerical_configuration(), version=__version__,
             source=source_identity(), checkpoint='checkpoint.npz', use_cuda_graph=prepared.summary['cuda_graph'],
             graph_policy='Enabled when conditional CUDA graphs are supported', actual_final_time_s=None)
-        metrics = new_run_metrics(version=__version__, source=resolved['source'], duration_s=config.duration_s,
+        metric_options = dict(version=__version__, source=resolved['source'], duration_s=config.duration_s,
             device=prepared.summary['device'], solver_method=model.solver.numerical_configuration()['solver_method'],
             numerical_profile=config.numerical_profile)
+        metrics = new_run_metrics(**metric_options)
+        interval_metrics = new_run_metrics(**metric_options)
         metrics['precision'] = model.solver.numerical_precision()
         resolved['resolved']['precision'] = metrics['precision']
         metrics['preparation_seconds'] = time.monotonic()-started
@@ -495,7 +623,6 @@ def execute_run(*, config, output, expected_inputs=None):
         save_checkpoint(model=model, path=output/'checkpoint.npz')
         metrics['checkpoint_seconds'] += time.monotonic()-checkpoint_started
         rows = []
-        last_checkpoint = 0.
         previous = dict(time_s=0., boundary_outflow=0., boundary_inflow=0.)
         with (output/'water_balance.csv').open('w', newline='') as balance, (output/'boundary_flow.csv').open('w', newline='') as flow, (output/'runtime.csv').open('w', newline='') as runtime:
             balance_writer = csv.DictWriter(balance, fieldnames=['time_s', 'storage_m3', 'residual_m3',
@@ -508,22 +635,32 @@ def execute_run(*, config, output, expected_inputs=None):
             runtime_writer.writeheader()
             balance_writer.writeheader()
             flow_writer.writeheader()
-            for target in sample_targets(duration=config.duration_s, interval=config.interval_s):
+            for target, products in output_targets(summary=prepared.summary):
                 advance_started = time.monotonic()
                 stats = advance(model=model, end_time=float(target))
                 advance_wall = time.monotonic()-advance_started
                 accumulate_advance(metrics=metrics, stats=stats, wall_seconds=advance_wall)
+                accumulate_advance(metrics=interval_metrics, stats=stats, wall_seconds=advance_wall)
+                if 'checkpoint' in products:
+                    checkpoint_started = time.monotonic()
+                    save_checkpoint(model=model, path=output/'checkpoint.npz')
+                    metrics['checkpoint_seconds'] += time.monotonic()-checkpoint_started
+                if products == {'checkpoint'}:
+                    continue
                 diagnostic_started = time.monotonic()
                 row = diagnostics(model=model)
+                if 'animation' in products:
+                    animation.append(seconds=row['time_s'], depth=model.solver.get_water_depth(), ledger=row)
+                if 'diagnostic' not in products:
+                    metrics['output_seconds'] += time.monotonic()-diagnostic_started
+                    continue
                 row['accepted_steps'] = metrics['accepted_steps']
-                runtime_writer.writerow(dict(time_s=row['time_s'], accepted_steps=metrics['accepted_steps'],
-                    steps_interval=stats['steps'], hydraulic_seconds_interval=stats['loop_seconds'],
-                    hydraulic_seconds_cumulative=metrics['hydraulic_seconds'], advance_wall_seconds_interval=advance_wall,
-                    dt_min_s=stats['dt_min_s'], dt_mean_s=stats['dt_mean_s'], dt_max_s=stats['dt_max_s'],
-                    dt_rms_s=stats['dt_rms_s'], compilation_seconds=stats['compilation_seconds'],
-                    graph_capture_seconds=stats['graph_capture_seconds']))
-                runtime.flush()
                 dt = row['time_s'] - previous['time_s']
+                runtime_row = runtime_sample(time_s=row['time_s'], cumulative=metrics, interval=interval_metrics)
+                runtime_row['dt_mean_s'] = dt / interval_metrics['accepted_steps']
+                interval_metrics = new_run_metrics(**metric_options)
+                runtime_writer.writerow(runtime_row)
+                runtime.flush()
                 balance_writer.writerow(row)
                 flow_writer.writerow(dict(time_s=row['time_s'], interval_s=dt,
                     aggregate_boundary_outflow_m3_s=(row['boundary_outflow']-previous['boundary_outflow'])/dt,
@@ -533,12 +670,6 @@ def execute_run(*, config, output, expected_inputs=None):
                 rows.append(row)
                 previous = row
                 metrics['diagnostics_seconds'] += time.monotonic()-diagnostic_started
-                if (config.checkpoint_interval_s == 0. or row['time_s']-last_checkpoint >= config.checkpoint_interval_s or
-                        row['time_s'] >= config.duration_s):
-                    checkpoint_started = time.monotonic()
-                    save_checkpoint(model=model, path=output/'checkpoint.npz')
-                    metrics['checkpoint_seconds'] += time.monotonic()-checkpoint_started
-                    last_checkpoint = row['time_s']
                 finish_run_metrics(metrics=metrics, wall_seconds=time.monotonic()-started, complete=False)
                 write_json(path=output/'metrics.json', value=metrics)
                 status.update(time_s=row['time_s'], elapsed_s=time.monotonic()-started, metrics=metrics)
@@ -548,6 +679,14 @@ def execute_run(*, config, output, expected_inputs=None):
             values=model.solver.get_max_water_depth(), quantity='maximum_water_depth')
         write_raster(path=output/'final_depth.tif', terrain=prepared.terrain,
             values=model.solver.get_water_depth(), quantity='final_water_depth')
+        write_raster(path=output/'terrain.tif', terrain=prepared.terrain,
+            values=prepared.terrain.elevation, quantity='terrain_elevation')
+        resolved['terrain_identity'] = dict(
+            archive_sha256=file_identity(path=output/'terrain.tif')['sha256'],
+            bed_sha256=model.identity['fields']['bed'], active_sha256=model.identity['fields']['active'],
+        )
+        if animation is not None:
+            animation.publish()
         (output/'maximum_depth.png').write_bytes(depth_preview(terrain=prepared.terrain,
             values=model.solver.get_max_water_depth()))
         from floodwarp.ui_maps import save_result_maps

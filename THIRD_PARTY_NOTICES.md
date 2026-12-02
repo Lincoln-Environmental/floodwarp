@@ -95,7 +95,10 @@ Three.js 0.187.0 and its OrbitControls are vendored unchanged under
 `examples/orton_bradley/viewer/vendor/`. Copyright 2010–2026 Three.js Authors;
 MIT terms are retained verbatim in `LICENSE.txt` beside the source. The original
 npm archive URL and SHA256 values for the archive and retained files are in
-that directory's `provenance.json`. These are browser rendering dependencies;
+that directory's `provenance.json`. The local UI includes the same distribution
+under `src/floodwarp/ui_assets/viewer/vendor/` with its own provenance file,
+which records the relative module import used by the local server.
+These are browser rendering dependencies;
 they introduce no hydraulic operators or solver dependency.
 
 ## Orton Bradley aerial colour layer
