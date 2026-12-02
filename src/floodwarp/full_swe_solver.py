@@ -27,7 +27,8 @@ class FullSWESolver:
                  maximum_dt=1., minimum_dt=0., stage_boundary_momentum='velocity_extrapolation',
                  flux_scheme=DEFAULT_FULL_SWE_FLUX, execution_mode='sparse', tile_size=8,
                  dense_fraction=.65, structures=(), bed_reconstruction="constant",
-                 cfl_depth_bound=None, cfl_trace_revision=None):
+                 cfl_depth_bound=None, cfl_trace_revision=None,
+                 thin_film_flux_revision=THIN_FILM_FLUX_REVISION):
         """Prescribed stages use an explicitly selected ghost momentum closure.
 
         Finite-velocity extrapolation is the default. Historical discharge
@@ -62,7 +63,10 @@ class FullSWESolver:
             FV1 timestep selection. The default depends on the bed reconstruction.
         :param cfl_trace_revision: Use 1 to replay an endpoint-only trace
             checkpoint. New trace envelopes include the dry-side fan (2).
+        :param thin_film_flux_revision: Assert the recorded surface flux
+            revision when reconstructing a solver from its configuration.
         """
+        require_thin_film_flux_revision(recorded=thin_film_flux_revision, expected=THIN_FILM_FLUX_REVISION)
         modes = ('discharge_extrapolation','velocity_extrapolation','characteristic')
         if stage_boundary_momentum not in modes:
             raise ValueError('stage_boundary_momentum must be one of '+', '.join(modes))
