@@ -1,5 +1,5 @@
 """Single-user localhost interface. Launch with python -m floodwarp.ui."""
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
@@ -19,12 +19,14 @@ from floodwarp.ui_runner import (RunConfig, available_devices, create_run_direct
 from floodwarp.ui_fields import boundary_template
 from floodwarp.ui_review import preparation_review
 from floodwarp.ui_nz import NZPreparation, reviewed_plan
-from floodwarp.ui_saved import PRODUCTS, SavedRuns, completed_runs, inundation_result, run_product
+from floodwarp.ui_saved import PRODUCTS, SavedRuns, completed_runs, inundation_result, read_document, run_product, saved_record
+from floodwarp.ui_animation import SavedViewers, viewer_available, viewer_resource
+from floodwarp.viewer_maps import viewer_map_coordinates
 from floodwarp.ui_presets import find_orton_archive, prepare_orton_bradley, preset_catalog, ui_start_directory
 
 
 class LocalApplication:
-    def __init__(self, *, initial_directory, nz_python=None):
+    def __init__(self, *, initial_directory, nz_python=None, nz_aerial=None):
         initial_directory = ui_start_directory(directory=initial_directory)
         self.token = secrets.token_urlsafe(32)
         self.initial_directory = initial_directory
@@ -37,7 +39,9 @@ class LocalApplication:
         self.default_config = None
         self.template = None
         self.saved_runs = SavedRuns()
+        self.viewers = SavedViewers()
         self.nz = NZPreparation(python=nz_python) if nz_python else None
+        self.nz_aerial = Path(nz_aerial).expanduser().resolve() if nz_aerial else None
 
     def validate(self, *, config):
         with self.lock:
@@ -143,23 +147,46 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.send_header(keyword='Content-Length', value=str(len(body)))
         self.send_header(keyword='Cache-Control', value='no-store')
         self.send_header(keyword='X-Content-Type-Options', value='nosniff')
-        self.send_header(keyword='Content-Security-Policy', value="default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'")
+        self.send_header(keyword='Content-Security-Policy', value="default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'")
         if download:
             self.send_header(keyword='Content-Disposition', value=f'attachment; filename="{download}"')
         self.end_headers()
         self.wfile.write(body)
 
-    def send_file(self, *, path):
+    def send_file(self, *, path, attachment=True):
         self.send_response(code=200)
         self.send_header(keyword='Content-Type', value=mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
         self.send_header(keyword='Content-Length', value=str(path.stat().st_size))
         self.send_header(keyword='Cache-Control', value='no-store')
         self.send_header(keyword='X-Content-Type-Options', value='nosniff')
-        if path.suffix != '.png':
+        if attachment and path.suffix != '.png':
             self.send_header(keyword='Content-Disposition', value=f'attachment; filename="{path.name}"')
         self.end_headers()
         with path.open('rb') as stream:
             shutil.copyfileobj(fsrc=stream, fdst=self.wfile)
+
+    def viewer_get(self, *, path, assets):
+        identifier, _, relative = path.removeprefix('/viewer/').partition('/')
+        app = self.server.app
+        session = app.viewers.session(identifier=identifier)
+        if relative == 'api/map-coordinates':
+            with app.viewers.lock:
+                self.respond(data=viewer_map_coordinates(output=session['temporary']))
+        elif relative == 'api/imagery':
+            try:
+                metadata = read_document(path=viewer_resource(session=session, relative='data/aerial.json'))
+            except ValueError:
+                metadata = None
+            self.respond(data=dict(available=bool(metadata), metadata=metadata))
+        elif relative.startswith('data/'):
+            self.send_file(path=viewer_resource(session=session, relative=relative), attachment=False)
+        else:
+            assets = assets / 'viewer'
+            resource = (assets / (relative or 'index.html')).resolve()
+            if not resource.is_relative_to(assets.resolve()) or not resource.is_file():
+                raise ValueError('Unknown viewer asset')
+            self.respond(data=resource.read_bytes(),
+                         content_type=mimetypes.guess_type(resource.name)[0] or 'application/octet-stream')
 
     def check_local(self):
         expected = f'127.0.0.1:{self.server.server_port}'
@@ -205,6 +232,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                 query = parse_qs(parsed.query)
                 directory = app.saved_runs.directory(identifier=query.get('id', [''])[0])
                 self.send_file(path=run_product(directory=directory, name=query.get('name', [''])[0]))
+            elif parsed.path.startswith('/viewer/'):
+                self.viewer_get(path=parsed.path, assets=assets)
             elif parsed.path == '/example.csv':
                 self.respond(data=(assets/'rainfall.csv').read_bytes(), content_type='text/csv', download='rainfall.csv')
             elif parsed.path == '/result':
@@ -240,6 +269,21 @@ class LocalHandler(BaseHTTPRequestHandler):
                 result = app.launch_reviewed(identifier=request['review_id'])
             elif self.path == '/runs/open':
                 result = app.saved_runs.open(directory=request['directory'])
+                directory = app.saved_runs.directory(identifier=result['id'])
+                result['viewer_available'] = viewer_available(directory=directory, record=saved_record(directory=directory))
+            elif self.path == '/viewer/open':
+                identifier = request['id']
+                directory = app.saved_runs.directory(identifier=identifier)
+                app.viewers.open(identifier=identifier, directory=directory)
+                result = dict(url=f'/viewer/{identifier}/index.html',
+                              local_nz_imagery=app.nz is not None and app.nz_aerial is not None)
+            elif self.path == '/viewer/aerial':
+                session = app.viewers.session(identifier=request['viewer_id'])
+                if app.nz_aerial is None:
+                    raise ValueError('No local NZ aerial cache was configured')
+                with app.viewers.lock:
+                    result = app.nz_adapter().aerial(session=session['temporary'],
+                        tiles=app.nz_aerial, resolution=float(request['resolution_m']))
             elif self.path == '/runs/catalogue':
                 result = completed_runs(parent=Path(request['parent']).expanduser().resolve())
             elif self.path == '/runs/inundation':
@@ -262,7 +306,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                         path = Path(request['directory']).expanduser().resolve() / 'plan.json'
                         config, context = reviewed_plan(path=path,
                             output_parent=Path(request['output_parent']).expanduser().resolve(), device=request['device'])
-                    result = app.validate_locked(config=config, context=context)
+                    result = app.validate_locked(config=replace(config, record_frames=request.get('record_frames', False)),
+                                                 context=context)
             else:
                 self.respond(status=404, data=dict(error='Not found'))
                 return
@@ -271,17 +316,23 @@ class LocalHandler(BaseHTTPRequestHandler):
             self.respond(status=400, data=dict(error=f'{type(error).__name__}: {error}'))
 
 
-def make_server(*, port, initial_directory, nz_python=None):
+class LocalServer(ThreadingHTTPServer):
+    def server_close(self):
+        super().server_close()
+        self.app.viewers.close()
+
+
+def make_server(*, port, initial_directory, nz_python=None, nz_aerial=None):
     for module in ('rasterio', 'matplotlib', 'pyogrio', 'shapely', 'pyproj'):
         if importlib.util.find_spec(module) is None:
             raise RuntimeError('Install the optional interface: python -m pip install "floodwarp[ui]"')
-    server = ThreadingHTTPServer(server_address=('127.0.0.1', port), RequestHandlerClass=LocalHandler)
-    server.app = LocalApplication(initial_directory=initial_directory, nz_python=nz_python)
+    server = LocalServer(server_address=('127.0.0.1', port), RequestHandlerClass=LocalHandler)
+    server.app = LocalApplication(initial_directory=initial_directory, nz_python=nz_python, nz_aerial=nz_aerial)
     return server
 
 
-def serve(*, port, initial_directory, nz_python=None):
-    server = make_server(port=port, initial_directory=initial_directory, nz_python=nz_python)
+def serve(*, port, initial_directory, nz_python=None, nz_aerial=None):
+    server = make_server(port=port, initial_directory=initial_directory, nz_python=nz_python, nz_aerial=nz_aerial)
     print(f'FloodWarp local interface: http://127.0.0.1:{server.server_port}', flush=True)
     try:
         server.serve_forever()
@@ -295,4 +346,5 @@ if __name__ == "__main__":
     port = 8765
     initial_directory = Path.cwd()
     nz_python = os.environ.get('FLOODWARP_NZ_PREPARATION_PYTHON')
-    serve(port=port, initial_directory=initial_directory, nz_python=nz_python)
+    nz_aerial = os.environ.get('FLOODWARP_NZ_AERIAL_DIRECTORY')
+    serve(port=port, initial_directory=initial_directory, nz_python=nz_python, nz_aerial=nz_aerial)

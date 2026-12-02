@@ -146,6 +146,7 @@ async function openSavedRun(directory, focus) {
     byId('saved-directory').value = result.summary.directory;
     byId('saved-title').textContent = result.summary.name;
     byId('saved-summary').textContent = runDescription(result.summary);
+    byId('open-3d').hidden = !result.viewer_available;
     byId('saved-message').textContent = '';
     byId('saved-details').hidden = false;
     savedLayers = {};
@@ -203,10 +204,25 @@ async function showInundation() {
     byId('saved-area').textContent = `${result.area_m2.toLocaleString()} m² · ${result.cells.toLocaleString()} cells`;
   } catch(error) { byId('saved-message').textContent = error.message; }
 }
+async function openSaved3D() {
+  if (!savedRun) return;
+  const tab = window.open('about:blank', '_blank');
+  if (tab) tab.opener = null;
+  try {
+    const result = await api('/viewer/open', {id:savedRun.id});
+    const url = result.url + (result.local_nz_imagery ? '?nz-imagery=1' : '');
+    if (tab) tab.location = url;
+    else window.location.assign(url);
+  } catch(error) {
+    if (tab) tab.close();
+    byId('saved-message').textContent = error.message;
+  }
+}
 function initializeResults(parent) {
   byId('saved-parent').value = parent;
   byId('saved-search').onclick = findSavedRuns;
   byId('saved-open').onclick = function openFromField() { openSavedRun(byId('saved-directory').value, true); };
   byId('saved-layer').onchange = showSavedLayer;
   byId('saved-inundation').onclick = showInundation;
+  byId('open-3d').onclick = openSaved3D;
 }

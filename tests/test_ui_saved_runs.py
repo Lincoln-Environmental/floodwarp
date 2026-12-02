@@ -60,6 +60,7 @@ def test_reviewed_run_matches_direct_and_reopens_after_restart(tmp_path):
                               data=dict(review_id=preview['review_id']))
         output = Path(launch['output'])
         wait_for_run(url=url, output=output)
+        assert not (output / 'viewer').exists()
     finally:
         server.shutdown()
         server.server_close()
@@ -111,6 +112,7 @@ def test_reviewed_run_matches_direct_and_reopens_after_restart(tmp_path):
         result = request_json(url=url + '/runs/open', data=dict(directory=str(legacy)), token=token)
         assert result['summary']['solver_method'] == 'fv1'
         assert result['summary']['duration_s'] == 2
+        assert result['viewer_available']
         assert result['maps']['maximum']['png'] and result['maps']['final']['png']
         assert result['hydrograph']['time_s'] == [1, 2]
         assert result['balance']['rain'][-1] == expected['rain']

@@ -6,6 +6,7 @@ const numeric = ['duration_s', 'manning_n', 'infiltration_mm_h', 'interval_s', '
 function config() {
   const data = Object.fromEntries(new FormData(byId('run-form')));
   for (const name of numeric) data[name] = Number(data[name]);
+  data.record_frames = byId('record_frames').checked;
   return data;
 }
 async function api(path, data) {
@@ -68,6 +69,7 @@ function review(result, focus=false) {
     ['Solver',s.solver], ['Limiter',s.limiter], ['Device',s.device], ['Execution',s.execution],
     ['CFL',settings.cfl], ['Dry depth',settings.dry_depth_m+' m'], ['Gravity',settings.gravity_m_s2+' m/s²'],
     ['Bed',settings.bed_reconstruction], ['Trace revision',settings.cfl_trace_revision],
+    ['3D capture',s.record_frames ? 'Initial state and each diagnostic sample' : null],
     ['Boundary faces',`${faces.closed} closed · ${faces.free} FREE · ${faces.stage} stage`],
     ['Stage time series',Object.keys(s.stage_series || {}).join(', ') || null]
   ]);
@@ -146,7 +148,12 @@ function choosePath(path) {
   byId('picker').close();
 }
 function setForm(values) {
-  for (const [name,value] of Object.entries(values)) if (byId(name)) byId(name).value=value;
+  for (const [name,value] of Object.entries(values)) {
+    const field = byId(name);
+    if (!field) continue;
+    if (field.type === 'checkbox') field.checked = Boolean(value);
+    else field.value = value;
+  }
   visibility();
 }
 function loadSmallExample() {
@@ -177,7 +184,7 @@ async function init() {
   try {
     const b=await api('/bootstrap'); token=b.token; browseDirectory=b.directory; ordinaryDefaults=b.ordinary_defaults; exampleInputs=b.example;
     byId('orton_directory').value=b.orton_directory;
-    for (const [name,value] of Object.entries(b.defaults)) if (byId(name)) byId(name).value=value;
+    setForm(b.defaults);
     for (const device of b.devices) {const option=textNode('option',device); option.value=device; byId('device').append(option);}
     byId('device').value = b.defaults.device;
     initializeResults(b.ordinary_defaults.output_parent);

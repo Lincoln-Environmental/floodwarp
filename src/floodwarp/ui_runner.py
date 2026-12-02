@@ -63,6 +63,7 @@ class RunConfig:
     cfl_depth_bound: str | None = None
     cfl_trace_revision: int | None = None
     boundary_series_json: str = ''
+    record_frames: bool = False
 
     @classmethod
     def from_submission(cls, *, options):
@@ -301,6 +302,8 @@ def ui_cuda_graph(*, device):
 
 def prepare_run(*, config):
     sample_targets(duration=config.duration_s, interval=config.interval_s)
+    if not isinstance(config.record_frames, bool):
+        raise ValueError('Choose whether to record 3D frames')
     if not np.isfinite(config.checkpoint_interval_s) or config.checkpoint_interval_s < 0.:
         raise ValueError('Checkpoint interval must be finite and non-negative; zero uses every diagnostic')
     if ((config.roughness_mode == 'uniform' and (not np.isfinite(config.manning_n) or config.manning_n <= 0)) or
@@ -433,6 +436,7 @@ def prepare_run(*, config):
         infiltration_range_mm_h=active_range(values=np.asarray(infiltration)*3.6e6, terrain=terrain),
         exponential_ranges=None if exponential is None else {key: active_range(values=value, terrain=terrain) for key,value in exponential.items()},
         duration_s=config.duration_s, interval_s=config.interval_s, output_parent=str(parent),
+        record_frames=config.record_frames,
         checkpoint_interval_s=config.checkpoint_interval_s,
         active_cells=int(terrain.active.sum()), shape=list(terrain.active.shape),
         cell_size_m=[terrain.dx, terrain.dy], crs=terrain.metadata['crs'],
@@ -502,6 +506,12 @@ def execute_run(*, config, output, expected_inputs=None):
         if expected_inputs is not None and prepared.summary['inputs'] != expected_inputs:
             raise ValueError('Inputs changed after validation; validate again before running')
         model = create_run_model(prepared=prepared)
+        animation = None
+        if config.record_frames:
+            from floodwarp.ui_animation import AnimationRecorder
+            animation = AnimationRecorder(root=output/'viewer', terrain=prepared.terrain,
+                duration_s=config.duration_s, title=output.name, solver=prepared.summary['solver'])
+            animation.append(seconds=0., depth=model.solver.get_water_depth(), ledger=diagnostics(model=model))
         resolved = dict(config=resolved_run_config(config=config, summary=prepared.summary),
             resolved=prepared.summary,
             numerical=model.solver.numerical_configuration(), version=__version__,
@@ -555,6 +565,8 @@ def execute_run(*, config, output, expected_inputs=None):
                 balance.flush()
                 flow.flush()
                 rows.append(row)
+                if animation is not None:
+                    animation.append(seconds=row['time_s'], depth=model.solver.get_water_depth(), ledger=row)
                 previous = row
                 metrics['diagnostics_seconds'] += time.monotonic()-diagnostic_started
                 if (config.checkpoint_interval_s == 0. or row['time_s']-last_checkpoint >= config.checkpoint_interval_s or
@@ -572,6 +584,10 @@ def execute_run(*, config, output, expected_inputs=None):
             values=model.solver.get_max_water_depth(), quantity='maximum_water_depth')
         write_raster(path=output/'final_depth.tif', terrain=prepared.terrain,
             values=model.solver.get_water_depth(), quantity='final_water_depth')
+        write_raster(path=output/'terrain.tif', terrain=prepared.terrain,
+            values=prepared.terrain.elevation, quantity='terrain_elevation')
+        if animation is not None:
+            animation.publish()
         (output/'maximum_depth.png').write_bytes(depth_preview(terrain=prepared.terrain,
             values=model.solver.get_max_water_depth()))
         from floodwarp.ui_maps import save_result_maps

@@ -92,6 +92,21 @@ flow, water balance and runtime as available. The inundation area counts
 native active cells at or above the chosen maximum-depth threshold. Opening
 saved results after restarting the local server reads the saved files.
 
+### 3D saved results
+
+Select **Open 3D viewer** on a saved run. The viewer uses WebGL2. When recorded
+frames are present, playback follows their actual output times. Older runs
+with final depth and a matching terrain GeoTIFF or checkpoint bed show a
+labelled final snapshot.
+New runs save the terrain with their result rasters. Check **Record depth
+frames for the 3D viewer** before review to save the initial depth and each
+diagnostic sample. The extra files and encoding cost apply only to that run.
+
+Hillshade works offline. OpenStreetMap textures load only when selected.
+For optional local NZ aerial imagery, configure the NZ preparation interpreter
+and set `FLOODWARP_NZ_AERIAL_DIRECTORY` to its local imagery cache. The viewer
+can then request those tiles and display their attribution and coverage.
+
 ### Optional NZ Quick Model
 
 Install the NZ preparation environment separately and set its interpreter

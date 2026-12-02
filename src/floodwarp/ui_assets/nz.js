@@ -169,14 +169,15 @@ async function delineateNZ() {
 async function prepareNZ() {
   try {
     await waitForNZTask('prepare');
-    review(await api('/nz/review', {}), true);
+    review(await api('/nz/review', {record_frames:byId('nz-record-frames').checked}), true);
     setNZMessage('Prepared inputs are ready for the shared model review.');
   } catch(error) { setNZMessage(error.message); }
 }
 async function openNZPreparation() {
   try {
     const result = await api('/nz/open-prepared', {directory:byId('nz-prepared').value,
-      output_parent:byId('nz-output').value, device:byId('nz-device').value});
+      output_parent:byId('nz-output').value, device:byId('nz-device').value,
+      record_frames:byId('nz-record-frames').checked});
     review(result, true);
     setNZMessage('Saved preparation opened for review.');
   } catch(error) { setNZMessage(error.message); }

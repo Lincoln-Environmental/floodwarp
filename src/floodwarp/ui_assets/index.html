@@ -35,6 +35,7 @@
 <button id="nz-prepare" class="primary" type="button" disabled>Prepare &amp; review</button>
 </div>
 <label for="nz-device">Compute device</label><select id="nz-device"><option value="auto">Automatic</option></select>
+<label><input id="nz-record-frames" type="checkbox"> Record depth frames for the 3D viewer</label>
 <details><summary>Open an existing NZ preparation</summary>
 <label for="nz-prepared">Prepared directory containing plan.json</label><div class="path"><input id="nz-prepared"><button type="button" data-browse="nz-prepared">Browse</button></div>
 <button id="nz-open-prepared" type="button">Review prepared model</button></details>
@@ -86,6 +87,7 @@
 </div><p class="hint">FREE opens interfaces to exterior-connected inactive cells and active raster edges. Enclosed NoData holes stay closed. No stage boundaries are inferred. Sparse execution, CFL, timestep and CUDA-graph defaults come from the supported solver.</p></details>
 <div class="actions"><button id="validate" type="submit">Validate &amp; review</button><span id="message" role="alert"></span></div>
 <input id="preset_manifest" name="preset_manifest" type="hidden">
+<label><input id="record_frames" name="record_frames" type="checkbox"> Record depth frames for the 3D viewer</label>
 </form>
 </fieldset>
 <section id="review" class="card" hidden><h2>Review model inputs</h2><p id="summary"></p>
@@ -102,7 +104,7 @@
 <p id="saved-message" role="status"></p>
 <div id="saved-map-panel" hidden><div class="map-controls"><label><input type="checkbox" id="saved-basemap"> OpenStreetMap</label><label for="saved-layer">Saved layer</label><select id="saved-layer"></select></div><div id="saved-map" class="local-map" aria-label="Completed run footprints and saved depth layers"></div></div>
 <div id="saved-details" hidden>
-<h3 id="saved-title"></h3><p id="saved-summary"></p>
+<h3 id="saved-title"></h3><p id="saved-summary"></p><button id="open-3d" type="button" hidden>Open 3D viewer</button>
 <div id="inundation-controls" class="map-controls" hidden><label for="saved-threshold">Inundation threshold (m)</label><input id="saved-threshold" type="number" min="0.001" step="any" value="0.10"><button id="saved-inundation" type="button">Show inundation</button><output id="saved-area"></output></div>
 <div class="grid"><div id="saved-hydrograph" hidden><h3>Aggregate outlet hydrograph</h3><svg id="outlet-chart" viewBox="0 0 500 240" role="img" aria-label="Boundary outflow and inflow in cubic metres per second"></svg><small>Outflow in blue · inflow in orange</small></div><div><h3>Water balance at final sample</h3><dl id="saved-water" class="data-list"></dl><h3>Runtime</h3><dl id="saved-runtime" class="data-list"></dl></div></div>
 <div id="saved-downloads" class="actions"></div>

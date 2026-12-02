@@ -27,6 +27,21 @@ if __name__ == "__main__":
     dataset = bootstrap_dataset(root=root)
     output.write_text(json.dumps(dataset, allow_nan=False), encoding="utf-8")
 """
+AERIAL_COMMAND = """
+import json
+from pathlib import Path
+import sys
+
+from floodwarp.nz_demo.aerial import viewer_aerial
+
+if __name__ == "__main__":
+    session = Path(sys.argv[1])
+    local_tiles = Path(sys.argv[2])
+    resolution = float(sys.argv[3])
+    target = session / "imagery-response.json"
+    result = viewer_aerial(output=session, root=local_tiles, resolution=resolution)
+    target.write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
+"""
 ACTIONS = ('snap', 'delineate', 'prepare')
 CONFIG_FIELDS = {field.name for field in fields(RunConfig)}
 DEMO_EXECUTION_FIELDS = (
@@ -102,6 +117,19 @@ class NZPreparation:
                 message = completed.stderr.strip().splitlines() or ['NZ catalogue failed']
                 raise ValueError(message[-1])
             return read_document(path=result_path)
+
+    def aerial(self, *, session, tiles, resolution):
+        if resolution not in (1.0, 5.0):
+            raise ValueError('Choose 1 m or 5 m for local aerial coverage')
+        if not (session / 'viewer/native/terrain.npz').is_file():
+            raise ValueError('This 3D view has no retained native terrain mask for imagery coverage')
+        completed = subprocess.run(args=[str(self.python), '-I', '-c', AERIAL_COMMAND,
+                                          str(session), str(tiles), str(resolution)],
+                                   cwd=session, capture_output=True, text=True, timeout=120)
+        if completed.returncode:
+            message = completed.stderr.strip().splitlines() or ['Local imagery preparation failed']
+            raise ValueError(message[-1])
+        return read_document(path=session / 'imagery-response.json')
 
     def start(self, *, request):
         if self.job and self.job['process'].poll() is None:
