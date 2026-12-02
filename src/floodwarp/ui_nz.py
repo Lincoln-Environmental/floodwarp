@@ -1,5 +1,6 @@
 """Subprocess bridge to an independently installed NZ preparation environment."""
 from dataclasses import fields
+import math
 import os
 from pathlib import Path
 import secrets
@@ -9,7 +10,7 @@ from threading import Thread
 import time
 
 from floodwarp.solver_defaults import DEFAULT_SOLVER_METHOD
-from floodwarp.ui_runner import RunConfig, file_identity, write_json
+from floodwarp.ui_runner import RunConfig, file_identity, output_targets, read_hyetograph, write_json
 from floodwarp.ui_saved import read_document
 
 
@@ -26,7 +27,81 @@ if __name__ == "__main__":
     root = sys.argv[1]
     output = Path(sys.argv[2])
     dataset = bootstrap_dataset(root=root)
+    if dataset.get("source_mode") == "national":
+        dataset["hydraulic_resolutions_m"] = [5, 10]
+    else:
+        from floodwarp.nz_demo.manifest import load_manifest
+
+        resolution = load_manifest(root=Path(root).expanduser().resolve())["resolution_m"]
+        dataset["hydraulic_resolutions_m"] = [resolution] if resolution in (5, 10) else []
     output.write_text(json.dumps(dataset, allow_nan=False), encoding="utf-8")
+"""
+# The supported NZ provider exports geographic inputs through its existing jobs.
+# Adapt its original UI defaults within this isolated process only.
+JOB_COMMAND = """
+import json
+from pathlib import Path
+import sys
+
+from floodwarp.nz_demo import domain, jobs, resources, timings, ui
+
+
+def configure_preparation(*, request):
+    prepare_selection = ui.prepare_selection
+    delineate_domain = domain.delineate_domain
+    preflight_grid = resources.preflight_grid
+    recession = request["recession_s"]
+    allocation = request["allocation"]
+
+    def prepare_with_recession(**options):
+        options["recession_s"] = recession
+        plan = prepare_selection(**options)
+        plan["execution_settings"] = {name: request[name] for name in (
+            "solver_method", "recession_s", "interval_s", "checkpoint_interval_s", "routing_resolution_m",
+            "model_resolution_m", "record_frames", "animation_interval_s",
+        ) if name in request}
+        return plan
+
+    def delineate_with_recession(**options):
+        if options.get("preview"):
+            options["event_duration_s"] += recession
+        return delineate_domain(**options)
+
+    def preflight_current_solver(**options):
+        options.update(benchmark=None, allow_conditional_estimate=False)
+        result = preflight_grid(**options)
+        # Preserve independent NZ native terrain and routing checks.
+        reasons = [reason for reason in result["rejection_reasons"]
+                   if reason.startswith(("Hydraulic terrain preparation:", "Native 1 m preparation budget"))]
+        required = allocation["bytes_per_cell"] * result["allocated_cells"] + allocation["reserve_bytes"]
+        if required > result["available_device_bytes"]:
+            reasons.append("Current solver allocation estimate exceeds available memory")
+        for name in ("memory", "solver_budget_bytes"):
+            result.pop(name, None)
+        result.update(estimated_vram_bytes=required, memory_basis=allocation["basis"],
+                      solver_method=request["solver_method"], runtime_note="No matching runtime measurement",
+                      rejection_reasons=reasons, accepted=not reasons)
+        return result
+
+    def no_retained_timing(*args, **kwargs):
+        return None
+
+    ui.prepare_selection = prepare_with_recession
+    domain.delineate_domain = delineate_with_recession
+    domain.preflight_grid = resources.preflight_grid = preflight_current_solver
+    timings.matched_timing = no_retained_timing
+
+
+def run_job(*, directory):
+    request = json.loads((directory / "request.json").read_text())
+    if request["action"] != "snap":
+        configure_preparation(request=request)
+    jobs.execute_job(directory=directory)
+
+
+if __name__ == "__main__":
+    directory = Path(sys.argv[1])
+    run_job(directory=directory)
 """
 AERIAL_COMMAND = """
 import json
@@ -45,6 +120,10 @@ if __name__ == "__main__":
 """
 ACTIONS = ('snap', 'delineate', 'prepare')
 CONFIG_FIELDS = {field.name for field in fields(RunConfig)}
+# Conservative construction/array allowances including face workspaces and
+# scheduling buffers. Hancock has separate FP64 predictor, slopes and fluxes.
+NZ_ALLOCATION_BYTES_PER_CELL = {'fv1': 512, 'fv1_hancock': 1024}
+NZ_BACKEND_RESERVE_BYTES = 256 * 1024**2
 DEMO_EXECUTION_FIELDS = (
     'numerical_profile', 'background_animation', 'fv1_execution_mode', 'fv1_compact_boundaries',
     'fv1_compact_parameters', 'fv1_dry_skipping', 'fv1_optimize_flux', 'fv1_packed_worklists',
@@ -72,7 +151,59 @@ def watch_selection(*, job, timeout):
         stop_job(job=job, message='The NZ stream search or delineation exceeded its time limit')
 
 
-def reviewed_plan(*, path, output_parent, device):
+def nz_execution_settings(*, request, defaults=None):
+    settings = dict(defaults or {})
+    settings.update({name: request[name] for name in (
+        'solver_method', 'recession_s', 'interval_s', 'checkpoint_interval_s', 'routing_resolution_m',
+        'record_frames', 'animation_interval_s',
+    ) if name in request})
+    method = settings.setdefault('solver_method', DEFAULT_SOLVER_METHOD)
+    if method not in NZ_ALLOCATION_BYTES_PER_CELL:
+        raise ValueError('Choose corrected FV1 or adaptive MUSCL–Hancock')
+    for name, label, zero_allowed in (
+        ('recession_s', 'Recession', True), ('interval_s', 'Diagnostic interval', False),
+        ('checkpoint_interval_s', 'Checkpoint interval', True), ('animation_interval_s', 'Animation interval', False),
+    ):
+        if name in settings and (name != 'animation_interval_s' or settings[name] is not None):
+            value = float(settings[name])
+            if not math.isfinite(value) or value < 0. or (not zero_allowed and value == 0.):
+                raise ValueError(f'{label} must be finite and {"non-negative" if zero_allowed else "positive"}')
+            settings[name] = value
+    return settings
+
+
+def nz_allocation(*, method):
+    return dict(bytes_per_cell=NZ_ALLOCATION_BYTES_PER_CELL[method], reserve_bytes=NZ_BACKEND_RESERVE_BYTES,
+                basis='Conservative current-solver array and workspace budget')
+
+
+def nz_review_context(*, context, prepared):
+    summary = prepared.summary
+    settings = context['nz_execution']
+    allocation = nz_allocation(method=summary['solver'])
+    requested_resolution = settings.pop('model_resolution_m', None)
+    if requested_resolution is not None and summary['cell_size_m'] != [requested_resolution] * 2:
+        raise ValueError('Prepared terrain resolution differs from the selected hydraulic grid')
+    rainfall = settings.get('rainfall_duration_s', float(prepared.times_s[-1]))
+    settings.update(hydraulic_cell_size_m=summary['cell_size_m'], solver_method=summary['solver'],
+                    rainfall_duration_s=rainfall, recession_s=summary['duration_s'] - rainfall,
+                    interval_s=summary['interval_s'], checkpoint_interval_s=summary['checkpoint_interval_s'],
+                    record_frames=summary['record_frames'], animation_interval_s=summary['animation_interval_s'])
+    cells = math.prod(summary['shape'])
+    context['resource_estimate'] = dict(
+        solver_method=summary['solver'], device=summary['device'], grid_shape=summary['shape'],
+        memory_bytes=cells * allocation['bytes_per_cell'] + allocation['reserve_bytes'],
+        memory_basis=allocation['basis'], runtime_s=None, runtime_note='No matching runtime measurement')
+    if summary['record_frames']:
+        frames = 1 + sum('animation' in products for _, products in output_targets(summary=summary))
+        # The viewer retains 17 + 9 terrain bytes and 5 + 8 depth bytes
+        # per grid cell before compression (display products and native arrays).
+        context['resource_estimate'].update(
+            animation_frames=frames, animation_uncompressed_array_bytes=cells * (26 + 13 * frames))
+    return context
+
+
+def reviewed_plan(*, path, output_parent, device, request=None):
     plan = read_document(path=path)
     if not plan or not plan.get('config') or not plan.get('model_hash'):
         raise ValueError('Choose a completed NZ preparation plan')
@@ -83,7 +214,18 @@ def reviewed_plan(*, path, output_parent, device):
         options.pop(name, None)
     if options.pop('culverts_json', ''):
         raise ValueError('This preparation contains optional NZ culverts. Prepare without culverts for this UI.')
-    options.update(output_parent=str(output_parent), solver_method=DEFAULT_SOLVER_METHOD, device=device)
+    settings = nz_execution_settings(request=request or {}, defaults=plan.get('execution_settings'))
+    options.update(output_parent=str(output_parent), solver_method=settings['solver_method'], device=device)
+    if 'recession_s' in settings:
+        times, _ = read_hyetograph(path=Path(options['rainfall_csv']), duration_s=math.inf,
+                                  units=options.get('rainfall_units', 'hours_mm_h'), end_behavior='finite_support')
+        settings['rainfall_duration_s'] = float(times[-1])
+        options['duration_s'] = settings['rainfall_duration_s'] + settings['recession_s']
+    for name in ('interval_s', 'checkpoint_interval_s', 'record_frames', 'animation_interval_s'):
+        if name in settings:
+            options[name] = settings[name]
+    if options.get('boundary_series_json') and settings['solver_method'] == 'fv1':
+        raise ValueError('Choose adaptive MUSCL–Hancock for NZ time-varying stage boundaries')
     unsupported = options.keys() - CONFIG_FIELDS
     if unsupported:
         raise ValueError('Unsupported NZ preparation options: ' + ', '.join(sorted(unsupported)))
@@ -94,6 +236,7 @@ def reviewed_plan(*, path, output_parent, device):
         'source_manifest', 'selection', 'input_fingerprint',
     ) if key in plan}
     context['preparation_source'] = file_identity(path=path)
+    context['nz_execution'] = settings
     return config, context
 
 
@@ -138,6 +281,13 @@ class NZPreparation:
         action = request['action']
         if action not in ACTIONS:
             raise ValueError('Choose a supported NZ preparation task')
+        settings = nz_execution_settings(request=request,
+            defaults=dict(recession_s=0., interval_s=300., checkpoint_interval_s=3600.))
+        if action != 'snap' and settings['solver_method'] == 'fv1' and request.get('coastal_boundary_mode') == 'time_series':
+            raise ValueError('Choose adaptive MUSCL–Hancock for NZ time-varying stage boundaries')
+        resolution = float(request.get('model_resolution_m', 10.))
+        if resolution not in (5., 10.):
+            raise ValueError('Choose a 5 m or 10 m hydraulic resolution')
         parent = Path(request['output_parent']).expanduser().resolve()
         root = Path(request['root']).expanduser().resolve()
         if not parent.is_dir() or not root.is_dir():
@@ -146,12 +296,14 @@ class NZPreparation:
         if not 10 <= timeout <= 600:
             raise ValueError('Stream search and delineation limit must be 10–600 seconds')
         directory = Path(tempfile.mkdtemp(prefix='nz-job-', dir=parent))
-        write_json(path=directory / 'request.json', value=dict(request, root=str(root), output_parent=str(parent)))
+        request = dict(request, root=str(root), output_parent=str(parent), model_resolution_m=resolution)
+        request.update(settings, allocation=nz_allocation(method=settings['solver_method']))
+        write_json(path=directory / 'request.json', value=request)
         status_path = directory / 'status.json'
         write_json(path=status_path, value=dict(state='running', message='Starting local NZ preparation'))
         environment = dict(os.environ, FLOODWARP_PREP_STATUS=str(status_path))
         with (directory / 'worker.log').open('wb') as stream:
-            process = subprocess.Popen(args=[str(self.python), '-I', '-m', 'floodwarp.nz_demo.jobs', str(directory)],
+            process = subprocess.Popen(args=[str(self.python), '-I', '-c', JOB_COMMAND, str(directory)],
                                        cwd=parent, env=environment, stdout=stream, stderr=subprocess.STDOUT)
         identifier = secrets.token_urlsafe(18)
         self.job = dict(id=identifier, process=process, directory=directory, action=action, started=time.monotonic(),

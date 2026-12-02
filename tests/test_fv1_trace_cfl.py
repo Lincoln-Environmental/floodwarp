@@ -1,12 +1,14 @@
 """Tighter FV1 CFL controls for reconstructed depths and source updates."""
 
+import json
+
 import numpy as np
 import pytest
 import warp as wp
 
 from floodwarp.full_swe_solver import FullSWESolver
 from floodwarp.inputs import terrain_from_array
-from floodwarp.model import create_model
+from floodwarp.model import advance, create_model, load_checkpoint, save_checkpoint
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param(
@@ -45,6 +47,39 @@ def test_closed_thin_film_transport_and_lake_balance(device, axis, method, optio
         else:
             np.testing.assert_array_equal(depth, initial.ravel())
             np.testing.assert_array_equal(solver.get_momentum(), np.zeros((2, *shape)))
+
+
+@pytest.mark.parametrize("method", ["fv1", "fv1_hancock"])
+def test_thin_film_checkpoint_requires_recorded_revision(tmp_path, method):
+    terrain = terrain_from_array(elevation=np.zeros((1, 3)), dx=1., dy=1.,
+                                 row_order="south_to_north", vertical_datum="local")
+    options = dict(terrain=terrain, solver_method=method, initial_depth=[[0., 0.00005, 0.]],
+                   dry_depth=0.0001, explicit_maximum_dt=1.)
+    model = create_model(**options)
+    path = tmp_path / "film.npz"
+    save_checkpoint(model=model, path=path)
+    replay = create_model(**options)
+    load_checkpoint(model=replay, path=path)
+    advance(model=replay, end_time=1.)
+    depth = replay.solver.get_water_depth().ravel()
+    assert depth[0] == pytest.approx(depth[2], rel=2e-14)
+    assert depth[0] > 0. and depth.min() >= 0.
+    assert depth.sum() == pytest.approx(0.00005, abs=1e-18)
+
+    with np.load(file=path, allow_pickle=False) as saved:
+        arrays = {name: saved[name] for name in saved.files}
+    for name, key in (("metadata", "configuration"), ("_direct_manifest", "identity")):
+        receipt = json.loads(str(arrays[name]))
+        config = receipt[key] if name == "metadata" else receipt[key]["numerical"]
+        assert config.pop("thin_film_flux_revision") == 2
+        arrays[name] = np.asarray(json.dumps(receipt))
+    historical = tmp_path / "unversioned.npz"
+    np.savez(file=historical, **arrays)
+    with pytest.raises(ValueError, match="thin-film flux revision"):
+        replay.solver.load_checkpoint(path=historical)
+    with pytest.raises(ValueError, match="thin-film flux revision"):
+        load_checkpoint(model=replay, path=historical)
+    assert replay.solver.time == 1.
 
 
 def test_trace_cfl_uses_undoubled_uniform_depth(tmp_path):

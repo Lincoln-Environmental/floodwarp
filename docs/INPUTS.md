@@ -85,6 +85,13 @@ Full-domain source/soil updates and CFL remain unchanged, including dry cells
 where rain infiltrates. Positive shallow water is retained exactly. Checkpoints
 are portable in both directions and reconstruct scheduling caches after restore.
 
+Full-SWE checkpoints record `thin_film_flux_revision=2` for the symmetric
+thin-film flux. Untagged checkpoints and checkpoints with a different revision
+are rejected on restart because their flux cannot be established from the
+saved state. Resume them with the producing FloodWarp version, or start a new
+run using the original inputs. Historical saved result files can still be
+opened for display.
+
 ### Experimental full shallow-water FV2
 
 Select `create_model(terrain=terrain, solver_method='fv2', limiter='mc', device='cuda:0')`.

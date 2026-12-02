@@ -48,8 +48,8 @@ ordinary UI files in `<output parent>/orton-bradley-ui-inputs`:
 
 The full event is **72 hours of simulated time**, not a quick installation
 check. Diagnostics default to 60 s and checkpoints to 3600 s, plus initial and
-final checkpoints. Checkpoints use the first diagnostic at/after their interval;
-zero means every diagnostic. This avoids writing a full checkpoint every minute
+final checkpoints. A positive checkpoint interval uses its own absolute output
+times, and zero means every diagnostic. This avoids writing a full checkpoint every minute
 in the full-domain example. Choose the small synthetic setup for a fast run.
 The full-domain demonstration is Orton Bradley; the historical `run_purau`
 installation crop and the actual Purau catchment remain different cases.
@@ -125,7 +125,7 @@ Linear integration within the supplied event is unchanged.
 The high-level API exposes the same explicit FV1 choice as
 `create_model(..., rainfall_end_behavior='finite_support')`. Its ordinary
 `require_coverage` default is unchanged. The non-default choice is recorded in
-checkpoint identity; existing default checkpoints remain readable and differing
+checkpoint identity; checkpoints with a matching numerical revision remain readable and differing
 forcing conventions cannot silently reinterpret an archive.
 
 ## OpenStreetMap and result overlays

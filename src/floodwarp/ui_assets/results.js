@@ -139,6 +139,9 @@ function savedNumber(value, unit) {
 }
 async function openSavedRun(directory, focus) {
   const sequence = ++savedOpenSequence;
+  const animation = byId('saved-animation');
+  animation.hidden = true;
+  animation.removeAttribute('src');
   try {
     const result = await api('/runs/open', {directory});
     if (sequence !== savedOpenSequence) return;
@@ -147,7 +150,8 @@ async function openSavedRun(directory, focus) {
     byId('saved-title').textContent = result.summary.name;
     byId('saved-summary').textContent = runDescription(result.summary);
     const terrainStatus = byId('saved-terrain-status');
-    terrainStatus.textContent = [result.terrain_issue, result.viewer_issue].filter(Boolean).join(' ');
+    const terrainNote = result.terrain_provenance === 'checksum_verified' ? 'Terrain identity verified by checksum.' : result.terrain_issue;
+    terrainStatus.textContent = [terrainNote, result.viewer_issue].filter(Boolean).join(' ');
     terrainStatus.hidden = !terrainStatus.textContent;
     byId('open-3d').hidden = !result.viewer_available;
     byId('saved-message').textContent = '';
@@ -189,9 +193,19 @@ async function openSavedRun(directory, focus) {
       downloads.append(link);
     }
     if (focus) byId('saved-title').scrollIntoView({block:'nearest'});
+    if (result.recorded_animation) {
+      const url = await savedViewerURL(result.id);
+      if (sequence !== savedOpenSequence) return;
+      animation.src = url;
+      animation.hidden = false;
+    }
   } catch(error) {
     if (sequence === savedOpenSequence) byId('saved-message').textContent = error.message;
   }
+}
+async function savedViewerURL(identifier) {
+  const result = await api('/viewer/open', {id:identifier});
+  return result.url + (result.local_nz_imagery ? '?nz-imagery=1' : '');
 }
 async function showInundation() {
   const run = savedRun;
@@ -209,11 +223,11 @@ async function showInundation() {
 }
 async function openSaved3D() {
   if (!savedRun) return;
+  const run = savedRun;
   const tab = window.open('about:blank', '_blank');
   if (tab) tab.opener = null;
   try {
-    const result = await api('/viewer/open', {id:savedRun.id});
-    const url = result.url + (result.local_nz_imagery ? '?nz-imagery=1' : '');
+    const url = await savedViewerURL(run.id);
     if (tab) tab.location = url;
     else window.location.assign(url);
   } catch(error) {

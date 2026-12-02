@@ -6,6 +6,7 @@ const element = (id) => document.getElementById(id);
 const state = { index: -1, request: 0, playing: false, frame: null, cache: new Map(), cacheLimit: 6, timer: null, ready: false };
 let manifest, renderer, scene, camera, controls, water, terrainCentres, waterCentres, depthAttribute;
 let canvasWidth = 1, canvasHeight = 1, modelBounds, terrainColourAttribute, baseTerrainColours, aerialTerrainColours;
+let terrainRiserCount = 0;
 let mapLayer;
 function nearestIndex(times,seconds){let best=0;for(let i=1;i<times.length;i++)if(Math.abs(times[i]-seconds)<Math.abs(times[best]-seconds))best=i;return best;}
 function frameAtTime(seconds){return nearestIndex(manifest.frames.map((frame)=>frame.time_s),seconds);}
@@ -93,6 +94,46 @@ function cellGeometry(dx, dy) {
   geometry.setIndex([0, 1, 2, 1, 3, 2]);
   return geometry;
 }
+function visitTerrainRisers(valid, nx, dx, dy, visit) {
+  for (let cell = 0; cell < valid.length; cell++) {
+    if (!valid[cell]) continue;
+    const first = cell * 3;
+    if (cell % nx < nx - 1 && valid[cell + 1] &&
+        terrainCentres[first + 1] !== terrainCentres[first + 4]) {
+      visit(first, first + 3, 0, dy / 2);
+    }
+    if (valid[cell + nx] && terrainCentres[first + 1] !== terrainCentres[first + nx * 3 + 1]) {
+      visit(first, first + nx * 3, dx / 2, 0);
+    }
+  }
+}
+function createTerrainRisers(valid, nx, dx, dy) {
+  let count = 0;
+  function countRiser() { count++; }
+  visitTerrainRisers(valid, nx, dx, dy, countRiser);
+  terrainRiserCount = count;
+  const positions = new Float32Array(terrainRiserCount * 12);
+  const indices = new Uint32Array(terrainRiserCount * 6);
+  let index = 0;
+  function writeRiser(first, second, offsetX, offsetZ) {
+    const x = (terrainCentres[first] + terrainCentres[second]) / 2;
+    const z = (terrainCentres[first + 2] + terrainCentres[second + 2]) / 2;
+    const low = Math.min(terrainCentres[first + 1], terrainCentres[second + 1]);
+    const high = Math.max(terrainCentres[first + 1], terrainCentres[second + 1]);
+    const vertex = index * 4;
+    positions.set([
+      x - offsetX, low, z - offsetZ, x + offsetX, low, z + offsetZ,
+      x - offsetX, high, z - offsetZ, x + offsetX, high, z + offsetZ,
+    ], index * 12);
+    indices.set([vertex, vertex + 1, vertex + 2, vertex + 1, vertex + 3, vertex + 2], index * 6);
+    index++;
+  }
+  visitTerrainRisers(valid, nx, dx, dy, writeRiser);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({color:0x596752, side:THREE.DoubleSide}));
+}
 function showWetCells(depth, wet) {
   let count = 0;
   const centres = waterCentres.array, depths = depthAttribute.array;
@@ -158,6 +199,7 @@ function setupScene(buffer) {
   const land = new THREE.Mesh(geometry, terrainMaterial);
   land.frustumCulled = false;
   scene.add(land);
+  scene.add(createTerrainRisers(valid, nx, dx, dy));
   const waterGeometry = cellGeometry(dx, dy);
   waterCentres = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage);
   depthAttribute = new THREE.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
@@ -328,11 +370,11 @@ async function playback() {
 function selectUserFrame(index) { pause(); selectFrame(index); }
 function bindChart(id) {
   const canvas = element(id);
-  const choose = (event) => {
+  function choose(event) {
     const rect = canvas.getBoundingClientRect();
     const fraction = (event.clientX - rect.left - chartPadding.left) / (rect.width - chartPadding.left - chartPadding.right);
-    selectUserFrame(fraction * (manifest.frames.length - 1));
-  };
+    selectUserFrame(frameAtTime(fraction * manifest.duration_s));
+  }
   canvas.addEventListener('pointerdown', (event) => { canvas.setPointerCapture(event.pointerId); choose(event); });
   canvas.addEventListener('pointermove', (event) => { if (canvas.hasPointerCapture(event.pointerId)) choose(event); });
   canvas.addEventListener('pointerup', (event) => { if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId); });
@@ -388,7 +430,10 @@ async function start() {
   manifest = await response.json();
   document.title=manifest.title+' · FloodWarp 3D';
   document.querySelector('.project-label').textContent=manifest.title;
-  document.querySelector('.scene-heading p').textContent=manifest.interpretation;
+  const terrainNote = manifest.terrain_provenance === 'checksum_verified' ?
+    'Terrain identity verified by checksum.' : manifest.terrain_warning;
+  document.querySelector('.scene-heading p').textContent =
+    [manifest.interpretation, terrainNote].filter(Boolean).join(' ');
   element('event-duration').textContent = formatClock(manifest.duration_s);
   element('hours').max=manifest.duration_s/3600;
   for(const id of ['hydrograph','hyetograph'])element(id).setAttribute('aria-valuemax',String(manifest.duration_s/3600));
@@ -422,6 +467,7 @@ function inspectViewer() {
   const cellArea = (footprint[3] - footprint[0]) * (footprint[2] - footprint[8]);
   return {ready:state.ready, index:state.index, time_s:state.frame?.time_s, backend:'webgl',
     wet_triangles:water.geometry.instanceCount * 2, wet_cells:water.geometry.instanceCount,
+    terrain_risers:terrainRiserCount,
     wet_area_m2:water.geometry.instanceCount * cellArea,
     cached_frames:state.cache.size, camera:camera.position.toArray(), target:controls.target.toArray(),
     rendered_frames:renderer.info.render.frame,

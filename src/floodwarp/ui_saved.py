@@ -183,7 +183,11 @@ def verified_raster_terrain(*, path, grid, identities, checksum=None, external=F
     return terrain
 
 
-def verified_saved_terrain(*, directory, record, grid):
+ARCHIVED_TERRAIN_WARNING = 'Archived terrain matches the saved grid and active mask. Its elevation identity could not be verified.'
+
+
+def saved_terrain(*, directory, record, grid):
+    """Return terrain and its content verification status."""
     resolved = record.get('resolved', {})
     match_grid(terrain=grid, shape=resolved.get('shape'), transform=resolved.get('transform'),
                crs=resolved.get('crs'), cell_size=resolved.get('cell_size_m'))
@@ -202,16 +206,20 @@ def verified_saved_terrain(*, directory, record, grid):
             pass
     identities = (identity, checkpoint_fields)
     errors = []
+    unverified_archive = None
     stored = directory / 'terrain.tif'
     if stored.is_file() and not stored.is_symlink():
         try:
-            return verified_raster_terrain(path=stored, grid=grid, identities=identities,
-                                           checksum=provenance.get('archive_sha256'))
+            terrain = verified_raster_terrain(path=stored, grid=grid, identities=identities,
+                                              checksum=provenance.get('archive_sha256'))
+            if provenance.get('archive_sha256') or any(item.get('bed') for item in identities):
+                return terrain, 'checksum_verified'
+            unverified_archive = terrain
         except (OSError, ValueError, RuntimeError) as error:
             errors.append(f'archived terrain: {error}')
     if checkpoint.is_file() and not checkpoint.is_symlink():
         try:
-            return verified_checkpoint_terrain(path=checkpoint, grid=grid, identity=identity)
+            return verified_checkpoint_terrain(path=checkpoint, grid=grid, identity=identity), 'checksum_verified'
         except (OSError, ValueError, KeyError, EOFError, BadZipFile) as error:
             errors.append(f'checkpoint terrain: {error}')
     source = resolved.get('inputs', record.get('inputs', {})).get('dem', {})
@@ -222,10 +230,13 @@ def verified_saved_terrain(*, directory, record, grid):
             path = directory / path
         if path.is_file():
             try:
-                return verified_raster_terrain(path=path, grid=grid, identities=identities,
-                                               checksum=source['sha256'], external=True)
+                terrain = verified_raster_terrain(path=path, grid=grid, identities=identities,
+                                                  checksum=source['sha256'], external=True)
+                return terrain, 'checksum_verified'
             except (OSError, ValueError, RuntimeError) as error:
                 errors.append(f'original DEM: {error}')
+    if unverified_archive is not None:
+        return unverified_archive, 'archived_unverified'
     if not errors:
         errors.append('no archived terrain, verified checkpoint bed or matching original DEM is available')
     raise ValueError('. '.join(errors))
@@ -307,13 +318,16 @@ def inspect_saved_run(*, directory):
     record = saved_record(directory=directory)
     terrain = grid = None
     terrain_issue = None
+    terrain_provenance = 'unavailable'
     final = directory / 'final_depth.tif'
     depth = final if final.is_file() else depth_product(directory=directory)
     try:
         if depth is None:
             raise ValueError('no saved depth grid is available to check the terrain')
         grid = depth_terrain(path=depth, config=record.get('config', {}))
-        terrain = verified_saved_terrain(directory=directory, record=record, grid=grid)
+        terrain, terrain_provenance = saved_terrain(directory=directory, record=record, grid=grid)
+        if terrain_provenance == 'archived_unverified':
+            terrain_issue = ARCHIVED_TERRAIN_WARNING
     except (OSError, ValueError, RuntimeError) as error:
         terrain_issue = f'2D terrain unavailable: {error}. Saved depth and diagnostics remain available.'
     viewer_issue = None
@@ -329,7 +343,8 @@ def inspect_saved_run(*, directory):
     return dict(
         summary=result_summary(directory=directory, status=status, record=record),
         maps=saved_maps(directory=directory, record=record, terrain=terrain),
-        terrain_issue=terrain_issue, viewer_issue=viewer_issue, viewer_available=viewer_available,
+        terrain_issue=terrain_issue, terrain_provenance=terrain_provenance,
+        viewer_issue=viewer_issue, viewer_available=viewer_available, recorded_animation=captured is not None,
         files=[name for name in PRODUCTS if (directory / name).is_file() and not (directory / name).is_symlink()],
         hydrograph=read_columns(path=directory / 'boundary_flow.csv', columns=(
             'time_s', 'aggregate_boundary_outflow_m3_s', 'aggregate_boundary_inflow_m3_s')),

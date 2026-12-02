@@ -149,6 +149,13 @@ def test_stage_review_matches_worker_series(chromium, tmp_path):
                    boundary_series_json=str(stage))
     with local_page(browser=chromium, directory=tmp_path, nz=True) as (page, server):
         set_nz_form(page=page, directory=plan)
+        page.locator('#nz-recession').fill(str(2 / 3600))
+        page.locator('#nz-open-prepared').click()
+        playwright.expect(page.locator('#nz-message')).to_contain_text('including recession')
+        playwright.expect(page.locator('#run')).to_be_disabled()
+        page.locator('#nz-recession').fill(str(1 / 3600))
+        page.locator('#nz-interval').fill('1')
+        page.locator('#nz-checkpoint').fill('0')
         with page.expect_response('**/nz/open-prepared') as response:
             page.locator('#nz-open-prepared').click()
         preview = response.value.json()
@@ -159,6 +166,7 @@ def test_stage_review_matches_worker_series(chromium, tmp_path):
         playwright.expect(page.locator('#stage-review')).to_contain_text(stage.name)
         assert preview['summary']['stage_range_m'] == [0, 2]
         assert preview['summary']['stage_series']['qx'] == [times, levels]
+        assert preview['preparation_context']['nz_execution']['recession_s'] == 1
         stages = [f['properties'] for f in preview['boundary_geojson']['features'] if f['properties']['closure'] == 'stage']
         assert {(f['axis'], f['stage_forcing']) for f in stages} == {('qx', 'time_varying'), ('qy', 'constant')}
         page.locator('#run').click()
@@ -168,6 +176,8 @@ def test_stage_review_matches_worker_series(chromium, tmp_path):
             worker = json.loads(str(archive['_direct_manifest']))['identity']['forcing']
         assert worker['stage_x'] == preview['summary']['stage_series']['qx']
         assert worker['stage_y'] is None
+        resolved = json.loads((output / 'run_config.json').read_text())['resolved']
+        assert resolved['prepared_signature'] == preview['summary']['prepared_signature']
 
 
 def test_webgl_renders_exact_wet_cell_footprints(chromium, tmp_path):
@@ -175,7 +185,7 @@ def test_webgl_renders_exact_wet_cell_footprints(chromium, tmp_path):
 
     output = tmp_path / 'controlled-water'
     output.mkdir()
-    bed = 0.01 * np.arange(25, dtype=float).reshape(5, 5)
+    bed = np.arange(25, dtype=float).reshape(5, 5)
     terrain = terrain_from_array(elevation=bed, dx=5, dy=5, row_order='south_to_north',
                                  vertical_datum='local', crs='EPSG:2193')
     terrain.metadata['transform'] = [5, 0, 1576400, 0, -5, 5165000, 0, 0, 1]
@@ -193,24 +203,22 @@ def test_webgl_renders_exact_wet_cell_footprints(chromium, tmp_path):
     with local_page(browser=chromium, directory=tmp_path) as (page, server):
         page.locator('#saved-directory').fill(str(output))
         page.locator('#saved-open').click()
-        with page.expect_popup() as popup:
-            page.locator('#open-3d').click()
-        viewer = popup.value
+        viewer = page.frame_locator('#saved-animation')
         errors = []
 
         def note_error(message):
             if message.type == 'error':
                 errors.append(message.text)
 
-        viewer.on('console', note_error)
+        page.on('console', note_error)
         playwright.expect(viewer.locator('html')).to_have_attribute('data-viewer-ready', 'true', timeout=20_000)
         for second, wet_cells in enumerate((5, 1, 9)):
             if second:
                 viewer.locator('#forward').click()
             playwright.expect(viewer.locator('#clock')).to_have_text(f'00:00:0{second}')
-            geometry = viewer.evaluate('function inspect() { return window.floodwarpViewer.inspect(); }')
+            geometry = viewer.locator('html').evaluate('function inspect() { return window.floodwarpViewer.inspect(); }')
             assert geometry['wet_cells'] == wet_cells
             assert geometry['wet_triangles'] == 2 * wet_cells
             assert geometry['wet_area_m2'] == 25 * wet_cells
+            assert geometry['terrain_risers'] == 40
         assert not errors
-        viewer.close()

@@ -6,6 +6,16 @@ DEFAULT_FULL_SWE_FLUX = "contact_hll"
 DEFAULT_HANCOCK_MANNING_PRECISION = "fp32_power"
 DEFAULT_FV1_BED_RECONSTRUCTION = "limited_linear"
 FV1_ENDPOINT_FLUXES = ("contact_hll", "legacy_hll", "low_froude_hll")
+THIN_FILM_FLUX_REVISION = 2
+
+
+def require_thin_film_flux_revision(*, recorded, expected):
+    """Reject restarts with an unrecorded or different thin-film flux."""
+    if recorded != expected:
+        raise ValueError(
+            f"Checkpoint thin-film flux revision {recorded!r} does not match {expected!r}. "
+            "Use the producing version to resume this checkpoint, or start a new run from the original inputs."
+        )
 
 
 def canonical_solver_method(*, method):

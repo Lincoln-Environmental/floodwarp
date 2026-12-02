@@ -18,7 +18,7 @@ from floodwarp.ui_runner import (RunConfig, available_devices, create_run_direct
     prepare_run, resolved_run_config, write_json)
 from floodwarp.ui_fields import boundary_template
 from floodwarp.ui_review import preparation_review
-from floodwarp.ui_nz import NZPreparation, reviewed_plan
+from floodwarp.ui_nz import NZPreparation, nz_review_context, reviewed_plan
 from floodwarp.ui_saved import PRODUCTS, SavedRuns, completed_runs, inundation_result, read_document, run_product
 from floodwarp.ui_animation import SavedViewers, viewer_resource
 from floodwarp.viewer_maps import viewer_map_coordinates
@@ -49,6 +49,8 @@ class LocalApplication:
 
     def validate_locked(self, *, config, context=None):
         prepared = prepare_run(config=config)
+        if context is not None and 'nz_execution' in context:
+            context = nz_review_context(context=context, prepared=prepared)
         result = preparation_review(prepared=prepared, context=context)
         result['review_id'] = secrets.token_urlsafe(18)
         self.template = boundary_template(terrain=prepared.terrain)
@@ -142,14 +144,18 @@ def entry_key(entry):
 
 
 class LocalHandler(BaseHTTPRequestHandler):
-    def respond(self, *, status=200, data, content_type='application/json', download=None):
+    def respond(self, *, status=200, data, content_type='application/json', download=None, viewer_document=False):
         body = json.dumps(data).encode() if content_type == 'application/json' else data
         self.send_response(code=status)
         self.send_header(keyword='Content-Type', value=content_type)
         self.send_header(keyword='Content-Length', value=str(len(body)))
         self.send_header(keyword='Cache-Control', value='no-store')
         self.send_header(keyword='X-Content-Type-Options', value='nosniff')
-        self.send_header(keyword='Content-Security-Policy', value="default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'")
+        ancestors = "'self'" if viewer_document else "'none'"
+        self.send_header(keyword='Content-Security-Policy',
+            value="default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; "
+                  "connect-src 'self' https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; "
+                  f"script-src 'self'; frame-ancestors {ancestors}")
         if download:
             self.send_header(keyword='Content-Disposition', value=f'attachment; filename="{download}"')
         self.end_headers()
@@ -188,7 +194,8 @@ class LocalHandler(BaseHTTPRequestHandler):
             if not resource.is_relative_to(assets.resolve()) or not resource.is_file():
                 raise ValueError('Unknown viewer asset')
             self.respond(data=resource.read_bytes(),
-                         content_type=mimetypes.guess_type(resource.name)[0] or 'application/octet-stream')
+                         content_type=mimetypes.guess_type(resource.name)[0] or 'application/octet-stream',
+                         viewer_document=resource.name == 'index.html')
 
     def check_local(self):
         expected = f'127.0.0.1:{self.server.server_port}'
@@ -306,9 +313,11 @@ class LocalHandler(BaseHTTPRequestHandler):
                     else:
                         path = Path(request['directory']).expanduser().resolve() / 'plan.json'
                         config, context = reviewed_plan(path=path,
-                            output_parent=Path(request['output_parent']).expanduser().resolve(), device=request['device'])
-                    result = app.validate_locked(config=replace(config, record_frames=request.get('record_frames', False)),
-                                                 context=context)
+                            output_parent=Path(request['output_parent']).expanduser().resolve(),
+                            device=request['device'], request=request)
+                    if 'record_frames' in request:
+                        config = replace(config, record_frames=request['record_frames'])
+                    result = app.validate_locked(config=config, context=context)
             else:
                 self.respond(status=404, data=dict(error='Not found'))
                 return

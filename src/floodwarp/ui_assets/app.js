@@ -7,6 +7,7 @@ function config() {
   const data = Object.fromEntries(new FormData(byId('run-form')));
   for (const name of numeric) data[name] = Number(data[name]);
   data.record_frames = byId('record_frames').checked;
+  data.animation_interval_s = data.record_frames && data.animation_interval_s ? Number(data.animation_interval_s) : null;
   return data;
 }
 async function api(path, data) {
@@ -26,6 +27,8 @@ function visibility() {
   byId('exponential-fields').hidden=infiltration!=='exponential';
   byId('infiltration-units-field').hidden=infiltration==='uniform';
   byId('boundary-file-field').hidden=byId('boundary').value!=='custom';
+  byId('animation-field').hidden = !byId('record_frames').checked;
+  byId('animation_interval_s').disabled = !byId('record_frames').checked;
 }
 function textNode(tag, text) { const node = document.createElement(tag); node.textContent = text; return node; }
 function chart(summary) {
@@ -112,15 +115,27 @@ function review(result, revision, focus=false, signature=null) {
   if (s.exponential_ranges) byId('summary').textContent += ' · f0 '+s.exponential_ranges.f0.map(formatMapValue).join('–')+' m/s · fd '+s.exponential_ranges.fd.map(formatMapValue).join('–')+' m · k '+s.exponential_ranges.conductivity.map(formatMapValue).join('–')+' m/s';
   const settings = s.numerical_defaults;
   const faces = result.boundary_geojson.counts;
+  const context = result.preparation_context;
+  const nz = context?.nz_execution;
+  const resources = context?.resource_estimate;
   fillDataList(byId('review-settings'), [
     ['Solver',s.solver], ['Limiter',s.limiter], ['Device',s.device], ['Execution',s.execution],
     ['CFL',settings.cfl], ['Dry depth',settings.dry_depth_m+' m'], ['Gravity',settings.gravity_m_s2+' m/s²'],
     ['Bed',settings.bed_reconstruction], ['Trace revision',settings.cfl_trace_revision],
-    ['3D capture',s.record_frames ? 'Initial state and each diagnostic sample' : null],
+    ['Thin-film flux revision',settings.thin_film_flux_revision],
+    ['Rainfall duration',nz ? formatRunDuration(nz.rainfall_duration_s) : null],
+    ['Recession',nz ? formatRunDuration(nz.recession_s) : null],
+    ['Routing DEM',nz?.routing_resolution_m ? nz.routing_resolution_m+' m' : null],
+    ['Diagnostic interval',s.interval_s+' s'],
+    ['Checkpoint interval',s.checkpoint_interval_s ? s.checkpoint_interval_s+' s' : 'Every diagnostic'],
+    ['Solver memory estimate',resources ? (resources.memory_bytes/1024**2).toFixed(0)+' MiB · '+resources.memory_basis : null],
+    ['Runtime',resources?.runtime_note],
+    ['3D capture',s.record_frames ? `Every ${s.animation_interval_s} s, including initial and final states` : null],
+    ['Animation arrays before compression',resources?.animation_frames ?
+      `${resources.animation_frames} frames · ${(resources.animation_uncompressed_array_bytes/1024**2).toFixed(1)} MiB` : null],
     ['Boundary faces',`${faces.closed} closed · ${faces.free} FREE · ${faces.stage} stage`],
     ['Stage time series',Object.keys(s.stage_series || {}).join(', ') || null]
   ]);
-  const context = result.preparation_context;
   byId('review-context').hidden = !context;
   byId('review-provenance').textContent = context ? JSON.stringify(context, null, 2) : '';
   chart(s); reviewStages(s, context); showTerrainMap(result);
@@ -256,7 +271,7 @@ async function init() {
     initializeResults(b.ordinary_defaults.output_parent);
     initializeNZ(b);
     byId('example').onclick=loadSmallExample; byId('orton').onclick=loadOrton;
-    for(const name of ['domain_mode','distribution','roughness_mode','infiltration_mode','boundary']) byId(name).onchange=visibility;
+    for(const name of ['domain_mode','distribution','roughness_mode','infiltration_mode','boundary','record_frames']) byId(name).onchange=visibility;
     byId('run-form').onsubmit=validate; byId('run').onclick=start;
     byId('orton_directory').addEventListener('input', invalidateManualReview);
     byId('run-form').addEventListener('input', invalidateManualReview);

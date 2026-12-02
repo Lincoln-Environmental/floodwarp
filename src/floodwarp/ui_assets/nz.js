@@ -5,23 +5,40 @@ let nzDomain = null, nzMarkers = null, nzDrawing = null, nzBusy = false, nzDelin
 let nzRevision = 0, nzJob = null;
 
 function updateNZControls() {
+  const supportedGrid = Boolean(byId('nz-model-resolution').value);
   byId('nz-draw').disabled = nzBusy || !nzDataset || Boolean(nzDrawing);
   byId('nz-finish').disabled = nzBusy || !nzDrawing || nzDrawing.length < 3;
   byId('nz-accept').disabled = nzBusy || !nzSelection?.point || nzAccepted || nzDataset?.source_mode === 'national';
-  byId('nz-delineate').disabled = nzBusy || !nzAccepted;
-  byId('nz-prepare').disabled = nzBusy || !nzDelineated;
+  byId('nz-delineate').disabled = nzBusy || !nzAccepted || !supportedGrid;
+  byId('nz-prepare').disabled = nzBusy || !nzDelineated || !supportedGrid;
   byId('nz-load').disabled = nzBusy;
   byId('nz-open-prepared').disabled = nzBusy;
 }
 function setNZMessage(message) {
   byId('nz-message').textContent = message;
 }
+function nzExecutionRequest() {
+  const record = byId('nz-record-frames').checked;
+  const animation = byId('nz-animation-interval');
+  const inputs = ['nz-recession', 'nz-interval', 'nz-checkpoint', 'nz-animation-interval'];
+  for (const id of inputs) {
+    if (!byId(id).reportValidity()) throw new Error('Enter valid NZ execution durations and intervals.');
+  }
+  return {
+    solver_method:byId('nz-solver').value,
+    recession_s:Number(byId('nz-recession').value) * 3600,
+    interval_s:Number(byId('nz-interval').value),
+    checkpoint_interval_s:Number(byId('nz-checkpoint').value),
+    record_frames:record,
+    animation_interval_s:record && animation.value ? Number(animation.value) : null
+  };
+}
 function currentNZRequest(action) {
   return {
     action, root:nzDataset.root, output_parent:byId('nz-output').value,
     device:byId('nz-device').value, assessment:nzSelection?.polygon ? 'property' : 'stream',
     scope:'hydraulic_aoi', storm_duration_h:Number(byId('nz-duration').value),
-    ari_years:Number(byId('nz-ari').value), model_resolution_m:10,
+    ari_years:Number(byId('nz-ari').value), model_resolution_m:Number(byId('nz-model-resolution').value),
     routing_resolution_m:Number(byId('nz-routing').value),
     snap_radius_m:Number(byId('nz-radius').value), stream_threshold_m2:Number(byId('nz-stream-area').value),
     soil_mode:byId('nz-soil').value, roughness_policy:byId('nz-roughness').value,
@@ -29,7 +46,7 @@ function currentNZRequest(action) {
     confirm_datum:byId('nz-datum').checked, coastal_boundary_mode:byId('nz-coast').value,
     coastal_level_m:Number(byId('nz-level').value), coastal_series_source:byId('nz-series').value,
     coastal_stage_datum:'NZVD2016',
-    ...nzSelection
+    ...((action === 'snap') ? {} : nzExecutionRequest()), ...nzSelection
   };
 }
 function changeNZInputs() {
@@ -96,13 +113,18 @@ async function loadNZDataset() {
     for (const value of Object.keys(nzDataset.storms)) ari.add(new Option(value, value));
     ari.value = result.event.ari_years;
     fillNZDurations();
+    const resolution = byId('nz-model-resolution');
+    for (const option of resolution.options) option.disabled = !result.hydraulic_resolutions_m.includes(Number(option.value));
+    const supported = result.hydraulic_resolutions_m;
+    resolution.value = supported.includes(10) ? '10' : String(supported[0] ?? '');
     byId('nz-routing').querySelector('[value="10"]').disabled = !result.routing_10m_available;
     byId('nz-routing').value = result.routing_10m_available ? '10' : '8';
     byId('nz-datum').checked = Boolean(result.datum_confirmed);
     byId('nz-soil').value = result.source_mode === 'national' ? 'covered_mean' : 'none';
     byId('nz-roughness').value = result.source_mode === 'national' ? 'fill' : 'error';
     byId('nz-map-note').textContent = result.qualification || '';
-    setNZMessage('Click a stream outlet on the offline map or draw an area.');
+    setNZMessage(supported.length ? 'Click a stream outlet on the offline map or draw an area.' :
+      'This dataset has no supported 5 m or 10 m hydraulic grid.');
   } catch(error) { if (revision === nzRevision) setNZMessage(error.message); }
   finally { nzBusy = false; updateNZControls(); }
 }
@@ -184,18 +206,18 @@ async function delineateNZ() {
     L.geoJSON(result.network, {style:{color:'#25799a', weight:2}, interactive:false}).addTo(nzDomain);
     nzDelineated = result.preflight?.accepted !== false;
     byId('nz-domain-summary').textContent = `${(result.contributing_area_m2/1e6).toFixed(3)} km² contributing · boundary types ${result.boundary_types.join(', ')}`;
-    setNZMessage(nzDelineated ? 'Choose the design storm, then prepare the model.' : 'The complete catchment exceeds the preparation budget.');
+    setNZMessage(nzDelineated ? 'Choose the design storm, then prepare the model.' :
+      result.preflight.rejection_reasons.join(' '));
   } catch(error) { if (revision === nzRevision) setNZMessage(error.message); }
   finally { updateNZControls(); }
 }
 async function prepareNZ() {
   const revision = nzRevision;
   const reviewTicket = beginReview('nz');
-  const recordFrames = byId('nz-record-frames').checked;
   try {
     const completed = await waitForNZTask('prepare', revision);
     if (!completed || revision !== nzRevision || !isCurrentReview(reviewTicket)) return;
-    const result = await api('/nz/review', {job_id:completed.job_id, record_frames:recordFrames});
+    const result = await api('/nz/review', {job_id:completed.job_id});
     if (revision !== nzRevision || !review(result, reviewTicket, true)) return;
     setNZMessage('Prepared inputs are ready for the shared model review.');
   } catch(error) { if (isCurrentReview(reviewTicket)) setNZMessage(error.message); }
@@ -205,8 +227,7 @@ async function openNZPreparation() {
   const reviewTicket = beginReview('nz');
   try {
     const result = await api('/nz/open-prepared', {directory:byId('nz-prepared').value,
-      output_parent:byId('nz-output').value, device:byId('nz-device').value,
-      record_frames:byId('nz-record-frames').checked});
+      output_parent:byId('nz-output').value, device:byId('nz-device').value, ...nzExecutionRequest()});
     if (revision !== nzRevision || !review(result, reviewTicket, true)) return;
     setNZMessage('Saved preparation opened for review.');
   } catch(error) { if (isCurrentReview(reviewTicket)) setNZMessage(error.message); }
@@ -236,6 +257,14 @@ function nzInputChanged(event) {
     return;
   }
   changeNZInputs();
+  if (event.target.id === 'nz-record-frames') {
+    byId('nz-animation-field').hidden = !event.target.checked;
+    byId('nz-animation-interval').disabled = !event.target.checked;
+  }
+  if (['nz-model-resolution', 'nz-solver', 'nz-recession', 'nz-device'].includes(event.target.id)) {
+    invalidateNZDomain();
+    updateNZControls();
+  }
   if (['nz-routing', 'nz-radius', 'nz-stream-area'].includes(event.target.id)) {
     invalidateNZDomain();
     nzSelection = null; nzAccepted = false;
@@ -248,6 +277,7 @@ function initializeNZ(bootstrap) {
   if (!bootstrap.nz_available) return;
   byId('nz-nav').hidden = false; byId('nz-quick').hidden = false;
   byId('nz-output').value = bootstrap.ordinary_defaults.output_parent;
+  byId('nz-animation-interval').disabled = !byId('nz-record-frames').checked;
   for (const device of bootstrap.devices) byId('nz-device').add(new Option(device, device));
   byId('nz-load').onclick = loadNZDataset;
   byId('nz-draw').onclick = drawNZArea;

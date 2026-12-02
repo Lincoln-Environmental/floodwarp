@@ -1,12 +1,13 @@
 """Save opt-in instantaneous depth frames or create a read-only final-state view."""
 from pathlib import Path
-import shutil
 import tempfile
 from threading import Lock
 
 import numpy as np
 
-from floodwarp.ui_saved import depth_terrain, result_summary, saved_record, saved_status, verified_capture, verified_saved_terrain
+from floodwarp.ui_saved import (
+    ARCHIVED_TERRAIN_WARNING, depth_terrain, result_summary, saved_record, saved_status, saved_terrain, verified_capture,
+)
 from floodwarp.viewer_data import terrain_payload, depth_payload, write_binary, relative_record
 
 
@@ -14,7 +15,7 @@ VIEWER_WET_THRESHOLD_M = 0.001
 
 
 class AnimationRecorder:
-    def __init__(self, *, root, terrain, duration_s, title, solver=None, snapshot=False):
+    def __init__(self, *, root, terrain, duration_s, title, solver=None, snapshot=False, interval_s=None):
         from pyproj import CRS
 
         self.root = root
@@ -35,6 +36,7 @@ class AnimationRecorder:
         active_dem = terrain.elevation[self.active]
         self.manifest = dict(
             schema=1, title=title, solver_method=solver, duration_s=float(duration_s),
+            animation_interval_s=interval_s,
             grid=grid, terrain=record, elevation_range_m=[float(active_dem.min()), float(active_dem.max())],
             maximum_display_dem_error_m=error, array_row_order='south_to_north',
             crs=CRS.from_user_input(crs).to_string() if crs else None,
@@ -93,11 +95,14 @@ class AnimationRecorder:
 def final_snapshot(*, directory, root, record, status, final):
     if final is None:
         raise ValueError('Saved final depth is unavailable for a 3D snapshot')
-    terrain = verified_saved_terrain(directory=directory, record=record, grid=final)
+    terrain, provenance = saved_terrain(directory=directory, record=record, grid=final)
     summary = result_summary(directory=directory, status=status, record=record)
     seconds = float(summary['duration_s'] or 0.0)
     recorder = AnimationRecorder(root=root, terrain=terrain, duration_s=seconds, title=directory.name,
                                  solver=summary['solver_method'], snapshot=True)
+    recorder.manifest['terrain_provenance'] = provenance
+    if provenance == 'archived_unverified':
+        recorder.manifest['terrain_warning'] = ARCHIVED_TERRAIN_WARNING
     recorder.append(seconds=seconds, depth=final.elevation)
     return recorder.publish()
 
@@ -120,7 +125,6 @@ class SavedViewers:
             temporary = Path(self.workspace.name) / identifier
             source = directory / 'viewer'
             scratch = temporary / 'viewer'
-            captured = source / 'data/manifest.json'
             final_path = directory / 'final_depth.tif'
             final = depth_terrain(path=final_path, config=record.get('config', {})) if final_path.is_file() else None
             try:
@@ -129,7 +133,10 @@ class SavedViewers:
                 manifest = None
             if manifest is not None:
                 (scratch / 'data').mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src=captured, dst=scratch / 'data/manifest.json')
+                from floodwarp.ui_runner import write_json
+
+                manifest['terrain_provenance'] = 'checksum_verified'
+                write_json(path=scratch / 'data/manifest.json', value=manifest)
                 native = source / 'native/terrain.npz'
                 if native.is_file():
                     (scratch / 'native').mkdir()
