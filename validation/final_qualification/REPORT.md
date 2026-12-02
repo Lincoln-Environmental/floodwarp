@@ -3,7 +3,9 @@
 Measurements use the prepared Purau and Orton Bradley inputs on an RTX 4070
 Ti SUPER with driver 595.99.02, Python 3.14.7 and Warp 1.17.0. Warmed
 load-through-result timing includes model construction, graph capture, accepted
-steps, five-minute hydrograph samples and final field and ledger retrieval.
+steps, hydrograph sampling and final field and ledger retrieval. The matched
+Purau runs use 15-minute samples and the Orton Bradley runs use five-minute
+samples.
 Each timing is a single complete event. The mapped physical inputs and the
 CFL coefficient are fixed within each matched comparison.
 
@@ -11,7 +13,7 @@ CFL coefficient are fixed within each matched comparison.
 
 New limited-linear FV1 uses the source-aware trace envelope with dry-side
 HLL fan speeds. For wet left and dry right, the outward fan reaches
-(u+2sqrt{gh}). At a left dry front it reaches (u-2sqrt{gh}).
+`u + 2√(gh)`. At a left dry front it reaches `u − 2√(gh)`.
 The reduction bounds post-source depths through the current rain interval,
 then encloses the positivity-limited traces. The hydrostatic cut can remove
 up to the adjacent centre-bed step because both limited bed traces move
@@ -57,7 +59,29 @@ at 10, 50 and 100 mm. The largest change in a single cell was 47 mm.
 Both used about 102 MiB of Warp pool memory. The wet-face-only control
 took 445.8 s for 724,027 steps. Adding the predictor reduced time by
 5.0% against that control and by 2.8% against the factory FP64-face path.
-[Wet-face control](orton10_wet_faces_dense.json) · [Wet-face versus combined fields](orton10_wet_faces_comparison.json) [FP64-face control](orton10_hancock_dense.json) · [Combined candidate](orton10_combined_dense.json) · [Direct comparison](orton10_combined_comparison.json)
+[Wet-face control](orton10_wet_faces_dense.json) · [Wet-face versus combined fields](orton10_wet_faces_comparison.json) · [FP64-face control](orton10_hancock_dense.json) · [Combined candidate](orton10_combined_dense.json) · [Direct comparison](orton10_combined_comparison.json)
+
+The 10 m Orton grid aggregates the prepared 5 m terrain and covers 237,164
+raster cells and 140,417 active cells.
+All four 72-hour runs peaked in the interval ending at 24 h 25 min.
+The 10 m FV1 timing predates the uphill-sill condition, whose effects
+were measured at 20 m and in the final Purau replay.
+
+| 10 m Orton method | Seconds / accepted steps | Peak (m³/s) | Outlet volume (m³) | Final storage (m³) | Extent at 10 / 50 / 100 mm (km²) |
+|---|---:|---:|---:|---:|---:|
+| Corrected FV1, initial dry-fan trial | 422.4 / 947,243 | 173.947 | 1,654,719 | 18,861 | 3.455 / 0.926 / 0.643 |
+| Hancock FP64 faces | 435.4 / 724,047 | 174.347 | 1,656,905 | 18,869 | 2.935 / 0.897 / 0.630 |
+| Hancock FP32 wet faces | 445.8 / 724,027 | 174.375 | 1,656,889 | 18,869 | 2.935 / 0.897 / 0.630 |
+| Hancock combined | 423.5 / 723,971 | 174.352 | 1,656,883 | 18,869 | 2.934 / 0.897 / 0.630 |
+
+The 10 m FV1 result used about 62.6 MiB of Warp pool memory. The
+three dense Hancock versions used about 101.6 MiB each. Water balance
+residuals were below 1.3 × 10⁻⁸ m³. The active-cell median and 95th
+percentile event maximum depths were 5.4 and 84.3 mm for FV1, and
+4.3 and 80.2 mm for combined Hancock. The native 5 m Orton archive
+supplies older FV1 and LI controls. The new complete-event comparison
+covers 10 m Orton and native 5 m Purau.
+[10 m FV1 receipt](orton10_fv1_sparse.json) · [Native 5 m Orton archive](../../examples/orton_bradley/COMPARISON.md)
 
 The 70 min 26 s initial Purau diagnostic used the prepared 5 m terrain with
 zero infiltration and 87 stage faces mapped from an archived line. It
@@ -93,13 +117,14 @@ of Warp pool memory. The runtime was 62% above the earlier archival
 wall measurement. Relative to the archive, outlet NRMSE was 1.14%, the
 peak rose from 69.42 to 69.68 m³/s and moved one 15-minute bin earlier,
 and total discharge increased by 0.028%. Final water storage was
-12,208 m³ versus 12,150 m³, with a residual of (3.26\times10^{-8}) m³.
+12,208 m³ versus 12,150 m³, with a residual of 3.26 × 10⁻⁸ m³.
 
-| 72-hour Purau result | Peak (m³/s) | Cumulative outlet flow (m³) | Maximum extent at 10 / 50 / 100 mm (km²) |
-|---|---:|---:|---:|
-| Archived constant-bed FV1 | 69.42 | 2,584,041 | 1.512 / 0.534 / 0.369 |
-| Corrected FV1 | 69.68 | 2,584,759 | 1.032 / 0.433 / 0.321 |
-| Hancock with FP32 wet faces | 69.61 | 2,585,324 | 0.988 / 0.424 / 0.313 |
+| 72-hour Purau result | Wall time / accepted steps | Peak (m³/s) | Outlet volume (m³) | Final storage (m³) | Extent at 10 / 50 / 100 mm (km²) |
+|---|---:|---:|---:|---:|---:|
+| Archived constant-bed FV1 | 26:35 / 1,267,494 | 69.42 | 2,584,041 | 12,150 | 1.512 / 0.534 / 0.369 |
+| Corrected FV1 | 43:06 / 1,356,760 | 69.68 | 2,584,759 | 12,208 | 1.032 / 0.433 / 0.321 |
+| Hancock with FP32 wet faces | 1:04:44 / 1,499,484 | 69.61 | 2,585,324 | 12,187 | 0.988 / 0.424 / 0.313 |
+| Hancock combined | 1:02:02 / 1,499,477 | 69.62 | 2,585,323 | 12,187 | 0.988 / 0.424 / 0.313 |
 
 In the matched Purau comparison, maximum-depth IoU was 0.580, 0.763
 and 0.816. Maximum-depth RMSE was 15.2 mm across the active domain and
@@ -119,6 +144,29 @@ mask. The largest point difference was 0.40 m. At the common outlet-peak
 snapshot the 95th-percentile speed in channel cells wet to at least
 100 mm in both runs was 4.50 m/s in FV1 and 4.64 m/s in Hancock.
 [Wet-face event](purau5_matched_wet_faces_dense.json) · [Matched formulation comparison](purau5_fv1_vs_hancock.json)
+
+The combined predictor saved 161.3 s (4.2%) against wet-face Hancock,
+with seven fewer accepted steps and the same 430 MiB peak Warp pool use.
+The two Hancock hydrographs differed by 0.0036% NRMSE and peaked at
+25 h 15 min. Event maximum-depth RMSE was 0.34 mm over active cells and
+4.2 mm in the channel mask, with 19, 8 and 9 threshold crossings at
+10, 50 and 100 mm. Three active cells differed by more than 50 mm. The
+largest difference, at south-first row 776, column 331 in the channel
+mask, was 189 mm (0.312 m with wet-face and 0.500 m with combined).
+The adjusted arithmetic can matter to pointwise hazard estimates even
+when the footprint and hydrograph agree. Its residual was 4.99 × 10⁻⁷ m³,
+approximately 10⁻¹³ of rainfall volume. All three current Purau runs
+completed with finite, nonnegative depths.
+
+Compared with corrected FV1, combined Hancock had 0.314% hydrograph
+NRMSE and 0.902, 0.948 and 0.944 extent IoU. The active-cell median and
+95th percentile event maximum depths were 1.58 and 13.69 mm for FV1,
+and 1.25 and 12.97 mm for combined Hancock. The largest formulation
+difference was 0.400 m in the channel mask. Against archived constant-bed
+FV1, corrected FV1 was closer in the outlet hydrograph and maximum-depth
+field. The archive is a same-grid formulation control with unknown local
+error relative to a finer solution.
+[Combined event](purau5_matched_combined_dense.json) · [Wet faces versus combined](purau5_matched_wet_faces_dense_vs_combined.json) · [Corrected FV1 versus combined](purau5_matched_fv1_sparse_vs_combined.json) · [Combined versus archive](purau5_matched_combined_dense_vs_reference.json)
 
 ## Interpreting the Orton Bradley inundation differences
 
@@ -192,9 +240,10 @@ Keep limited-linear bed reconstruction with the dry-fan trace envelope for
 new FV1. Historical constant beds, doubled depth and endpoint-only traces
 remain selectable for checkpoint replay. Keep adaptive Hancock with
 FP32 Manning depth power, FP64 faces and FP64 predictor as the general
-factory settings. The combined predictor is an opt-in where a matched
-complete-event comparison shows a worthwhile saving and acceptable
-local depth differences.
+factory settings. Retain the combined predictor as an opt-in. Its
+complete-event saving against wet-face Hancock was 4.2% in Purau and
+5.0% in Orton Bradley. Use it where the local depth differences fit the
+application's error limits. Retain explicit wet-face and fully FP64 options.
 
 Keep CUDA graphs enabled where supported. Use dense Hancock for broad wet or
 uniformly forced terrain and tiles for spatially concentrated active areas.
@@ -215,7 +264,7 @@ measurable reduction on the actual deployment workload.
 
 The pinned Python 3.14 CPU and CUDA suite passed with **2,045 passed** and
 60 skipped. The separate packaged 200 m installation crop completed with
-FV1 and LI at approximately (10^{-15}) and (10^{-12}) m³ residuals.
+FV1 and LI at approximately 10⁻¹⁵ and 10⁻¹² m³ residuals.
 Its historical Purau filename refers to Orton Bradley Park.
 
 The prepared elevation sources retain their original CC BY 4.0 data credits.
