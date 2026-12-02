@@ -1,0 +1,87 @@
+{
+  "provenance": {
+    "source": "../Overlander/.external/actual_purau_fv1/run_20261101T011449_568400Z/physical_inputs.npz",
+    "sha256": "db8da49a6f97f52890439336b36b9864b75f9dff9a6fbff0e86f1fb531a2cd51",
+    "source_commit": "a44e84826fe79f6ff625aace45d044f9d214bf22",
+    "model_hash": "sha256:f66f553bd8be47d35b66c590bd166f08c3962ac9723e9dae746e0a29dfbfed31",
+    "bounds": [
+      1578575.0,
+      5161830.0,
+      1582405.0,
+      5168380.0
+    ],
+    "stage_faces": 89,
+    "stage_m": 0.0,
+    "rainfall_depth_m": 0.3036184997558443,
+    "expected_event_rain_m3": 5011056.348295344
+  },
+  "method": "wet_faces",
+  "execution": "dense",
+  "cuda_graph": true,
+  "device": "NVIDIA GeForce RTX 4070 Ti SUPER",
+  "end_s": 259200,
+  "sample_s": 900,
+  "loading_s": 0.10430862702196464,
+  "hydraulic_s": 3882.511842251144,
+  "runtime_s": 3883.649942735996,
+  "configuration": {
+    "solver_method": "fv1_hancock",
+    "nx": 766,
+    "ny": 1310,
+    "dx": 5.0,
+    "dy": 5.0,
+    "gravity": 9.80665,
+    "dry_depth": 0.0001,
+    "cfl": 0.4,
+    "maximum_dt": 1.0,
+    "minimum_dt": 0.0,
+    "stage_boundary_momentum": "velocity_extrapolation",
+    "flux_scheme": "contact_hll",
+    "method": "fv1_hancock",
+    "limiter": "adaptive",
+    "reconstruction": "muscl_ordered_bed_velocity_v2",
+    "integration": "unsplit_hancock_strang_drag",
+    "stage_forcing": {
+      "x": null,
+      "y": null
+    },
+    "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
+    "free_boundary_reconstruction": "one_sided",
+    "manning_precision": "fp32_power",
+    "flux_precision": "fp32_wet"
+  },
+  "precision": {
+    "state_storage": "float64",
+    "arithmetic": "mixed",
+    "manning_depth_power": "float32",
+    "face_flux": "fp32_wet",
+    "predictor": "fp64"
+  },
+  "steps": 1499484,
+  "active_cells": 660178,
+  "raster_cells": 1003460,
+  "peak_pool_bytes": 450737936,
+  "live_pool_bytes": 450737920,
+  "peak_net_m3_s": 69.60682024709027,
+  "peak_interval_end_s": 90900.0,
+  "ledger": {
+    "rain": 5011056.348295442,
+    "infiltration": 2413545.870542314,
+    "boundary_inflow": 0.0,
+    "boundary_outflow": 2585323.5642087273,
+    "storage": 12186.91354441905,
+    "residual": -1.845546648837626e-08
+  },
+  "max_depth_quantiles_m": [
+    0.0012494011314245954,
+    0.0055112555892486885,
+    0.012970768738573531,
+    0.2983038652445579,
+    3.505162612820969
+  ],
+  "extent_m2": [
+    988075.0,
+    424325.0,
+    313275.0
+  ]
+}

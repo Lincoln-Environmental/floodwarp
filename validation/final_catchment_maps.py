@@ -181,7 +181,7 @@ def compare_runs(*, directory, case, left_run, right_run, thresholds, reference_
     :param reference_channel: Optional aligned native channel-mask GeoTIFF.
     """
     with np.load(directory / f"{case}_inputs.npz") as inputs:
-        active = inputs["active"]
+        active = inputs["active"].astype(bool)
         dx = json.loads(inputs["settings"].item())["dx"]
     with np.load(directory / f"{left_run}.npz") as fa, np.load(directory / f"{right_run}.npz") as fb:
         ab = fa["maximum"], fb["maximum"]
@@ -221,7 +221,7 @@ def channel_support(*, path, active, dx):
     if ny * factor - native.shape[0] not in range(factor) or nx * factor - native.shape[1] not in range(factor):
         raise ValueError("Channel raster has a different footprint")
     padded = np.pad(native, ((0, ny * factor - native.shape[0]), (0, nx * factor - native.shape[1])))
-    return active & padded.reshape(ny, factor, nx, factor).any(axis=(1, 3))
+    return np.asarray(active, dtype=bool) & padded.reshape(ny, factor, nx, factor).any(axis=(1, 3))
 
 
 def compare_fields(*, left_max, right_max, left, right, left_peak, right_peak, qa, qb,

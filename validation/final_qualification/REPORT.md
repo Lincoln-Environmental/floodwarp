@@ -99,6 +99,7 @@ and total discharge increased by 0.028%. Final water storage was
 |---|---:|---:|---:|
 | Archived constant-bed FV1 | 69.42 | 2,584,041 | 1.512 / 0.534 / 0.369 |
 | Corrected FV1 | 69.68 | 2,584,759 | 1.032 / 0.433 / 0.321 |
+| Hancock with FP32 wet faces | 69.61 | 2,585,324 | 0.988 / 0.424 / 0.313 |
 
 In the matched Purau comparison, maximum-depth IoU was 0.580, 0.763
 and 0.816. Maximum-depth RMSE was 15.2 mm across the active domain and
@@ -108,6 +109,16 @@ during the event. The archival reference establishes a formulation
 comparison at 5 m. A finer independent Purau solution under the same
 forcing and boundaries would be needed to rank local map accuracy.
 [Archived setup and result](purau_archived_reference.json) · [Corrected FV1](purau5_matched_fv1_sparse.json) · [Field comparison](purau5_matched_fv1_comparison.json)
+
+The dense wet-face Hancock run took 1 h 04 min 44 s for 1,499,484
+steps and about 430 MiB of Warp pool memory. It agreed with corrected FV1
+to 0.31% outlet NRMSE and peaked in the same bin. The maximum-extent IoUs
+were 0.902, 0.948 and 0.944 at 10, 50 and 100 mm. Event maximum-depth
+RMSE was 5.4 mm across the domain and 54 mm inside the prepared channel
+mask. The largest point difference was 0.40 m. At the common outlet-peak
+snapshot the 95th-percentile speed in channel cells wet to at least
+100 mm in both runs was 4.50 m/s in FV1 and 4.64 m/s in Hancock.
+[Wet-face event](purau5_matched_wet_faces_dense.json) · [Matched formulation comparison](purau5_fv1_vs_hancock.json)
 
 ## Interpreting the Orton Bradley inundation differences
 
