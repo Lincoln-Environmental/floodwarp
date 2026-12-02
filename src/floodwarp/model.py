@@ -8,7 +8,9 @@ from pathlib import Path
 
 import numpy as np
 
-from floodwarp.solver_defaults import DEFAULT_SOLVER_METHOD, canonical_solver_method, saved_solver_options
+from floodwarp.solver_defaults import (
+    DEFAULT_SOLVER_METHOD, canonical_solver_method, require_thin_film_flux_revision, saved_solver_options,
+)
 from floodwarp import FullSWESolver, create_overland_solver
 from floodwarp.inputs import Terrain, boundary_faces, field_array, validate_boundaries
 from floodwarp.rainfall import Hyetograph
@@ -232,9 +234,13 @@ def validate_checkpoint_archive(*, path, identity):
         if '_direct_manifest' not in saved.files:
             return False
         manifest=json.loads(str(saved['_direct_manifest']))
+        current = identity.get('numerical', {})
+        previous = manifest['identity'].get('numerical', {})
+        method = previous.get('solver_method', 'li' if 'validation_profile' in previous else 'fv1')
+        expected = current.get('thin_film_flux_revision')
+        if expected is not None and method == current.get('solver_method', 'fv1'):
+            require_thin_film_flux_revision(recorded=previous.get('thin_film_flux_revision'), expected=expected)
         if manifest['identity']!=identity or set(saved.files)!=(set(manifest['sha256']) | {'_direct_manifest'}):
-            previous = manifest['identity'].get('numerical', {})
-            method = previous.get('solver_method', 'li' if 'validation_profile' in previous else 'fv1')
             raise ValueError(f"Checkpoint provenance or direct inputs do not match. "
                              f"Restore with solver_method={method!r} and the recorded numerical and physical inputs.")
         for name,digest in manifest['sha256'].items():

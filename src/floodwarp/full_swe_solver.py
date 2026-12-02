@@ -16,7 +16,8 @@ import warp as wp
 
 from floodwarp import full_swe_kernels as kernels
 from floodwarp.solver_defaults import (
-    DEFAULT_FULL_SWE_FLUX, FV1_ENDPOINT_FLUXES, full_swe_precision, fv1_cfl_options,
+    DEFAULT_FULL_SWE_FLUX, FV1_ENDPOINT_FLUXES, THIN_FILM_FLUX_REVISION,
+    full_swe_precision, fv1_cfl_options, require_thin_film_flux_revision,
 )
 
 
@@ -41,7 +42,7 @@ class FullSWESolver:
         are rejected because their external momentum is unspecified.
 
         contact_hll retains endpoint HLL mass/normal fluxes and upwinds the
-        transverse velocity. legacy_hll is exact historical compatibility;
+        transverse velocity. legacy_hll selects the historical contact treatment;
         star_hll and star_contact_hll are explicit diagnostic alternatives.
         roe and hllc are experimental fluxes with a conservative HLL fallback.
 
@@ -487,7 +488,8 @@ class FullSWESolver:
     def _configuration(self):
         configuration = dict(nx=self.nx, ny=self.ny, dx=self.dx, dy=self.dy, gravity=self.gravity,
                     dry_depth=self.dry_depth, cfl=self.cfl, maximum_dt=self.maximum_dt, minimum_dt=self.minimum_dt,
-                    stage_boundary_momentum=self.stage_boundary_momentum,flux_scheme=self.flux_scheme)
+                    stage_boundary_momentum=self.stage_boundary_momentum,flux_scheme=self.flux_scheme,
+                    thin_film_flux_revision=THIN_FILM_FLUX_REVISION)
         if self._linear_bed:
             configuration["bed_reconstruction"] = self.bed_reconstruction
         if self._source_depths is not None:
@@ -527,6 +529,8 @@ class FullSWESolver:
         if 'numerical_method' in state and state['numerical_method'] != self._checkpoint_method():
             raise ValueError('Checkpoint configuration mismatch. Select the recorded method, limiter and flux.')
         recorded=dict(state['configuration'])
+        require_thin_film_flux_revision(recorded=recorded.get("thin_film_flux_revision"),
+                                        expected=THIN_FILM_FLUX_REVISION)
         # Before this option existed there was exactly one FV1 ghost law.
         # Its absence identifies legacy discharge extrapolation, never the new law.
         recorded.setdefault('stage_boundary_momentum','discharge_extrapolation')
