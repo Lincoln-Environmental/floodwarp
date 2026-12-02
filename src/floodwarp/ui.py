@@ -1,10 +1,10 @@
 """Single-user localhost interface. Launch with python -m floodwarp.ui."""
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import base64
 import importlib.util
 import json
 import mimetypes
+import os
 from pathlib import Path
 import secrets
 import shutil
@@ -15,14 +15,16 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from floodwarp.ui_runner import (RunConfig, available_devices, create_run_directory,
-    prepare_run, resolved_run_config, terrain_preview, write_json)
+    prepare_run, resolved_run_config, write_json)
 from floodwarp.ui_fields import boundary_template
-from floodwarp.ui_maps import map_overlay, boundary_features
+from floodwarp.ui_review import preparation_review
+from floodwarp.ui_nz import NZPreparation, reviewed_plan
+from floodwarp.ui_saved import PRODUCTS, SavedRuns, completed_runs, inundation_result, run_product
 from floodwarp.ui_presets import find_orton_archive, prepare_orton_bradley, preset_catalog, ui_start_directory
 
 
 class LocalApplication:
-    def __init__(self, *, initial_directory):
+    def __init__(self, *, initial_directory, nz_python=None):
         initial_directory = ui_start_directory(directory=initial_directory)
         self.token = secrets.token_urlsafe(32)
         self.initial_directory = initial_directory
@@ -34,21 +36,33 @@ class LocalApplication:
         self.validated = None
         self.default_config = None
         self.template = None
+        self.saved_runs = SavedRuns()
+        self.nz = NZPreparation(python=nz_python) if nz_python else None
 
     def validate(self, *, config):
         with self.lock:
             return self.validate_locked(config=config)
 
-    def validate_locked(self, *, config):
+    def validate_locked(self, *, config, context=None):
         prepared = prepare_run(config=config)
-        result = dict(summary=prepared.summary,
-            terrain_png=base64.b64encode(terrain_preview(prepared=prepared)).decode('ascii'))
-        result['terrain_map'] = map_overlay(terrain=prepared.terrain, values=prepared.terrain.elevation, label='Terrain elevation (m)')
-        result['boundary_geojson'] = boundary_features(terrain=prepared.terrain, qx=prepared.qx, qy=prepared.qy)
+        result = preparation_review(prepared=prepared, context=context)
+        result['review_id'] = secrets.token_urlsafe(18)
         self.template = boundary_template(terrain=prepared.terrain)
-        self.default_config = asdict(config)
-        self.validated = dict(config=asdict(config), result=result)
+        if context is None:
+            self.default_config = asdict(config)
+        self.validated = dict(config=asdict(config), result=result, context=context)
         return result
+
+    def launch_reviewed(self, *, identifier):
+        with self.lock:
+            if self.validated is None or self.validated['result']['review_id'] != identifier:
+                raise ValueError('Review the current model before launching')
+            return self.start(config=RunConfig(**self.validated['config']))
+
+    def nz_adapter(self):
+        if self.nz is None:
+            raise ValueError('NZ Quick Model requires a configured NZ preparation environment')
+        return self.nz
 
     def load_orton(self, *, directory, output_parent):
         with self.lock:
@@ -75,6 +89,8 @@ class LocalApplication:
             self.started = time.monotonic()
             options = resolved_run_config(config=config, summary=summary)
             write_json(path=self.output/'request.json', value=dict(config=options, inputs=inputs))
+            if self.validated['context'] is not None:
+                write_json(path=self.output/'preparation.json', value=self.validated['context'])
             write_json(path=self.output/'status.json', value=dict(state='running', time_s=0.,
                 end_time_s=config.duration_s, elapsed_s=0., output=str(self.output), error=None))
             try:
@@ -100,10 +116,7 @@ class LocalApplication:
                 write_json(path=self.output/'status.json', value=status)
         # An interrupted atomic checkpoint write may leave a temporary NPZ.
         # Offer only complete, named products rather than every matching suffix.
-        products = ('maximum_depth.tif', 'final_depth.tif', 'water_balance.csv',
-            'boundary_flow.csv', 'checkpoint.npz', 'run_config.json',
-            'diagnostics.json', 'maximum_depth.png', 'run.log', 'map.json', 'maximum_map.png', 'final_map.png', 'terrain_map.png', 'metrics.json', 'runtime.csv')
-        status['files'] = [name for name in products if (self.output/name).is_file()]
+        status['files'] = [name for name in PRODUCTS if (self.output/name).is_file()]
         return status
 
 
@@ -162,7 +175,8 @@ class LocalHandler(BaseHTTPRequestHandler):
             parsed = urlsplit(self.path)
             app = self.server.app
             assets = Path(__file__).with_name('ui_assets')
-            if parsed.path in ('/', '/app.js', '/style.css', '/map.js', '/leaflet.js', '/leaflet.css'):
+            if parsed.path in ('/', '/app.js', '/style.css', '/map.js', '/results.js', '/nz.js',
+                               '/leaflet.js', '/leaflet.css'):
                 name = 'index.html' if parsed.path == '/' else parsed.path[1:]
                 self.respond(data=(assets/name).read_bytes(), content_type=mimetypes.guess_type(name)[0])
             elif parsed.path == '/bootstrap':
@@ -172,7 +186,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                     defaults = app.default_config
                 example = assets/'example'
                 self.respond(data=dict(token=app.token, directory=str(app.initial_directory),
-                    defaults=defaults, ordinary_defaults=ordinary_defaults, devices=available_devices(), has_configuration=app.default_config is not None,
+                    defaults=defaults, ordinary_defaults=ordinary_defaults, devices=available_devices(),
+                    nz_available=app.nz is not None, has_configuration=app.default_config is not None,
                     orton_directory=find_orton_archive(directory=app.initial_directory), orton_catalog=preset_catalog(),
                     validated=None if app.validated is None else app.validated['result'],
                     example=dict(dem=str(example/'dem.tif'), domain=str(example/'domain.tif'),
@@ -183,6 +198,13 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self.respond(data=app.template.encode(), content_type='text/csv', download='boundary_faces.csv')
             elif parsed.path == '/status':
                 self.respond(data=app.status())
+            elif parsed.path == '/nz/job':
+                with app.lock:
+                    self.respond(data=app.nz_adapter().status())
+            elif parsed.path == '/runs/file':
+                query = parse_qs(parsed.query)
+                directory = app.saved_runs.directory(identifier=query.get('id', [''])[0])
+                self.send_file(path=run_product(directory=directory, name=query.get('name', [''])[0]))
             elif parsed.path == '/example.csv':
                 self.respond(data=(assets/'rainfall.csv').read_bytes(), content_type='text/csv', download='rainfall.csv')
             elif parsed.path == '/result':
@@ -205,6 +227,7 @@ class LocalHandler(BaseHTTPRequestHandler):
             if not 0 < length <= 65536:
                 raise ValueError('Invalid request size')
             request = json.loads(self.rfile.read(length))
+            app = self.server.app
             if self.path == '/browse':
                 result = directory_listing(path=Path(request['path']))
             elif self.path == '/preset/orton':
@@ -212,7 +235,34 @@ class LocalHandler(BaseHTTPRequestHandler):
             elif self.path == '/validate':
                 result = self.server.app.validate(config=RunConfig.from_submission(options=request))
             elif self.path == '/run':
-                result = self.server.app.start(config=RunConfig.from_submission(options=request))
+                result = app.start(config=RunConfig.from_submission(options=request))
+            elif self.path == '/run-reviewed':
+                result = app.launch_reviewed(identifier=request['review_id'])
+            elif self.path == '/runs/open':
+                result = app.saved_runs.open(directory=request['directory'])
+            elif self.path == '/runs/catalogue':
+                result = completed_runs(parent=Path(request['parent']).expanduser().resolve())
+            elif self.path == '/runs/inundation':
+                directory = app.saved_runs.directory(identifier=request['id'])
+                result = inundation_result(directory=directory, threshold_m=float(request['threshold_m']))
+            elif self.path == '/nz/bootstrap':
+                result = app.nz_adapter().bootstrap(root=request['root'], output_parent=request['output_parent'])
+            elif self.path == '/nz/task':
+                with app.lock:
+                    result = app.nz_adapter().start(request=request)
+            elif self.path == '/nz/cancel':
+                with app.lock:
+                    result = app.nz_adapter().cancel()
+            elif self.path in ('/nz/review', '/nz/open-prepared'):
+                with app.lock:
+                    adapter = app.nz_adapter()
+                    if self.path == '/nz/review':
+                        config, context = adapter.prepared()
+                    else:
+                        path = Path(request['directory']).expanduser().resolve() / 'plan.json'
+                        config, context = reviewed_plan(path=path,
+                            output_parent=Path(request['output_parent']).expanduser().resolve(), device=request['device'])
+                    result = app.validate_locked(config=config, context=context)
             else:
                 self.respond(status=404, data=dict(error='Not found'))
                 return
@@ -221,17 +271,17 @@ class LocalHandler(BaseHTTPRequestHandler):
             self.respond(status=400, data=dict(error=f'{type(error).__name__}: {error}'))
 
 
-def make_server(*, port, initial_directory):
+def make_server(*, port, initial_directory, nz_python=None):
     for module in ('rasterio', 'matplotlib', 'pyogrio', 'shapely', 'pyproj'):
         if importlib.util.find_spec(module) is None:
             raise RuntimeError('Install the optional interface: python -m pip install "floodwarp[ui]"')
     server = ThreadingHTTPServer(server_address=('127.0.0.1', port), RequestHandlerClass=LocalHandler)
-    server.app = LocalApplication(initial_directory=initial_directory)
+    server.app = LocalApplication(initial_directory=initial_directory, nz_python=nz_python)
     return server
 
 
-def serve(*, port, initial_directory):
-    server = make_server(port=port, initial_directory=initial_directory)
+def serve(*, port, initial_directory, nz_python=None):
+    server = make_server(port=port, initial_directory=initial_directory, nz_python=nz_python)
     print(f'FloodWarp local interface: http://127.0.0.1:{server.server_port}', flush=True)
     try:
         server.serve_forever()
@@ -244,4 +294,5 @@ def serve(*, port, initial_directory):
 if __name__ == "__main__":
     port = 8765
     initial_directory = Path.cwd()
-    serve(port=port, initial_directory=initial_directory)
+    nz_python = os.environ.get('FLOODWARP_NZ_PREPARATION_PYTHON')
+    serve(port=port, initial_directory=initial_directory, nz_python=nz_python)

@@ -1,5 +1,6 @@
 'use strict';
 let token = '', pickerTarget = '', browseDirectory = '', busy = false, ordinaryDefaults = null, exampleInputs = null;
+let currentReview = null, displayedResult = '', validating = false;
 function byId(id) { return document.getElementById(id); }
 const numeric = ['duration_s', 'manning_n', 'infiltration_mm_h', 'interval_s', 'checkpoint_interval_s'];
 function config() {
@@ -38,8 +39,11 @@ function chart(summary) {
   }
   byId('rain-label').textContent = summary.rainfall+' · Scaling multiplier: ' + summary.multiplier_range.map(formatMapValue).join(' to ');
 }
-function review(result) {
+function review(result, focus=false) {
   const s = result.summary;
+  currentReview = result.review_id;
+  byId('run').disabled = busy;
+  byId('launch-message').textContent = '';
   byId('review').hidden = false;
   const roughness=s.roughness_mode==='map'?'spatial Manning n '+s.roughness_range.map(formatMapValue).join('–'):'Manning n '+s.manning_n;
   const infiltration=s.infiltration_mode==='exponential'?'spatial exponential infiltration (f0/fd/k)':s.infiltration_mode==='map'?'spatial constant infiltration '+s.infiltration_range_mm_h.map(formatMapValue).join('–')+' mm/h':'constant infiltration '+s.infiltration_mm_h+' mm/h';
@@ -58,33 +62,47 @@ function review(result) {
   if (s.cuda_graph) byId('summary').textContent += ' · CUDA graph';
   if (s.stage_range_m) byId('summary').textContent += ' · absolute stage '+s.stage_range_m.map(formatMapValue).join('–')+' m '+s.vertical_datum;
   if (s.exponential_ranges) byId('summary').textContent += ' · f0 '+s.exponential_ranges.f0.map(formatMapValue).join('–')+' m/s · fd '+s.exponential_ranges.fd.map(formatMapValue).join('–')+' m · k '+s.exponential_ranges.conductivity.map(formatMapValue).join('–')+' m/s';
-  byId('terrain-preview').src = 'data:image/png;base64,'+result.terrain_png;
+  const settings = s.numerical_defaults;
+  const faces = result.boundary_geojson.counts;
+  fillDataList(byId('review-settings'), [
+    ['Solver',s.solver], ['Limiter',s.limiter], ['Device',s.device], ['Execution',s.execution],
+    ['CFL',settings.cfl], ['Dry depth',settings.dry_depth_m+' m'], ['Gravity',settings.gravity_m_s2+' m/s²'],
+    ['Bed',settings.bed_reconstruction], ['Trace revision',settings.cfl_trace_revision],
+    ['Boundary faces',`${faces.closed} closed · ${faces.free} FREE · ${faces.stage} stage`],
+    ['Stage time series',Object.keys(s.stage_series || {}).join(', ') || null]
+  ]);
+  const context = result.preparation_context;
+  byId('review-context').hidden = !context;
+  byId('review-provenance').textContent = context ? JSON.stringify(context, null, 2) : '';
   chart(s); showTerrainMap(result);
+  if (focus) byId('review').scrollIntoView({block:'start'});
 }
 async function validate(submitted) {
+  if (submitted instanceof Event) submitted.preventDefault();
   if (!byId('run-form').reportValidity()) return;
+  if (validating) return;
+  validating = true;
+  currentReview = null;
   byId('message').textContent = 'Validating local inputs…';
-  try { const result = await api('/validate', submitted instanceof Event || submitted === undefined ? config() : submitted); review(result); byId('message').textContent = 'Inputs valid.'; return result; }
+  try { const result = await api('/validate', submitted instanceof Event || submitted === undefined ? config() : submitted); review(result, true); byId('message').textContent = 'Inputs ready for review.'; return result; }
   catch(error) { byId('message').textContent = error.message; }
+  finally { validating = false; }
 }
 async function start(event) {
   event.preventDefault();
-  if (busy) return;
+  if (busy || !currentReview) return;
   busy = true; byId('run').disabled = true;
   try {
-    const submitted = config();
-    const result = await validate(submitted);
-    if (!result) return;
-    clearResultMaps(); await api('/run', submitted);
-    byId('message').textContent = 'Simulation started.';
+    await api('/run-reviewed', {review_id:currentReview});
+    byId('launch-message').textContent = 'Simulation started.';
     await refresh();
-  } catch(error) { byId('message').textContent = error.message; }
+  } catch(error) { byId('launch-message').textContent = error.message; }
   finally { busy = false; }
 }
 async function refresh() {
   try {
     const s = await api('/status');
-    byId('run').disabled = busy || s.state === 'running';
+    byId('run').disabled = busy || s.state === 'running' || !currentReview;
     if (s.state === 'idle') return;
     byId('progress').hidden = false;
     byId('state').textContent = s.state.charAt(0).toUpperCase()+s.state.slice(1);
@@ -102,7 +120,10 @@ async function refresh() {
     byId('maximum-preview').hidden = s.state !== 'completed';
     if (s.state === 'completed' && byId('maximum-preview').dataset.run !== s.output) {byId('maximum-preview').src = '/result?name=maximum_depth.png'; byId('maximum-preview').dataset.run=s.output;}
     if (s.state === 'running') byId('maximum-preview').removeAttribute('src');
-    await showResultMap(s);
+    if (s.state === 'completed' && displayedResult !== s.output) {
+      displayedResult = s.output;
+      await openSavedRun(s.output, false);
+    }
   } catch(error) { byId('message').textContent = 'Progress unavailable: '+error.message; }
 }
 async function browse(path) {
@@ -112,10 +133,17 @@ async function browse(path) {
     const parent=textNode('button','↰ Parent directory'); parent.onclick=function parentDirectory() { browse(result.parent); }; byId('entries').append(parent);
     for (const entry of result.entries) {
       const button=textNode('button',(entry.directory?'▸ ':'')+entry.name);
-      button.onclick=function selectPath() { if(entry.directory) browse(entry.path); else {byId(pickerTarget).value=entry.path; byId('picker').close();} };
+      button.onclick=function selectPath() { if(entry.directory) browse(entry.path); else choosePath(entry.path); };
       byId('entries').append(button);
     }
   } catch(error) {byId('browse-error').textContent=error.message;}
+}
+function choosePath(path) {
+  const target = byId(pickerTarget);
+  target.value = path;
+  target.dispatchEvent(new Event('input', {bubbles:true}));
+  target.dispatchEvent(new Event('change', {bubbles:true}));
+  byId('picker').close();
 }
 function setForm(values) {
   for (const [name,value] of Object.entries(values)) if (byId(name)) byId(name).value=value;
@@ -125,31 +153,43 @@ function loadSmallExample() {
   const parent=byId('output_parent').value;
   setForm(ordinaryDefaults); setForm(exampleInputs);
   byId('output_parent').value=parent; byId('domain_mode').value='raster';
-  clearResultMaps(); visibility(); byId('preset-message').textContent='Small synthetic control loaded · 120 s. Press Validate & preview or Run.';
+  invalidateManualReview();
+  visibility(); byId('preset-message').textContent='Small synthetic control loaded · 120 s.';
 }
 async function loadOrton() {
   byId('preset-message').textContent='Checking original inputs and preparing the full-domain setup…';
   try {
     const result=await api('/preset/orton',{directory:byId('orton_directory').value,output_parent:byId('output_parent').value});
-    clearResultMaps(); setForm(result.config);
+    setForm(result.config);
     const checked=await validate(result.config);
     if (!checked) throw new Error(byId('message').textContent);
-    byId('preset-message').textContent='Orton Bradley full domain loaded · '+result.manifest.active_cells.toLocaleString()+' active cells · '+result.manifest.coastal_stage_faces+' explicit coastal contacts · 72-hour event. Press Run to simulate.';
+    byId('preset-message').textContent='Orton Bradley full domain loaded · '+result.manifest.active_cells.toLocaleString()+' active cells · '+result.manifest.coastal_stage_faces+' explicit coastal contacts · 72-hour event.';
   } catch(error) {byId('preset-message').textContent=error.message;}
 }
+function invalidateReview({nz=false}={}) {
+  if (!currentReview || nz === byId('review-context').hidden) return;
+  currentReview = null;
+  byId('run').disabled = true;
+  byId('launch-message').textContent = 'Inputs changed. Validate and review again before launching.';
+}
+function invalidateManualReview() { invalidateReview(); }
 async function init() {
   try {
     const b=await api('/bootstrap'); token=b.token; browseDirectory=b.directory; ordinaryDefaults=b.ordinary_defaults; exampleInputs=b.example;
     byId('orton_directory').value=b.orton_directory;
     for (const [name,value] of Object.entries(b.defaults)) if (byId(name)) byId(name).value=value;
     for (const device of b.devices) {const option=textNode('option',device); option.value=device; byId('device').append(option);}
+    byId('device').value = b.defaults.device;
+    initializeResults(b.ordinary_defaults.output_parent);
+    initializeNZ(b);
     if (b.validated) review(b.validated);
     byId('example').onclick=loadSmallExample; byId('orton').onclick=loadOrton;
     for(const name of ['domain_mode','distribution','roughness_mode','infiltration_mode','boundary']) byId(name).onchange=visibility;
-    byId('validate').onclick=validate; byId('run-form').onsubmit=start;
-    for(const button of document.querySelectorAll('[data-browse]')) button.onclick=function openPicker() {pickerTarget=button.dataset.browse; byId('choose-directory').hidden=!['output_parent','orton_directory'].includes(pickerTarget); byId('picker').showModal(); browse(byId(pickerTarget).value || browseDirectory);};
+    byId('run-form').onsubmit=validate; byId('run').onclick=start;
+    byId('run-form').addEventListener('input', invalidateManualReview);
+    for(const button of document.querySelectorAll('[data-browse]')) button.onclick=function openPicker() {pickerTarget=button.dataset.browse; byId('choose-directory').hidden=!['output_parent','orton_directory','saved-parent','saved-directory','nz-root','nz-output','nz-prepared'].includes(pickerTarget); byId('picker').showModal(); browse(byId(pickerTarget).value || browseDirectory);};
     byId('browse-go').onclick=function goToPath() { browse(byId('browse-path').value); };
-    byId('choose-directory').onclick=function chooseDirectory() {byId(pickerTarget).value=browseDirectory; byId('picker').close();};
+    byId('choose-directory').onclick=function chooseDirectory() { choosePath(browseDirectory); };
     byId('close-picker').onclick=function closePicker() { byId('picker').close(); };
     visibility(); await refresh();
     byId('controls').disabled=false; setInterval(refresh,1500);

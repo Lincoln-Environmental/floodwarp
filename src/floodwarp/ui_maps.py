@@ -45,16 +45,38 @@ def map_overlay(*, terrain, values, label, water=False, maximum_size=768):
         display_crs='EPSG:3857', shape=[height, width], resampling='nearest; display only')
 
 
-def boundary_features(*, terrain, qx, qy, maximum_faces=20000):
+def domain_footprint(*, active, transform, crs):
+    """Polygonise the active-cell mask, preserving holes in the display footprint."""
+    from affine import Affine
+    from rasterio.features import shapes
+    from rasterio.warp import transform_geom
+    from shapely.geometry import mapping, shape
+    from shapely.ops import unary_union
+
+    transform = Affine(*tuple(transform)[:6])
+    if not active.any() or crs is None:
+        return None
+    parts = [shape(context=geometry) for geometry, _ in shapes(
+        source=active.astype('uint8'), mask=active, transform=transform)]
+    footprint = unary_union(geoms=parts)
+    return transform_geom(src_crs=crs, dst_crs='EPSG:4326', geom=mapping(ob=footprint), precision=9)
+
+
+def boundary_features(*, terrain, qx, qy, maximum_faces=20000,
+                      stage_x=None, stage_y=None, include_closed=False):
     from affine import Affine
     from pyproj import Transformer
     transform = Affine(*terrain.metadata['transform'][:6])
     converter = Transformer.from_crs(crs_from=terrain.metadata['crs'], crs_to='EPSG:4326', always_xy=True)
     rows = terrain.active.shape[0]
     features = []
-    count = int(np.count_nonzero(qx >= 2)+np.count_nonzero(qy >= 2))
-    for axis, codes in (('qx', qx), ('qy', qy)):
-        for row, col in np.argwhere(codes >= 2):
+    code_names = {1: 'closed', 2: 'free', 3: 'stage'}
+    selected = (3, 2, 1) if include_closed else (3, 2)
+    counts = {code_names[code]: int(np.count_nonzero(qx == code) + np.count_nonzero(qy == code))
+              for code in selected}
+    for axis, codes, stages in (('qx', qx, stage_x), ('qy', qy, stage_y)):
+        indices = np.concatenate([np.argwhere(codes == code) for code in selected])
+        for row, col in indices[:max(0, maximum_faces - len(features))]:
             if len(features) >= maximum_faces:
                 break
             if axis == 'qx':
@@ -66,10 +88,13 @@ def boundary_features(*, terrain, qx, qy, maximum_faces=20000):
                 east, north = transform @ pixel
                 longitude, latitude = converter.transform(xx=east, yy=north)
                 coordinates.append([longitude, latitude])
+            code = codes[row, col]
             features.append(dict(type='Feature', properties=dict(axis=axis, row=int(row), col=int(col),
-                closure='stage' if codes[row, col] == 3 else 'free'),
+                closure=code_names[code], stage_m=float(stages[row, col]) if code == 3 and stages is not None else None),
                 geometry=dict(type='LineString', coordinates=coordinates)))
-    return dict(type='FeatureCollection', features=features, total_faces=count, truncated=count>len(features))
+    count = sum(counts.values())
+    return dict(type='FeatureCollection', features=features, counts=counts,
+                total_faces=count, truncated=count > len(features))
 
 
 def save_result_maps(*, output, model, boundary_qx, boundary_qy):
@@ -83,4 +108,6 @@ def save_result_maps(*, output, model, boundary_qx, boundary_qy):
         overlay['file'] = key+'_map.png'
         metadata[key] = overlay
     metadata['boundaries'] = boundary_features(terrain=model.terrain, qx=boundary_qx, qy=boundary_qy)
+    metadata['domain'] = domain_footprint(active=model.terrain.active[::-1],
+        transform=model.terrain.metadata['transform'], crs=model.terrain.metadata['crs'])
     (output/'map.json').write_text(json.dumps(metadata, indent=2)+'\n')

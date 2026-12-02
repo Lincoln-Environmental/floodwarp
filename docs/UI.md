@@ -73,6 +73,49 @@ rainfall CSV. Discharge in m³/s is not supported as rainfall.
 
 ## Settings and boundaries
 
+### Review and launch
+
+Use **Validate & review** to inspect the exact active hydraulic domain, terrain,
+Manning roughness, rainfall multiplier and hyetograph, infiltration and boundary
+faces that the worker will use. The review lists the resolved solver and
+numerical settings. A supplied contributing catchment is shown as a dashed
+outline. Select **Launch reviewed model** once the inputs are ready. Changes
+to an input file after review require validation again.
+
+### Explore completed runs
+
+Enter a saved run directory or select **Find runs** under a results parent.
+Click a mapped footprint to choose among runs covering the location. Older
+runs can be opened directly from their depth rasters even when they predate
+`map.json`. The result view shows maximum and final depth, exported boundary
+flow, water balance and runtime as available. The inundation area counts
+native active cells at or above the chosen maximum-depth threshold. Opening
+saved results after restarting the local server reads the saved files.
+
+### Optional NZ Quick Model
+
+Install the NZ preparation environment separately and set its interpreter
+path before starting the ordinary FloodWarp UI:
+
+```sh
+FLOODWARP_NZ_PREPARATION_PYTHON=/path/to/nz-preparation/.venv/bin/python python -m floodwarp.ui
+```
+
+Open the local dataset map, confirm an outlet or draw a polygon, delineate the
+catchment, and choose a source-backed storm. **Prepare & review** and **Review
+prepared model** open the shared review. The independent NZ environment owns
+dataset discovery, HIRDS, LiDAR, land use and soil preparation, and coverage
+checks. FloodWarp reads its exported files via the ordinary local input path
+and uses its current adaptive Hancock solver defaults. The run directory
+records the preparation coverage, boundary assumptions, source manifest and
+input identities. This entry point supports the exported Closed, FREE and
+prescribed-stage boundaries. Optional NZ culvert, lake and full-bay preparation
+controls stay in the standalone demo.
+
+Integration starting revisions were FloodWarp `dev`
+`ad850214f18a3f7bfddfbdcd8bc22c568b8482c4` and demo `dev`
+`80a40670db58939c712480fe821e124e560de80b`.
+
 The interface starts adaptive Hancock on an initially dry, uniform grid. It
 shows FP64 state storage separately from the FP32 Manning depth-power
 arithmetic. An explicit ordinary FV1 selection uses limited-linear bed

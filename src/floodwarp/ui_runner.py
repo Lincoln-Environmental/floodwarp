@@ -16,7 +16,7 @@ import numpy as np
 from floodwarp import __version__, FullSWESolver, create_overland_solver
 from floodwarp.inputs import (boundary_faces, read_active_mask, read_aligned_field,
                              read_terrain, with_active_mask, write_raster)
-from floodwarp.model import advance, create_model, diagnostics, model_time, save_checkpoint
+from floodwarp.model import advance, create_model, diagnostics, model_time, save_checkpoint, series_values
 from floodwarp.sampling import sample_targets
 from floodwarp.run_metrics import new_run_metrics, accumulate_advance, finish_run_metrics
 from floodwarp.solver_defaults import (
@@ -62,6 +62,7 @@ class RunConfig:
     bed_reconstruction: str | None = None
     cfl_depth_bound: str | None = None
     cfl_trace_revision: int | None = None
+    boundary_series_json: str = ''
 
     @classmethod
     def from_submission(cls, *, options):
@@ -98,6 +99,7 @@ class PreparedRun:
     exponential_soil: dict | None
     stage_x: np.ndarray
     stage_y: np.ndarray
+    stage_series: dict
 
 
 def file_identity(*, path):
@@ -232,13 +234,15 @@ def numerical_defaults(*, profile='ordinary'):
     native = inspect.signature(obj=FullSWESolver).parameters
     factory = inspect.signature(obj=create_overland_solver).parameters
     resolved = dict(cfl=native['cfl'].default, dry_depth_m=native['dry_depth'].default,
+        gravity_m_s2=native['gravity'].default,
         minimum_dt_s=factory['explicit_minimum_dt'].default,
         maximum_dt_s=factory['explicit_maximum_dt'].default,
         flux_scheme=native['flux_scheme'].default,
         stage_boundary_momentum=native['stage_boundary_momentum'].default)
     overrides = numerical_options(profile=profile)
     for option, key in (('explicit_minimum_dt', 'minimum_dt_s'), ('explicit_maximum_dt', 'maximum_dt_s'),
-            ('cfl', 'cfl'), ('dry_depth', 'dry_depth_m'), ('stage_boundary_momentum', 'stage_boundary_momentum')):
+            ('cfl', 'cfl'), ('dry_depth', 'dry_depth_m'), ('gravity', 'gravity_m_s2'),
+            ('stage_boundary_momentum', 'stage_boundary_momentum')):
         if option in overrides:
             resolved[key] = overrides[option]
     return resolved
@@ -385,6 +389,23 @@ def prepare_run(*, config):
         raise ValueError("Choose a full-SWE method in the UI. Use create_model(solver_method='li') for local inertia.")
     if config.numerical_profile == 'orton_bradley_matched' and method != 'fv1':
         raise ValueError("The matched Orton Bradley profile requires FV1. Choose FV1 or the ordinary profile.")
+    stage_series = {}
+    if config.boundary_series_json:
+        if method == 'fv1' or config.boundary != 'custom':
+            raise ValueError('Time-varying stage in the UI requires explicit faces and a reconstructed solver')
+        path = Path(config.boundary_series_json).expanduser()
+        document = json.loads(path.read_text())
+        if not document or document.keys() - {'qx', 'qy'}:
+            raise ValueError('Stage series must identify the qx or qy axis')
+        for axis, row in document.items():
+            codes = qx if axis == 'qx' else qy
+            if not (codes == 3).any():
+                raise ValueError(f'{axis} stage series requires prescribed-stage faces')
+            times_stage, levels = series_values(series=(row['times_s'], row['stages_m']), name=axis + ' stage')
+            if times_stage[-1] < config.duration_s:
+                raise ValueError('Stage series must cover the full simulation')
+            stage_series[axis] = (times_stage.tolist(), levels.tolist())
+        identities['boundary_series_json'] = file_identity(path=path)
     limiter = DEFAULT_HANCOCK_LIMITER if method == 'fv1_hancock' else None
     if method in ('fv2', 'fv1_muscl_euler'):
         limiter = 'mc'
@@ -404,6 +425,7 @@ def prepare_run(*, config):
         open_faces=int(np.count_nonzero(qx >= 2) + np.count_nonzero(qy >= 2)),
         free_faces=int(np.count_nonzero(qx == 2) + np.count_nonzero(qy == 2)),
         stage_faces=int(stages.size), stage_range_m=None if not stages.size else [float(stages.min()), float(stages.max())],
+        stage_series=stage_series,
         boundary_rule=boundary_rule,
         manning_n=config.manning_n, roughness_mode=config.roughness_mode,
         roughness_range=active_range(values=roughness, terrain=terrain),
@@ -422,7 +444,8 @@ def prepare_run(*, config):
         rainfall_times_s=times.tolist(), rainfall_rates_m_s=rates.tolist())
     return PreparedRun(config=config, terrain=terrain, times_s=times, rates_m_s=rates,
         multiplier=multiplier, qx=qx, qy=qy, summary=summary, roughness=roughness,
-        infiltration=infiltration, exponential_soil=exponential, stage_x=sx, stage_y=sy)
+        infiltration=infiltration, exponential_soil=exponential, stage_x=sx, stage_y=sy,
+        stage_series=stage_series)
 
 
 def create_run_model(*, prepared):
@@ -431,6 +454,7 @@ def create_run_model(*, prepared):
         manning_n=prepared.roughness, infiltration=prepared.infiltration,
         rainfall_series=(prepared.times_s, prepared.rates_m_s), boundary_qx=prepared.qx,
         boundary_qy=prepared.qy, stage_qx=prepared.stage_x, stage_qy=prepared.stage_y,
+        stage_series_qx=prepared.stage_series.get('qx'), stage_series_qy=prepared.stage_series.get('qy'),
         stage_datum=config.boundary_stage_datum or None, device=prepared.summary['device'],
         rainfall_end_behavior='finite_support' if config.rainfall_end == 'finite_support' else 'require_coverage',
         **fv1_ui_options(config=config, method=prepared.summary["solver"]))

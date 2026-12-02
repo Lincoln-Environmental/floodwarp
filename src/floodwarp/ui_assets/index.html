@@ -1,7 +1,48 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FloodWarp · Local rainfall simulation</title><link rel="stylesheet" href="/leaflet.css"><link rel="stylesheet" href="/style.css"><script src="/leaflet.js" defer></script><script src="/map.js" defer></script><script src="/app.js" defer></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FloodWarp · Local rainfall simulation</title><link rel="stylesheet" href="/leaflet.css"><link rel="stylesheet" href="/style.css"><script src="/leaflet.js" defer></script><script src="/map.js" defer></script><script src="/results.js" defer></script><script src="/nz.js" defer></script><script src="/app.js" defer></script></head>
 <body><main>
 <header><span class="brand">FloodWarp</span><span class="badge">LOCAL · FP64</span><h1>Rainfall-driven inundation</h1><p>Choose your terrain, domain and rainfall hyetograph. Results stay on this computer.</p></header>
+<nav class="actions"><a href="#controls">Set up a model</a><a href="#saved-runs">Explore saved runs</a><a id="nz-nav" href="#nz-quick" hidden>NZ Quick Model</a></nav>
+<details id="nz-quick" class="card" hidden>
+<summary>NZ Quick Model</summary>
+<div class="grid">
+<div>
+<label for="nz-root">Local NZ dataset directory</label><div class="path"><input id="nz-root"><button type="button" data-browse="nz-root">Browse</button></div>
+<label for="nz-output">Output parent directory</label><div class="path"><input id="nz-output"><button type="button" data-browse="nz-output">Browse</button></div>
+<button id="nz-load" type="button">Open offline map</button>
+<div id="nz-selection" hidden>
+<div class="actions"><button id="nz-draw" type="button">Draw area</button><button id="nz-finish" type="button" disabled>Finish area</button><button id="nz-accept" type="button" disabled>Confirm outlet</button></div>
+<div id="nz-candidates"></div>
+<div class="actions"><button id="nz-delineate" type="button" disabled>Delineate catchment</button></div>
+<p id="nz-domain-summary" role="status"></p>
+<div class="settings">
+<div><label for="nz-ari">Storm return period (years)</label><select id="nz-ari"></select></div>
+<div><label for="nz-duration">Storm duration (h)</label><select id="nz-duration"></select></div>
+</div>
+<details><summary>Preparation options</summary>
+<label for="nz-profile">Storm profile</label><select id="nz-profile"><option value="hirds_v4">HIRDS v4 temporal profile</option><option value="nested_duration">Centred nested-duration</option></select>
+<label for="nz-region">Temporal region</label><select id="nz-region"><option value="new_zealand">New Zealand</option><option value="north_ni">North of North Island</option><option value="east_ni">East of North Island</option><option value="west_ni">West of North Island</option><option value="north_si">North of South Island</option><option value="east_si">East of South Island</option><option value="west_si">West of South Island</option></select>
+<label for="nz-soil">Soil coverage</label><select id="nz-soil"><option value="none">Zero infiltration</option><option value="error">Require covered soil data</option><option value="covered_mean">Use covered-soil mean at gaps</option></select>
+<label for="nz-roughness">Roughness coverage</label><select id="nz-roughness"><option value="error">Require mapped roughness</option><option value="fill">Use Manning n = 0.03 at gaps</option></select>
+<label for="nz-coast">Receiving-water boundary</label><select id="nz-coast"><option value="free">Dataset default (FREE where specified)</option><option value="constant">Constant coastal stage (NZVD2016)</option><option value="time_series">Coastal stage series (NZVD2016)</option></select>
+<div id="nz-level-field" hidden><label for="nz-level">Coastal stage (m)</label><input id="nz-level" type="number" step="any" value="0"></div>
+<div id="nz-series-field" hidden><label for="nz-series">Coastal stage CSV</label><div class="path"><input id="nz-series"><button type="button" data-browse="nz-series">Browse</button></div></div>
+<label><input id="nz-datum" type="checkbox"> Confirm national source elevations use NZVD2016</label>
+<label for="nz-routing">Routing grid</label><select id="nz-routing"><option value="8">8 m DEM</option><option value="10">10 m preprocessed LiDAR</option></select>
+<label for="nz-radius">Stream search radius (m)</label><input id="nz-radius" type="number" min="8" max="2000" value="400">
+<label for="nz-stream-area">Minimum stream catchment area (m²)</label><input id="nz-stream-area" type="number" min="1000" max="100000000" value="250000">
+</details>
+<button id="nz-prepare" class="primary" type="button" disabled>Prepare &amp; review</button>
+</div>
+<label for="nz-device">Compute device</label><select id="nz-device"><option value="auto">Automatic</option></select>
+<details><summary>Open an existing NZ preparation</summary>
+<label for="nz-prepared">Prepared directory containing plan.json</label><div class="path"><input id="nz-prepared"><button type="button" data-browse="nz-prepared">Browse</button></div>
+<button id="nz-open-prepared" type="button">Review prepared model</button></details>
+<p id="nz-message" role="status"></p><button id="nz-cancel" type="button" hidden>Cancel preparation task</button>
+</div>
+<div><div id="nz-map" class="local-map" aria-label="Offline NZ outlet and area selection map" hidden></div><p id="nz-map-note"></p></div>
+</div>
+</details>
 <fieldset id="controls" disabled>
 <section class="card"><h2>Orton Bradley · matched FV1 preset</h2>
 <p>Original 5 m terrain, spatial roughness, exponential soils, rainfall scaling and explicit coastal stage contacts. Full 72-hour event; loading the setup does not start it.</p>
@@ -43,13 +84,29 @@
 <div><label for="checkpoint_interval_s">Checkpoint interval · s</label><input id="checkpoint_interval_s" name="checkpoint_interval_s" type="number" min="0" step="any" value="0"><small>0 saves each diagnostic. Otherwise save at the first diagnostic at/after this interval, plus final time. Orton Bradley uses hourly checkpoints.</small></div>
 <div><label for="interval_s">Diagnostics &amp; checkpoint interval · s</label><input id="interval_s" name="interval_s" type="number" step="any" min="0.000001" value="60" required></div>
 </div><p class="hint">FREE opens interfaces to exterior-connected inactive cells and active raster edges. Enclosed NoData holes stay closed. No stage boundaries are inferred. Sparse execution, CFL, timestep and CUDA-graph defaults come from the supported solver.</p></details>
-<div class="actions"><button id="validate" type="button">Validate &amp; preview</button><button id="run" class="primary" type="submit">Run</button><span id="message" role="alert"></span></div>
+<div class="actions"><button id="validate" type="submit">Validate &amp; review</button><span id="message" role="alert"></span></div>
 <input id="preset_manifest" name="preset_manifest" type="hidden">
 </form>
 </fieldset>
-<section id="map-panel" class="card" hidden><h2>OpenStreetMap &amp; model overlays</h2><div class="map-controls"><label><input type="checkbox" id="basemap" checked> OpenStreetMap basemap</label><label for="map-layer">Overlay</label><select id="map-layer"><option value="terrain">Terrain &amp; domain</option></select><label for="map-opacity">Opacity</label><input id="map-opacity" type="range" min="0" max="1" step="0.05" value="0.65"></div><div id="model-map" aria-label="Interactive terrain, domain and flood-result map"></div><p id="map-legend"></p><small>Orange: FREE. Cyan: prescribed stage. Other domain interfaces are closed. Map overlays are reprojected for display only; hydraulic rasters keep their exact original grid. Basemap tiles require internet; local overlays work offline. <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Report a map issue</a>.</small><p id="map-message" role="status"></p></section>
-<section id="review" class="card" hidden><h2>Run summary</h2><p id="summary"></p><div class="grid"><img id="terrain-preview" alt="Active terrain and model domain"><div><h3>Rainfall hyetograph</h3><svg id="rain-chart" viewBox="0 0 500 270" role="img" aria-label="Rainfall intensity in millimetres per hour against time in hours"></svg><p id="rain-label"></p></div></div></section>
+<section id="review" class="card" hidden><h2>Review model inputs</h2><p id="summary"></p>
+<div id="map-panel" hidden><div class="map-controls"><label><input type="checkbox" id="basemap"> OpenStreetMap</label><label for="map-layer">Layer</label><select id="map-layer"><option value="terrain">Terrain &amp; domain</option></select><label for="map-opacity">Opacity</label><input id="map-opacity" type="range" min="0" max="1" step="0.05" value="0.76"></div><div id="model-map" aria-label="Prepared terrain, domain, contributing catchment and boundary faces"></div><p id="map-legend"></p><small>Orange: FREE faces. Cyan: prescribed stage. Grey: Closed. Green dashed: contributing catchment. Purple: active hydraulic domain.</small><p id="map-message" role="status"></p></div>
+<div class="grid"><div><h3>Rainfall hyetograph</h3><svg id="rain-chart" viewBox="0 0 500 270" role="img" aria-label="Rainfall intensity in millimetres per hour against time in hours"></svg><p id="rain-label"></p></div><div><h3>Run settings</h3><dl id="review-settings" class="data-list"></dl></div></div>
+<details id="review-context" hidden><summary>Preparation provenance and coverage</summary><pre id="review-provenance"></pre></details>
+<div class="actions"><button id="run" class="primary" type="button">Launch reviewed model</button><span id="launch-message" role="status"></span></div>
+</section>
 <section id="progress" class="card" hidden><h2 id="state">Ready</h2><progress id="bar" value="0" max="1"></progress><p id="timing"></p><p id="run-metrics"></p><p id="output"></p><p id="run-error" role="alert"></p><div id="downloads"></div><img id="maximum-preview" alt="Maximum water depth in metres" hidden></section>
+<section id="saved-runs" class="card">
+<h2>Explore saved runs</h2>
+<div class="grid"><div><label for="saved-parent">Search results under</label><div class="path"><input id="saved-parent"><button type="button" data-browse="saved-parent">Browse</button><button id="saved-search" type="button">Find runs</button></div></div>
+<div><label for="saved-directory">Run directory</label><div class="path"><input id="saved-directory"><button type="button" data-browse="saved-directory">Browse</button><button id="saved-open" class="primary" type="button">Open</button></div></div></div>
+<p id="saved-message" role="status"></p>
+<div id="saved-map-panel" hidden><div class="map-controls"><label><input type="checkbox" id="saved-basemap"> OpenStreetMap</label><label for="saved-layer">Saved layer</label><select id="saved-layer"></select></div><div id="saved-map" class="local-map" aria-label="Completed run footprints and saved depth layers"></div></div>
+<div id="saved-details" hidden>
+<h3 id="saved-title"></h3><p id="saved-summary"></p>
+<div id="inundation-controls" class="map-controls" hidden><label for="saved-threshold">Inundation threshold (m)</label><input id="saved-threshold" type="number" min="0.001" step="any" value="0.10"><button id="saved-inundation" type="button">Show inundation</button><output id="saved-area"></output></div>
+<div class="grid"><div id="saved-hydrograph" hidden><h3>Aggregate outlet hydrograph</h3><svg id="outlet-chart" viewBox="0 0 500 240" role="img" aria-label="Boundary outflow and inflow in cubic metres per second"></svg><small>Outflow in blue · inflow in orange</small></div><div><h3>Water balance at final sample</h3><dl id="saved-water" class="data-list"></dl><h3>Runtime</h3><dl id="saved-runtime" class="data-list"></dl></div></div>
+<div id="saved-downloads" class="actions"></div>
+</div></section>
 <footer>Developed by Patrick Durney. © Lincoln Agritech Ltd.<br>Completion reports a numerical run. It does not establish calibration or independent observed-event validation. Rainfall-driven uniform-grid full SWE with uniform/spatial roughness, constant/exponential infiltration and explicitly selected Closed/FREE/constant-stage boundaries. LI and experimental SGS are available through Python.</footer>
 </main>
 <dialog id="picker"><h2>Select a local path</h2><div class="path"><input id="browse-path" aria-label="Directory"><button id="browse-go" type="button">Go</button></div><p id="browse-error" role="alert"></p><div id="entries"></div><div class="actions"><button id="choose-directory" type="button">Use this directory</button><button id="close-picker" type="button">Cancel</button></div></dialog>
