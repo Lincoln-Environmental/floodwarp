@@ -2,6 +2,7 @@
 from dataclasses import asdict
 import json
 from pathlib import Path
+from signal import SIGSEGV
 import threading
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -45,9 +46,10 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_met
         def __init__(self):
             self.exited = threading.Event()
             self.stop_count = 0
+            self.exit_code = -15
 
         def poll(self):
-            return -15 if self.exited.is_set() else None
+            return self.exit_code if self.exited.is_set() else None
 
         def terminate(self):
             self.stop_count += 1
@@ -57,6 +59,7 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_met
             return self.poll()
 
     def launch_process(*, args, stdout, stderr):
+        assert args[1:5] == ['-X', 'faulthandler', '-m', 'floodwarp.ui_worker']
         return RunningProcess()
 
     def verify_worker(*, config, output, expected_inputs, expected_signature):
@@ -143,6 +146,11 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_met
         assert 'maximum_depth.tif' not in stopped['files']
         assert request_json(url=url+'/stop', data=dict(output=str(output)), token=boot['token'])['state'] == 'stopped'
         assert request_json(url=url+'/run', data=request, token=boot['token'])['output'] != str(output)
+        crashed = server.app.process
+        crashed.exit_code = -SIGSEGV
+        crashed.exited.set()
+        failure = request_json(url=url+'/status')
+        assert failure['state'] == 'failed' and 'SIGSEGV' in failure['error'] and 'run.log' in failure['error']
     finally:
         server.shutdown()
         server.server_close()

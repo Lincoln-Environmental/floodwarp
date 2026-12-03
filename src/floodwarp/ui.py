@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+from signal import SIGSEGV
 import subprocess
 import sys
 import threading
@@ -117,7 +118,7 @@ class LocalApplication:
                 end_time_s=config.duration_s, elapsed_s=0., output=str(self.output), error=None))
             try:
                 with (self.output/'run.log').open('wb') as log:
-                    self.process = subprocess.Popen(args=[sys.executable, '-m', 'floodwarp.ui_worker',
+                    self.process = subprocess.Popen(args=[sys.executable, '-X', 'faulthandler', '-m', 'floodwarp.ui_worker',
                         str(self.output/'request.json')], stdout=log, stderr=subprocess.STDOUT)
             except Exception as error:
                 write_json(path=self.output/'status.json', value=dict(state='failed', error=str(error),
@@ -163,7 +164,8 @@ class LocalApplication:
                     if self.stop_requested:
                         status.update(state='stopped', elapsed_s=time.monotonic() - self.started, error=None)
                     else:
-                        status.update(state='failed', error=f'Worker exited with code {code}; inspect run.log')
+                        reason = 'crashed with SIGSEGV' if code == -SIGSEGV else f'exited with code {code}'
+                        status.update(state='failed', error=f'Worker {reason}. See run.log for details.')
                     write_json(path=path, value=status)
             status['can_stop'] = status['state'] == 'running' and self.process is not None
             # A worker stopped during final output can leave unpublished rasters.
