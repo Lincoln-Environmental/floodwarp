@@ -71,7 +71,7 @@ def set_manual_form(*, page, rainfall):
     page.locator('#domain_mode').select_option('all')
     page.locator('#duration_s').fill('2')
     page.locator('#rainfall_csv').fill(str(rainfall))
-    page.locator('#run-form details > summary').click()
+    page.get_by_text('Model settings', exact=True).click()
     page.locator('#device').select_option('cpu')
 
 

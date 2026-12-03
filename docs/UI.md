@@ -31,7 +31,31 @@ after its 72 s event. It is an installation control, not real terrain.
 
 ## Terrain, domain and rainfall
 
-Supply a single-band, north-up, unrotated GeoTIFF with a projected metre CRS.
+### Choose a model area on the map
+
+Under **Terrain & domain**, open **Choose model area on map**. Browse to a
+local GeoTIFF or georeferenced NetCDF DEM, open it on the map, and select the
+elevation variable when several are available. Turn on **OpenStreetMap** for
+map context. The DEM coverage outline and drawing tools also work offline.
+Choose **Draw area**, click at least three corners, then choose **Use selected
+area**. Set rainfall and the remaining model inputs before validating and
+launching through the shared review.
+
+The map picker reads the selected window. Projected metre grids keep their
+native spacing. For longitude/latitude DEMs, enter a projected metre CRS and
+cell size. The picker uses nearest-neighbour elevation samples and records
+that choice. Enter the source vertical datum when the DEM does not record it.
+The review shows any NoData cells or selections that extend outside the DEM.
+
+With the optional NZ preparation environment configured, this picker also
+opens a tiled national NetCDF directly from a local folder or mounted drive.
+Use **NZ Quick Model** for automated catchment delineation, HIRDS rainfall
+and national land-use and soil inputs. Quick Model accepts the national
+terrain file or its dataset directory and uses the other sources in that
+directory.
+
+For direct DEM entry, supply a single-band, north-up, unrotated GeoTIFF with a
+projected metre CRS.
 Elevation values and resolution are preserved. State its vertical datum;
 `local` explicitly means an unrecorded local datum, not a datum transformation.
 Metadata conflicts are rejected. Row orientation uses `floodwarp.inputs`:

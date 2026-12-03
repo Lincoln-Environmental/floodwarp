@@ -66,6 +66,7 @@ class RunConfig:
     boundary_series_json: str = ''
     record_frames: bool = False
     animation_interval_s: float | None = None
+    terrain_source_manifest: str = ''
 
     @classmethod
     def from_submission(cls, *, options):
@@ -361,6 +362,13 @@ def prepare_run(*, config):
     dem_path, rain_path = Path(config.dem).expanduser(), Path(config.rainfall_csv).expanduser()
     terrain = read_terrain(path=dem_path, vertical_datum=config.vertical_datum)
     identities = dict(dem=file_identity(path=dem_path), rainfall=file_identity(path=rain_path))
+    terrain_source = None
+    if config.terrain_source_manifest:
+        path = Path(config.terrain_source_manifest).expanduser()
+        terrain_source = json.loads(path.read_text())
+        if terrain_source.get('dem_sha256') != identities['dem']['sha256']:
+            raise ValueError('The prepared map terrain changed. Prepare the area again')
+        identities['terrain_source_manifest'] = file_identity(path=path)
     if config.domain_mode != 'all':
         domain_path = Path(config.domain).expanduser()
         if config.domain_mode == 'raster':
@@ -498,6 +506,8 @@ def prepare_run(*, config):
         rainfall=f'{config.rainfall_units}; linear interpolation; {config.rainfall_end}; zero recession',
         rainfall_preview_times_s=preview_times.tolist(), rainfall_preview_rates_m_s=preview_rates.tolist(),
         rainfall_times_s=times.tolist(), rainfall_rates_m_s=rates.tolist())
+    if terrain_source is not None:
+        summary['terrain_source'] = terrain_source
     prepared = PreparedRun(config=config, terrain=terrain, times_s=times, rates_m_s=rates,
         multiplier=multiplier, qx=qx, qy=qy, summary=summary, roughness=roughness,
         infiltration=infiltration, exponential_soil=exponential, stage_x=sx, stage_y=sy,

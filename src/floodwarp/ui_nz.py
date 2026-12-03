@@ -1,5 +1,6 @@
 """Subprocess bridge to an independently installed NZ preparation environment."""
 from dataclasses import fields
+import json
 import math
 import os
 from pathlib import Path
@@ -24,9 +25,14 @@ import sys
 from floodwarp.nz_demo.ui import bootstrap_dataset
 
 if __name__ == "__main__":
-    root = sys.argv[1]
+    root = Path(sys.argv[1]).expanduser().resolve()
     output = Path(sys.argv[2])
-    dataset = bootstrap_dataset(root=root)
+    if root.is_file():
+        if root.name not in ("merge_nz_lidar_scaled.nc", "merged_8m_dem_scaled.nc", "merged_10m_lidar_gapfilled.nc"):
+            raise ValueError("Choose the NZ dataset directory, or open this terrain using the map area picker")
+        root = root.parent
+    dataset = bootstrap_dataset(root=str(root))
+    dataset["dataset_root"] = str(root)
     if dataset.get("source_mode") == "national":
         dataset["hydraulic_resolutions_m"] = [5, 10]
     else:
@@ -35,6 +41,47 @@ if __name__ == "__main__":
         resolution = load_manifest(root=Path(root).expanduser().resolve())["resolution_m"]
         dataset["hydraulic_resolutions_m"] = [resolution] if resolution in (5, 10) else []
     output.write_text(json.dumps(dataset, allow_nan=False), encoding="utf-8")
+"""
+TILED_TERRAIN_COMMAND = """
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+from floodfm_terrain.store import NetCDFStore
+from netCDF4 import Dataset
+
+
+def read_terrain_store(*, request):
+    path = Path(request["path"])
+    with Dataset(path, mode="r") as dataset:
+        if not {"elevation_scaled", "dx", "dy", "ulx", "lry"}.issubset(dataset.variables):
+            raise ValueError("This file is not a tiled New Zealand DEM")
+        if "topology only" in str(getattr(dataset, "source_role", "")).lower():
+            raise ValueError("This file is marked as routing terrain only. Choose a hydraulic DEM")
+        dx = abs(float(dataset["dx"][...]))
+        datum = getattr(dataset, "vertical_datum", None)
+    if not np.isfinite(dx) or dx <= 0:
+        raise ValueError("Invalid spacing in the tiled DEM")
+    with NetCDFStore(path=path, expected_resolution_m=dx) as store:
+        west, south = float(store.ulx.min()), float(store.lry.min())
+        east, north = float(store.right.max()), float(store.top.max())
+        for origins in ((store.ulx - west) / dx, (north - store.top) / store.dy):
+            if not np.allclose(origins, np.rint(origins), rtol=0, atol=1e-7):
+                raise ValueError("Tiled DEM cells do not share one grid origin")
+        if "bounds" in request:
+            window = store.read_window(bounds=request["bounds"])
+            np.save(file=request["target"], arr=window.elevation, allow_pickle=False)
+            return dict(tiles=list(window.source_ids))
+        return dict(crs="EPSG:2193", bounds=[west, south, east, north],
+                    shape=[round((north-south)/store.dy), round((east-west)/dx)],
+                    transform=[dx, 0, west, 0, -store.dy, north, 0, 0, 1],
+                    cell_size=[dx, store.dy], vertical_datum=datum)
+
+
+if __name__ == "__main__":
+    request = json.loads(sys.argv[1])
+    print(json.dumps(read_terrain_store(request=request), allow_nan=False))
 """
 # The supported NZ provider exports geographic inputs through its existing jobs.
 # Adapt its original UI defaults within this isolated process only.
@@ -261,6 +308,21 @@ class NZPreparation:
                 message = completed.stderr.strip().splitlines() or ['NZ catalogue failed']
                 raise ValueError(message[-1])
             return read_document(path=result_path)
+
+    def map_terrain(self, *, path, bounds=None, target=None):
+        """Read tiled NZ metadata or a single native window in the provider environment."""
+        request = dict(path=str(path))
+        if bounds is not None:
+            request.update(bounds=bounds, target=str(target))
+        try:
+            completed = subprocess.run(args=[str(self.python), '-I', '-c', TILED_TERRAIN_COMMAND, json.dumps(request)],
+                                       capture_output=True, text=True, timeout=120, check=False)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError('The NZ terrain read timed out. Try a smaller selection') from error
+        if completed.returncode:
+            message = completed.stderr.strip().splitlines() or ['NZ terrain read failed']
+            raise ValueError(message[-1])
+        return json.loads(completed.stdout.strip().splitlines()[-1])
 
     def aerial(self, *, session, tiles, resolution):
         if resolution not in (1.0, 5.0):

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FloodWarp · Local rainfall simulation</title><link rel="stylesheet" href="/leaflet.css"><link rel="stylesheet" href="/style.css"><script src="/leaflet.js" defer></script><script src="/map.js" defer></script><script src="/results.js" defer></script><script src="/nz.js" defer></script><script src="/app.js" defer></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FloodWarp · Local rainfall simulation</title><link rel="stylesheet" href="/leaflet.css"><link rel="stylesheet" href="/style.css"><script src="/leaflet.js" defer></script><script src="/map.js" defer></script><script src="/area.js" defer></script><script src="/results.js" defer></script><script src="/nz.js" defer></script><script src="/app.js" defer></script></head>
 <body><main>
 <header><span class="brand">FloodWarp</span><span class="badge">LOCAL · FP64</span><h1>Rainfall-driven inundation</h1><p>Choose your terrain, domain and rainfall hyetograph. Results stay on this computer.</p></header>
 <nav class="actions"><a href="#controls">Set up a model</a><a href="#saved-runs">Explore saved runs</a><a id="nz-nav" href="#nz-quick" hidden>NZ Quick Model</a></nav>
@@ -7,7 +7,7 @@
 <summary>NZ Quick Model</summary>
 <div class="grid">
 <div>
-<label for="nz-root">Local NZ dataset directory</label><div class="path"><input id="nz-root"><button type="button" data-browse="nz-root">Browse</button></div>
+<label for="nz-root">Local NZ dataset directory or national NetCDF</label><div class="path"><input id="nz-root"><button type="button" data-browse="nz-root">Browse</button></div>
 <label for="nz-output">Output parent directory</label><div class="path"><input id="nz-output"><button type="button" data-browse="nz-output">Browse</button></div>
 <button id="nz-load" type="button">Open offline map</button>
 <div id="nz-selection" hidden>
@@ -49,7 +49,8 @@
 <button id="nz-open-prepared" type="button">Review prepared model</button></details>
 <p id="nz-message" role="status"></p><button id="nz-cancel" type="button" hidden>Cancel preparation task</button>
 </div>
-<div><div id="nz-map" class="local-map" aria-label="Offline NZ outlet and area selection map" hidden></div><p id="nz-map-note"></p></div>
+<div><div id="nz-map-controls" class="map-controls" hidden><label><input type="checkbox" id="nz-basemap"> OpenStreetMap</label></div>
+<div id="nz-map" class="local-map" aria-label="NZ outlet and area selection map" hidden></div><p id="nz-map-note"></p></div>
 </div>
 </details>
 <fieldset id="controls" disabled>
@@ -65,6 +66,22 @@
 <section class="card"><h2>1. Terrain &amp; domain</h2>
 <label for="dem">DEM · projected-metre GeoTIFF</label><div class="path"><input id="dem" name="dem" required placeholder="/path/to/terrain.tif"><button type="button" data-browse="dem">Browse</button></div>
 <label for="vertical_datum">Elevation datum · metres</label><input id="vertical_datum" name="vertical_datum" required value="local"><small>Enter the recorded datum, e.g. NZVD2016. “local” explicitly asserts an unrecorded local datum.</small>
+<details id="map-area-setup" hidden>
+<summary>Choose model area on map</summary>
+<label for="area-source">Local GeoTIFF or NetCDF DEM</label><div class="path"><input id="area-source"><button type="button" data-browse="area-source">Browse</button></div>
+<button id="area-open" type="button">Open terrain on map</button>
+<div id="area-panel" hidden>
+<div id="area-variable-field" hidden><label for="area-variable">Elevation variable</label><select id="area-variable"></select></div>
+<p id="area-grid-detail"></p>
+<div id="area-projected-field" class="settings" hidden>
+<div><label for="area-epsg">Model CRS (EPSG)</label><input id="area-epsg" type="number" min="1" step="1" value="2193"></div>
+<div><label for="area-resolution">Model cell size (m)</label><input id="area-resolution" type="number" min="0" step="any" placeholder="e.g. 10"></div>
+</div>
+<div class="map-controls"><label><input type="checkbox" id="area-basemap"> OpenStreetMap</label><button id="area-draw" type="button" disabled>Draw area</button><button id="area-use" type="button" disabled>Use selected area</button></div>
+<div id="area-map" class="local-map" aria-label="DEM coverage and model area selection"></div><p id="area-map-status" role="status"></p>
+</div>
+<p id="area-message" role="status"></p>
+</details>
 <label for="domain_mode">Model domain</label><select id="domain_mode" name="domain_mode"><option value="all">Use all valid DEM cells</option><option value="raster">Aligned binary mask GeoTIFF</option><option value="polygon">Polygon · GeoPackage / GeoJSON</option></select>
 <div id="domain-field" hidden><label for="domain">Domain path</label><div class="path"><input id="domain" name="domain"><button type="button" data-browse="domain">Browse</button></div><small>One polygon layer with a declared CRS; rasterised on cell centres. Enclosed holes remain closed.</small></div>
 </section>
@@ -96,6 +113,7 @@
 </div><p class="hint">FREE opens interfaces to exterior-connected inactive cells and active raster edges. Enclosed NoData holes stay closed. No stage boundaries are inferred. Sparse execution, CFL, timestep and CUDA-graph defaults come from the supported solver.</p></details>
 <div class="actions"><button id="validate" type="submit">Validate &amp; review</button><span id="message" role="alert"></span></div>
 <input id="preset_manifest" name="preset_manifest" type="hidden">
+<input id="terrain_source_manifest" name="terrain_source_manifest" type="hidden">
 <label><input id="record_frames" name="record_frames" type="checkbox"> Record depth frames for the 3D viewer</label>
 <div id="animation-field" hidden><label for="animation_interval_s">Animation interval (s)</label><input id="animation_interval_s" name="animation_interval_s" type="number" min="0" step="any" placeholder="Use diagnostic interval"></div>
 </form>

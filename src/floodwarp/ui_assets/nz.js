@@ -96,13 +96,15 @@ async function loadNZDataset() {
     const root = byId('nz-root').value;
     const result = await api('/nz/bootstrap', {root, output_parent:byId('nz-output').value});
     if (revision !== nzRevision) return;
-    nzDataset = {...result, root, storms:result.storm_options || {[result.event.ari_years]:result.storm_durations_h}};
+    nzDataset = {...result, root:result.dataset_root || root, selectionPath:root,
+      storms:result.storm_options || {[result.event.ari_years]:result.storm_durations_h}};
     nzSelection = null; nzAccepted = false; nzDrawing = null; nzDelineated = false; nzDomain = null;
     byId('nz-candidates').replaceChildren(); byId('nz-domain-summary').textContent = '';
     byId('nz-selection').hidden = false;
+    byId('nz-map-controls').hidden = false;
     byId('nz-map').hidden = false;
     if (nzMap) nzMap.remove();
-    nzMap = makeLocalMap('nz-map');
+    nzMap = makeLocalMap('nz-map', 'nz-basemap');
     nzMap.on('click', selectNZPoint);
     L.geoJSON(result.map, {interactive:false, style:{color:'#607a68', weight:1, fillColor:'#dce7dc', fillOpacity:0.35}}).addTo(nzMap);
     nzMarkers = L.layerGroup().addTo(nzMap);
@@ -129,7 +131,7 @@ async function loadNZDataset() {
   finally { nzBusy = false; updateNZControls(); }
 }
 async function selectNZPoint(event) {
-  if (nzBusy || !nzDataset || nzDataset.root !== byId('nz-root').value) return;
+  if (nzBusy || !nzDataset || nzDataset.selectionPath !== byId('nz-root').value) return;
   if (nzDrawing) {
     nzDrawing.push([event.latlng.lng, event.latlng.lat]);
     nzMarkers.clearLayers();
@@ -248,10 +250,12 @@ function nzRootChanged() {
   invalidateNZDomain();
   nzDataset = null; nzSelection = null; nzDrawing = null; nzAccepted = false;
   byId('nz-selection').hidden = true;
+  byId('nz-map-controls').hidden = true;
   byId('nz-map').hidden = true;
   setNZMessage('Open the selected dataset to use its offline map.');
 }
 function nzInputChanged(event) {
+  if (event.target.id === 'nz-basemap') return;
   if (event.target.id === 'nz-root') {
     nzRootChanged();
     return;

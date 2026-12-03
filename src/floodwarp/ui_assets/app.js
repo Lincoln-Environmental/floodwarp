@@ -124,6 +124,11 @@ function review(result, revision, focus=false, signature=null) {
     ['CFL',settings.cfl], ['Dry depth',settings.dry_depth_m+' m'], ['Gravity',settings.gravity_m_s2+' m/s²'],
     ['Bed',settings.bed_reconstruction], ['Trace revision',settings.cfl_trace_revision],
     ['Thin-film flux revision',settings.thin_film_flux_revision],
+    ['Terrain source',s.terrain_source?.source.path],
+    ['Elevation variable',s.terrain_source?.variable],
+    ['Terrain resampling',s.terrain_source?.resampling === 'nearest' ? 'Nearest neighbour onto selected projected grid' : null],
+    ['NoData cells in selected window',s.terrain_source ? s.terrain_source.missing_cells : null],
+    ['Source coverage',s.terrain_source?.extends_outside_source ? 'Part of the selection lies outside the DEM' : null],
     ['Rainfall duration',nz ? formatRunDuration(nz.rainfall_duration_s) : null],
     ['Recession',nz ? formatRunDuration(nz.recession_s) : null],
     ['Routing DEM',nz?.routing_resolution_m ? nz.routing_resolution_m+' m' : null],
@@ -288,7 +293,9 @@ function invalidateReview(source) {
   const message = source === 'nz' ? 'nz-message' : 'message';
   byId(message).textContent = 'Inputs changed. Review the updated inputs before launching.';
 }
-function invalidateManualReview() { invalidateReview('manual'); }
+function invalidateManualReview(event) {
+  if (!event?.target.closest('#map-area-setup')) invalidateReview('manual');
+}
 async function init() {
   try {
     const b=await api('/bootstrap'); token=b.token; browseDirectory=b.directory; ordinaryDefaults=b.ordinary_defaults; exampleInputs=b.example;
@@ -304,6 +311,7 @@ async function init() {
     byId('device').value = b.defaults.device;
     initializeResults(b.ordinary_defaults.output_parent);
     initializeNZ(b);
+    if (b.map_area_available) initializeArea();
     byId('example').onclick=loadSmallExample; byId('orton').onclick=loadOrton;
     for(const name of ['domain_mode','distribution','roughness_mode','infiltration_mode','boundary','record_frames']) byId(name).onchange=visibility;
     byId('run-form').onsubmit=validate; byId('run').onclick=start;

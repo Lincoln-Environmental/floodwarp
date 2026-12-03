@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from floodwarp.ui_runner import (RunConfig, available_devices, create_run_directory,
     prepare_run, resolved_run_config, write_json)
 from floodwarp.ui_fields import boundary_template
+from floodwarp.ui_area import AREA_SOURCE_SUFFIXES, inspect_area_source, prepare_area_source
 from floodwarp.ui_review import preparation_review
 from floodwarp.ui_nz import NZPreparation, nz_review_context, reviewed_plan
 from floodwarp.ui_saved import PRODUCTS, SavedRuns, completed_runs, inundation_result, read_document, run_product
@@ -177,7 +178,7 @@ def directory_listing(*, path):
         directory = directory.parent
     entries = []
     for child in directory.iterdir():
-        if not child.name.startswith('.') and (child.is_dir() or child.suffix.lower() in ('.tif', '.tiff', '.gpkg', '.geojson', '.csv')):
+        if not child.name.startswith('.') and (child.is_dir() or child.suffix.lower() in (*AREA_SOURCE_SUFFIXES, '.gpkg', '.geojson', '.csv')):
             entries.append(dict(name=child.name, path=str(child), directory=child.is_dir()))
     return dict(path=str(directory), parent=str(directory.parent), entries=sorted(entries, key=entry_key))
 
@@ -254,7 +255,7 @@ class LocalHandler(BaseHTTPRequestHandler):
             parsed = urlsplit(self.path)
             app = self.server.app
             assets = Path(__file__).with_name('ui_assets')
-            if parsed.path in ('/', '/app.js', '/style.css', '/map.js', '/results.js', '/nz.js',
+            if parsed.path in ('/', '/app.js', '/style.css', '/map.js', '/area.js', '/results.js', '/nz.js',
                                '/leaflet.js', '/leaflet.css'):
                 name = 'index.html' if parsed.path == '/' else parsed.path[1:]
                 self.respond(data=(assets/name).read_bytes(), content_type=mimetypes.guess_type(name)[0])
@@ -266,7 +267,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                 example = assets/'example'
                 self.respond(data=dict(token=app.token, directory=str(app.initial_directory),
                     defaults=defaults, ordinary_defaults=ordinary_defaults, devices=available_devices(),
-                    nz_available=app.nz is not None, has_configuration=app.default_config is not None,
+                    nz_available=app.nz is not None, map_area_available=True, has_configuration=app.default_config is not None,
                     orton_directory=find_orton_archive(directory=app.initial_directory), orton_catalog=preset_catalog(),
                     orton_resolution_m=app.orton_resolution_m,
                     validated=None if app.validated is None else app.validated['result'],
@@ -313,6 +314,13 @@ class LocalHandler(BaseHTTPRequestHandler):
             app = self.server.app
             if self.path == '/browse':
                 result = directory_listing(path=Path(request['path']))
+            elif self.path == '/area/source':
+                result = inspect_area_source(path=request['path'], adapter=app.nz)
+            elif self.path == '/area/prepare':
+                result = prepare_area_source(path=request['path'], stamp=request['source'],
+                    variable=request['variable'], selection=request['selection'], output_parent=request['output_parent'],
+                    vertical_datum=request['vertical_datum'], adapter=app.nz,
+                    epsg=request.get('epsg'), resolution_m=request.get('resolution_m'))
             elif self.path == '/preset/orton':
                 result = app.load_orton(directory=request['directory'], output_parent=request['output_parent'],
                                         resolution_m=request.get('resolution_m', ORTON_NATIVE_RESOLUTION_M))
