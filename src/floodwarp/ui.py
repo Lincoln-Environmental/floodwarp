@@ -20,7 +20,7 @@ from floodwarp.ui_runner import (RunConfig, available_devices, create_run_direct
 from floodwarp.ui_fields import boundary_template
 from floodwarp.ui_area import AREA_SOURCE_SUFFIXES, inspect_area_source, prepare_area_source
 from floodwarp.ui_review import preparation_review
-from floodwarp.ui_nz import NZ_SETUP_MESSAGE, new_nz_preparation, nz_review_context, reviewed_plan
+from floodwarp.ui_nz import NZPreparation, nz_setup_error, nz_review_context, reviewed_plan
 from floodwarp.ui_saved import PRODUCTS, SavedRuns, completed_runs, inundation_result, read_document, run_product
 from floodwarp.ui_animation import SavedViewers, viewer_resource
 from floodwarp.viewer_maps import viewer_map_coordinates
@@ -51,7 +51,8 @@ class LocalApplication:
         self.template = None
         self.saved_runs = SavedRuns()
         self.viewers = SavedViewers()
-        self.nz = new_nz_preparation(python=nz_python)
+        self.nz_setup_error = None if nz_python else nz_setup_error()
+        self.nz = None if self.nz_setup_error else NZPreparation(python=nz_python or sys.executable)
         self.nz_aerial = Path(nz_aerial).expanduser().resolve() if nz_aerial else None
 
     def validate(self, *, config):
@@ -78,7 +79,7 @@ class LocalApplication:
 
     def nz_adapter(self):
         if self.nz is None:
-            raise ValueError(NZ_SETUP_MESSAGE)
+            raise ValueError(self.nz_setup_error)
         return self.nz
 
     def load_orton(self, *, directory, output_parent, resolution_m=ORTON_NATIVE_RESOLUTION_M):
@@ -269,7 +270,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                 example = assets/'example'
                 self.respond(data=dict(token=app.token, directory=str(app.initial_directory),
                     defaults=defaults, ordinary_defaults=ordinary_defaults, devices=available_devices(),
-                    nz_available=app.nz is not None, nz_setup_message=NZ_SETUP_MESSAGE, map_area_available=True, has_configuration=app.default_config is not None,
+                    nz_available=app.nz is not None, nz_setup_message=app.nz_setup_error, map_area_available=True, has_configuration=app.default_config is not None,
                     orton_directory=find_orton_archive(directory=app.initial_directory), orton_catalog=preset_catalog(),
                     orton_resolution_m=app.orton_resolution_m,
                     validated=None if app.validated is None else app.validated['result'],

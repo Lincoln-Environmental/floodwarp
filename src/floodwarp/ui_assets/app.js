@@ -171,6 +171,7 @@ function review(result, revision, focus=false, signature=null) {
     ['Source coverage',s.terrain_source?.extends_outside_source ? 'Part of the selection lies outside the DEM' : null],
     ['Rainfall duration',nz ? formatRunDuration(nz.rainfall_duration_s) : null],
     ['Recession',nz ? formatRunDuration(nz.recession_s) : null],
+    ['NZ preparation identity',context?.provenance_status],
     ['Routing DEM',nz?.routing_resolution_m ? nz.routing_resolution_m+' m' : null],
     ['Diagnostic interval',s.interval_s+' s'],
     ['Checkpoint interval',s.checkpoint_interval_s ? s.checkpoint_interval_s+' s' : 'Every diagnostic'],

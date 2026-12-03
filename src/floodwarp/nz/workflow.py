@@ -12,6 +12,8 @@ from pyproj import Transformer
 from shapely.geometry import mapping, shape
 from shapely.ops import transform
 
+from floodwarp.nz.dependency import verify_dependency
+from floodwarp.nz.export_identity import export_manifest
 from floodwarp.nz.adapter import write_ui_inputs
 from floodwarp.nz.boundaries import coastal_boundary_request, load_boundary_policy
 from floodwarp.nz.domain import delineate_domain
@@ -227,6 +229,7 @@ def delineate_selection(*, request):
 
 
 def prepare_selection(*, request):
+    verify_dependency()
     from floodfm_data import hash_payload
 
     culvert_source = request.get('culvert_source', '') if request.get('culverts_enabled') else None
@@ -351,5 +354,7 @@ def prepare_selection(*, request):
         ),
         dataset_manifest_sha256=hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest(),
     )
+    plan['preparation_schema'] = 2
+    plan['export_manifest'] = export_manifest(config=plan['config'], model_hash=plan['model_hash'])
     write_document(path=output / 'plan.json', document=plan)
     return plan

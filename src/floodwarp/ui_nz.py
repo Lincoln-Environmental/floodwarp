@@ -12,16 +12,15 @@ import tempfile
 from threading import Thread
 import time
 
+from floodwarp.nz.dependency import INSTALL, verify_dependency
+from floodwarp.nz.export_identity import review_export
 from floodwarp.solver_defaults import DEFAULT_SOLVER_METHOD
 from floodwarp.ui_runner import RunConfig, file_identity, output_targets, read_hyetograph, write_json
 from floodwarp.ui_saved import read_document
 
 
 NZ_DEPENDENCIES = ('floodfm_terrain', 'floodfm_data', 'geopandas', 'netCDF4', 'pyarrow', 'sklearn')
-NZ_SETUP_MESSAGE = (
-    'Install the optional FloodWarp NZ preparation dependencies in this Python environment. '
-    'You can still review an existing preparation or choose terrain in the model area map.'
-)
+NZ_SETUP_MESSAGE = INSTALL
 ACTIONS = ('snap', 'delineate', 'prepare')
 CONFIG_FIELDS = {field.name for field in fields(RunConfig)}
 # Conservative construction/array allowances including face workspaces and
@@ -83,6 +82,10 @@ def nz_allocation(*, method):
 
 def nz_review_context(*, context, prepared):
     summary = prepared.summary
+    manifest = context.get('export_manifest')
+    if manifest and manifest['files'] != {role: item['sha256'] for role, item in summary['inputs'].items()}:
+        raise ValueError('Prepared fields differ from the verified NZ export')
+    context['reviewed_field_signature'] = summary['prepared_signature']
     settings = context['nz_execution']
     allocation = nz_allocation(method=summary['solver'])
     requested_resolution = settings.pop('model_resolution_m', None)
@@ -111,6 +114,7 @@ def reviewed_plan(*, path, output_parent, device, request=None):
     plan = read_document(path=path)
     if not plan or not plan.get('config') or not plan.get('model_hash'):
         raise ValueError('Choose a completed NZ preparation plan')
+    provenance = review_export(plan=plan)
     options = dict(plan['config'])
     # The demo configuration describes exported inputs. The executing
     # FloodWarp version owns numerical, precision and scheduling defaults.
@@ -134,18 +138,25 @@ def reviewed_plan(*, path, output_parent, device, request=None):
     config = RunConfig.from_submission(options=options)
     context = {key: plan[key] for key in (
         'event', 'coverage', 'soil', 'conditioning', 'culverts', 'channel_roughness', 'boundary_assumption', 'coastal_boundary',
-        'lake_boundary', 'contributing_geojson', 'outlet_line_geojson', 'culvert_geojson', 'model_hash', 'qualification', 'qa_warnings',
-        'source_manifest', 'selection', 'input_fingerprint',
+        'lake_boundary', 'contributing_geojson', 'outlet_line_geojson', 'culvert_geojson', 'qualification', 'qa_warnings',
+        'source_manifest', 'selection',
     ) if key in plan}
+    context.update(provenance)
     context['preparation_source'] = file_identity(path=path)
     context['nz_execution'] = settings
     return config, context
 
 
-def new_nz_preparation(*, python=None):
-    if python is None and any(find_spec(module) is None for module in NZ_DEPENDENCIES):
-        return None
-    return NZPreparation(python=python or sys.executable)
+def nz_setup_error():
+    """Explain which locally installed provider dependency cannot be used."""
+    missing = [module for module in NZ_DEPENDENCIES if find_spec(module) is None]
+    if missing:
+        return f'Missing {", ".join(missing)}. {INSTALL}'
+    try:
+        verify_dependency()
+    except (ValueError, OSError) as error:
+        return str(error)
+    return None
 
 
 class NZPreparation:

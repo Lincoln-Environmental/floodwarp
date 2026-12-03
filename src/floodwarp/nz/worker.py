@@ -93,6 +93,9 @@ def run_job(*, directory):
 
 
 def main(*, arguments):
+    from floodwarp.nz.dependency import verify_dependency
+
+    verify_dependency()
     action, *options = arguments
     if action == 'job':
         run_job(directory=Path(options[0]))
