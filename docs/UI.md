@@ -84,6 +84,10 @@ Select **Launch reviewed model** once the inputs are ready. Editing inputs
 invalidates an in-progress or completed review. The worker checks the reviewed
 file identities and prepared fields before running.
 
+Select **Stop run** in the progress panel to stop the active simulation.
+The run is marked **Stopped** and its last completed checkpoint and written
+diagnostics remain in its output directory.
+
 ### Explore completed runs
 
 Enter a saved run directory or select **Find runs** under a results parent.

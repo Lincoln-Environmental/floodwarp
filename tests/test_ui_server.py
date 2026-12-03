@@ -42,8 +42,19 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_met
     url = f'http://127.0.0.1:{server.server_port}'
 
     class RunningProcess:
+        def __init__(self):
+            self.exited = threading.Event()
+            self.stop_count = 0
+
         def poll(self):
-            return None
+            return -15 if self.exited.is_set() else None
+
+        def terminate(self):
+            self.stop_count += 1
+
+        def wait(self, *, timeout):
+            assert self.exited.wait(timeout=timeout)
+            return self.poll()
 
     def launch_process(*, args, stdout, stderr):
         return RunningProcess()
@@ -105,6 +116,33 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_met
         assert 'checkpoint.npz.incomplete.npz' not in request_json(url=url+'/status')['files']
         assert request_json(url=url+'/status')['output'] == first['output']
         assert request_json(url=url+'/bootstrap')['validated'] is not None
+
+        output = Path(first['output'])
+        checkpoint = output/'checkpoint.npz'
+        checkpoint.write_bytes(b'previous complete checkpoint')
+        (output/'maximum_depth.tif').write_bytes(b'interrupted final output')
+        process = server.app.process
+        with pytest.raises(HTTPError):
+            request_json(url=url+'/stop', data=dict(output=str(output)))
+        with pytest.raises(HTTPError):
+            request_json(url=url+'/stop', data=dict(output=str(tmp_path/'previous')), token=boot['token'])
+        assert process.stop_count == 0
+        try:
+            for _ in range(2):
+                stopping = request_json(url=url+'/stop', data=dict(output=str(output)), token=boot['token'])
+                assert stopping['state'] == 'stopping'
+                assert not stopping['can_stop']
+            assert process.stop_count == 1
+        finally:
+            process.exited.set()
+        stopped = request_json(url=url+'/status')
+        assert stopped['state'] == 'stopped' and stopped['error'] is None
+        assert json.loads((output/'status.json').read_text())['state'] == 'stopped'
+        assert checkpoint.read_bytes() == b'previous complete checkpoint'
+        assert 'checkpoint.npz' in stopped['files']
+        assert 'maximum_depth.tif' not in stopped['files']
+        assert request_json(url=url+'/stop', data=dict(output=str(output)), token=boot['token'])['state'] == 'stopped'
+        assert request_json(url=url+'/run', data=request, token=boot['token'])['output'] != str(output)
     finally:
         server.shutdown()
         server.server_close()

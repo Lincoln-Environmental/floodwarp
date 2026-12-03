@@ -27,6 +27,11 @@ from floodwarp.ui_presets import (
 )
 
 
+STOP_TIMEOUT_S = 5
+STOPPED_PRODUCTS = ('checkpoint.npz', 'water_balance.csv', 'boundary_flow.csv', 'runtime.csv',
+                    'diagnostics.json', 'metrics.json', 'run_config.json', 'preparation.json', 'run.log')
+
+
 class LocalApplication:
     def __init__(self, *, initial_directory, nz_python=None, nz_aerial=None):
         initial_directory = ui_start_directory(directory=initial_directory)
@@ -35,6 +40,7 @@ class LocalApplication:
         self.default_output_parent = initial_directory/'outputs' if (initial_directory/'outputs').is_dir() else initial_directory
         self.lock = threading.RLock()
         self.process = None
+        self.stop_requested = False
         self.output = None
         self.started = None
         self.validated = None
@@ -89,14 +95,17 @@ class LocalApplication:
 
     def start(self, *, config):
         with self.lock:
-            if self.process is not None and self.process.poll() is None:
-                raise ValueError('A run is already active; wait for it to finish')
+            if self.process is not None:
+                if self.process.poll() is None:
+                    raise ValueError('A run is already active; wait for it to finish')
+                self.status()
             if self.validated is None or self.validated['config'] != asdict(config):
                 self.validate(config=config)
             summary = self.validated['result']['summary']
             inputs = summary['inputs']
             self.output = create_run_directory(parent=Path(config.output_parent).expanduser())
             self.started = time.monotonic()
+            self.stop_requested = False
             options = resolved_run_config(config=config, summary=summary)
             options['device'] = summary['device']
             write_json(path=self.output/'request.json', value=dict(
@@ -115,21 +124,51 @@ class LocalApplication:
                 raise
             return self.status()
 
+    def stop(self, *, output):
+        with self.lock:
+            if self.output is None or output != str(self.output):
+                raise ValueError('This Stop request does not match the current run')
+            status = self.status()
+            if not status['can_stop']:
+                return status
+            self.process.terminate()
+            self.stop_requested = True
+            threading.Thread(target=self.wait_for_stop, kwargs=dict(process=self.process), daemon=True).start()
+            return self.status()
+
+    def wait_for_stop(self, *, process):
+        try:
+            process.wait(timeout=STOP_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        with self.lock:
+            if self.process is process:
+                self.status()
+
     def status(self):
-        if self.output is None:
-            return dict(state='idle')
-        status = json.loads((self.output/'status.json').read_text())
-        if self.process is not None:
-            code = self.process.poll()
-            if code is None:
-                status['elapsed_s'] = time.monotonic() - self.started
-            elif status['state'] == 'running':
-                status.update(state='failed', error=f'Worker exited with code {code}; inspect run.log')
-                write_json(path=self.output/'status.json', value=status)
-        # An interrupted atomic checkpoint write may leave a temporary NPZ.
-        # Offer only complete, named products rather than every matching suffix.
-        status['files'] = [name for name in PRODUCTS if (self.output/name).is_file()]
-        return status
+        with self.lock:
+            if self.output is None:
+                return dict(state='idle')
+            path = self.output/'status.json'
+            code = self.process.poll() if self.process is not None else None
+            status = json.loads(path.read_text())
+            if self.process is not None:
+                if code is None:
+                    status['elapsed_s'] = time.monotonic() - self.started
+                    if self.stop_requested and status['state'] == 'running':
+                        status['state'] = 'stopping'
+                elif status['state'] == 'running':
+                    if self.stop_requested:
+                        status.update(state='stopped', elapsed_s=time.monotonic() - self.started, error=None)
+                    else:
+                        status.update(state='failed', error=f'Worker exited with code {code}; inspect run.log')
+                    write_json(path=path, value=status)
+            status['can_stop'] = status['state'] == 'running' and self.process is not None
+            # A worker stopped during final output can leave unpublished rasters.
+            products = STOPPED_PRODUCTS if status['state'] in ('stopped', 'stopping') else PRODUCTS
+            status['files'] = [name for name in products if (self.output/name).is_file()]
+            return status
 
 
 def directory_listing(*, path):
@@ -283,6 +322,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                 result = app.start(config=RunConfig.from_submission(options=request))
             elif self.path == '/run-reviewed':
                 result = app.launch_reviewed(identifier=request['review_id'])
+            elif self.path == '/stop':
+                result = app.stop(output=request['output'])
             elif self.path == '/runs/open':
                 result = app.saved_runs.open(directory=request['directory'])
             elif self.path == '/viewer/open':

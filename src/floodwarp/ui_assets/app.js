@@ -1,6 +1,7 @@
 'use strict';
 let token = '', pickerTarget = '', browseDirectory = '', busy = false, ordinaryDefaults = null, exampleInputs = null;
 let currentReview = null, reviewRevision = 0, reviewSource = null, displayedResult = '', workerRunning = false;
+let activeOutput = '', stopPending = false, progressRevision = 0;
 function byId(id) { return document.getElementById(id); }
 const numeric = ['duration_s', 'manning_n', 'infiltration_mm_h', 'interval_s', 'checkpoint_interval_s'];
 function config() {
@@ -178,11 +179,30 @@ async function start(event) {
   } catch(error) { byId('launch-message').textContent = error.message; }
   finally { busy = false; }
 }
+async function stopRun() {
+  if (stopPending || !activeOutput || byId('stop-run').disabled) return;
+  stopPending = true;
+  byId('stop-run').disabled = true;
+  byId('stop-message').textContent = '';
+  try {
+    await api('/stop', {output:activeOutput});
+  } catch(error) { byId('stop-message').textContent = error.message; }
+  finally {
+    stopPending = false;
+    await refresh();
+  }
+}
 async function refresh() {
+  const revision = ++progressRevision;
   try {
     const s = await api('/status');
-    workerRunning = s.state === 'running';
+    if (revision !== progressRevision) return;
+    workerRunning = s.state === 'running' || s.state === 'stopping';
     byId('run').disabled = busy || workerRunning || !currentReview;
+    if (activeOutput !== (s.output || '')) byId('stop-message').textContent = '';
+    activeOutput = s.output || '';
+    byId('stop-run').hidden = !s.can_stop && s.state !== 'stopping';
+    byId('stop-run').disabled = stopPending || !s.can_stop;
     if (s.state === 'idle') return;
     byId('progress').hidden = false;
     byId('state').textContent = s.state.charAt(0).toUpperCase()+s.state.slice(1);
@@ -204,7 +224,9 @@ async function refresh() {
       displayedResult = s.output;
       await openSavedRun(s.output, false);
     }
-  } catch(error) { byId('message').textContent = 'Progress unavailable: '+error.message; }
+  } catch(error) {
+    if (revision === progressRevision) byId('message').textContent = 'Progress unavailable: '+error.message;
+  }
 }
 async function browse(path) {
   try {
@@ -285,6 +307,7 @@ async function init() {
     byId('example').onclick=loadSmallExample; byId('orton').onclick=loadOrton;
     for(const name of ['domain_mode','distribution','roughness_mode','infiltration_mode','boundary','record_frames']) byId(name).onchange=visibility;
     byId('run-form').onsubmit=validate; byId('run').onclick=start;
+    byId('stop-run').onclick=stopRun;
     byId('orton_directory').addEventListener('input', invalidateManualReview);
     byId('run-form').addEventListener('input', invalidateManualReview);
     for(const button of document.querySelectorAll('[data-browse]')) button.onclick=function openPicker() {pickerTarget=button.dataset.browse; byId('choose-directory').hidden=!['output_parent','orton_directory','saved-parent','saved-directory','nz-root','nz-output','nz-prepared'].includes(pickerTarget); byId('picker').showModal(); browse(byId(pickerTarget).value || browseDirectory);};
