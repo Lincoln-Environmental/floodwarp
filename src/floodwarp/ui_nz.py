@@ -116,8 +116,6 @@ def reviewed_plan(*, path, output_parent, device, request=None):
     # FloodWarp version owns numerical, precision and scheduling defaults.
     for name in DEMO_EXECUTION_FIELDS:
         options.pop(name, None)
-    if options.pop('culverts_json', ''):
-        raise ValueError('This preparation contains optional NZ culverts. Prepare without culverts for this UI.')
     settings = nz_execution_settings(request=request or {}, defaults=plan.get('execution_settings'))
     options.update(output_parent=str(output_parent), solver_method=settings['solver_method'], device=device)
     if 'recession_s' in settings:
@@ -135,8 +133,8 @@ def reviewed_plan(*, path, output_parent, device, request=None):
         raise ValueError('Unsupported NZ preparation options: ' + ', '.join(sorted(unsupported)))
     config = RunConfig.from_submission(options=options)
     context = {key: plan[key] for key in (
-        'event', 'coverage', 'soil', 'conditioning', 'boundary_assumption', 'coastal_boundary',
-        'lake_boundary', 'contributing_geojson', 'model_hash', 'qualification', 'qa_warnings',
+        'event', 'coverage', 'soil', 'conditioning', 'culverts', 'channel_roughness', 'boundary_assumption', 'coastal_boundary',
+        'lake_boundary', 'contributing_geojson', 'outlet_line_geojson', 'culvert_geojson', 'model_hash', 'qualification', 'qa_warnings',
         'source_manifest', 'selection', 'input_fingerprint',
     ) if key in plan}
     context['preparation_source'] = file_identity(path=path)

@@ -206,7 +206,7 @@ class RoutingTerrainStore:
         return self.store.read_window(bounds)
 
 
-def delineate_lidar(*, aoi, config, resolution_m, initial_bounds=None):
+def delineate_lidar(*, aoi, config, resolution_m, bay_mouth=None, initial_bounds=None):
     """Use the 10 m routing surface inside FloodFM's existing catchment workflow."""
     from floodfm_terrain.prep.catchment import delineate_catchment_domain
     from floodwarp.nz.lidar_routing import condition_lidar_for_routing, lidar_flow_directions
@@ -220,7 +220,11 @@ def delineate_lidar(*, aoi, config, resolution_m, initial_bounds=None):
         original.__code__, namespace, original.__name__, original.__defaults__, original.__closure__
     )
     function.__kwdefaults__ = original.__kwdefaults__
-    if aoi.metadata.get('point_easting_m') is not None:
+    if config.coastal_receiving_system_enabled:
+        from floodwarp.nz.coastal import coastal_delineator
+
+        function = coastal_delineator(function=function, mouth=bay_mouth)
+    elif aoi.metadata.get('point_easting_m') is not None:
         function = accepted_point_delineator(function)
     if initial_bounds is not None:
         function = initial_window_delineator(function, initial_bounds)

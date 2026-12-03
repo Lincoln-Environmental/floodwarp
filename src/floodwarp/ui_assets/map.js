@@ -41,7 +41,10 @@ function showTerrainMap(result) {
   for (const [key, overlay] of Object.entries(reviewLayers)) select.add(new Option(overlay.label, key));
   if (reviewLines) reviewMap.removeLayer(reviewLines);
   reviewLines = L.layerGroup().addTo(reviewMap);
-  const contributing = result.preparation_context?.contributing_geojson;
+  const context = result.preparation_context;
+  const contributing = context?.contributing_geojson;
+  if (context?.outlet_line_geojson) L.geoJSON(context.outlet_line_geojson, {style:{color:'#25799a', weight:3}}).addTo(reviewLines);
+  if (context?.culvert_geojson) L.geoJSON(context.culvert_geojson, {style:{color:'#b92047', weight:4}}).addTo(reviewLines);
   if (contributing) L.geoJSON(contributing, {style:{color:'#177752', dashArray:'6 4', fill:false}}).addTo(reviewLines);
   if (result.domain_geojson) L.geoJSON(result.domain_geojson, {style:{color:'#6d4297', weight:2, fill:false}}).addTo(reviewLines);
   L.geoJSON(result.boundary_geojson, {style:boundaryStyle, onEachFeature:describeBoundary}).addTo(reviewLines);

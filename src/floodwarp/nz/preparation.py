@@ -21,6 +21,8 @@ def prepare_model(
     soil_uncovered_policy: str | None = None,
     device: str = 'cpu',
     roughness_uncovered_n: float | None = None,
+    channel_manning_n: float | None = None,
+    culvert_source: str | None = None,
 ):
     from floodfm_data import (
         PreparedFloodModel,
@@ -164,10 +166,36 @@ def prepare_model(
         )
     for name in ('channel_recovery', 'channel_recovery_native'):
         terrain_warnings.extend(conditioning.get('diagnostics', {}).get(name, {}).get('qa_warnings', []))
+    from floodwarp.nz.options import apply_channel_roughness, import_culverts
+
+    confirmed = None
+    if channel_manning_n is not None:
+        import rasterio
+
+        path = output / 'terrain_qa/confirmed_channels.tif'
+        if not path.is_file():
+            raise ValueError('Channel roughness needs the verified hydraulic confirmed-channel raster')
+        with rasterio.open(path) as source:
+            confirmed = (source.read(1) == 1) & grid.mask
+    manning, channel_summary = apply_channel_roughness(
+        values=roughness.manning_n,
+        active=grid.mask,
+        confirmed=confirmed,
+        channel_n=channel_manning_n,
+    )
+    structures, culvert_summary = (), dict(enabled=False, count=0)
+    if culvert_source is not None:
+        structures, culvert_summary = import_culverts(
+            path=culvert_source,
+            grid=grid,
+            bed=bed,
+            vertical_datum=manifest['vertical_datum'],
+        )
     model = PreparedFloodModel(
         grid=grid.grid_metadata(),
         bed_elevation=bed,
-        manning_n=roughness.manning_n,
+        manning_n=manning,
+        structures=structures,
         active_mask=grid.mask,
         rainfall=rain.forcing,
         rainfall_event_depth_m=rain.event_depth_m,
@@ -207,7 +235,11 @@ def prepare_model(
         domain_metadata=domain.diagnostics,
         qa_warnings=tuple(domain.qa_warnings) + tuple(terrain_warnings) + tuple(roughness.warnings),
         qa_results=dict(
-            hydraulic_diagnostic_enabled=national, infiltration=soil_summary, conditioning=conditioning
+            hydraulic_diagnostic_enabled=national,
+            infiltration=soil_summary,
+            conditioning=conditioning,
+            channel_roughness=channel_summary,
+            culverts=culvert_summary,
         ),
         **soil_fields,
     )
@@ -268,6 +300,12 @@ def prepare_model(
                         'Coastal CSV changed during preparation; prepare again with the current file'
                     )
             boundary_policy = coastal_stage_policy(
+                terrain=terrain, grid=grid, domain=domain, policy=boundary_policy
+            )
+        elif boundary_policy.get('mode') == 'lake_outlet':
+            from floodwarp.nz.lake import lake_outlet_policy
+
+            boundary_policy = lake_outlet_policy(
                 terrain=terrain, grid=grid, domain=domain, policy=boundary_policy
             )
         boundary = reviewed_boundaries(terrain=terrain, grid=grid, policy=boundary_policy, domain=domain)

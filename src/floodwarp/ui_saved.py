@@ -19,7 +19,7 @@ PRODUCTS = (
     'maximum_depth.tif', 'final_depth.tif', 'terrain.tif', 'water_balance.csv',
     'boundary_flow.csv', 'checkpoint.npz', 'run_config.json', 'diagnostics.json',
     'maximum_depth.png', 'run.log', 'map.json', 'maximum_map.png', 'final_map.png',
-    'terrain_map.png', 'metrics.json', 'runtime.csv', 'preparation.json',
+    'terrain_map.png', 'metrics.json', 'runtime.csv', 'preparation.json', 'culvert_diagnostics.json',
 )
 
 

@@ -192,8 +192,21 @@ and grid. Runtime is unmeasured for these configurations.
 
 FloodWarp uses the ordinary local input path to execute the reviewed model.
 `preparation.json` records the selected settings, preparation coverage,
-boundary assumptions, source manifest and input identities. This entry point
-supports exported Closed, FREE and prescribed-stage boundaries. The NZ controls cover catchment and hydraulic-area preparation with Closed, FREE and prescribed-stage faces.
+boundary assumptions, source manifest and input identities.
+
+Under **Assessment**, choose **Lake tributary or drawn downstream boundary**
+for an inland outlet. Confirm the stream upstream of the outlet, then choose
+**Draw downstream boundary**. Click across the stream, finish the line, and
+delineate. You can also use the confirmed point as the outlet. In **Preparation
+options**, select FREE outflow or enter a constant absolute water level in
+NZVD2016. Review shows the actual hydraulic faces.
+
+For a coastal stream, choose the floodplain, drainage watershed only, or full
+receiving-bay watershed in **Hydraulic scope**. The full-bay option uses a line
+drawn across the bay mouth and the local LINZ shoreline dataset. National map
+tools offer local elevation, optional DEM hillshade and the LINZ shoreline.
+Optional channel Manning values apply to confirmed channel cells. Surveyed
+circular culverts use corrected FV1 and the supplied invert elevations.
 
 The NZ preparation code was ported from `floodwarp-nz-demo/dev`
 `80a40670db58939c712480fe821e124e560de80b` onto FloodWarp `dev`

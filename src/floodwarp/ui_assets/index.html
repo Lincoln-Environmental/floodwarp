@@ -14,28 +14,49 @@
 <button id="nz-load" type="button">Open offline map</button>
 </div>
 <div id="nz-selection" hidden>
+<label for="nz-mode">Assessment</label><select id="nz-mode"><option value="stream">Stream catchment</option><option value="property">Property or drawn area</option><option value="lake_tributary">Lake tributary or drawn downstream boundary</option></select>
+<div id="nz-scope-field"><label for="nz-scope">Hydraulic scope</label><select id="nz-scope"><option value="hydraulic_aoi">Floodplain and its contributing catchments</option><option value="primary_watershed">Drainage watershed only</option><option value="full_receiving_bay">Full receiving-bay watershed</option></select></div>
 <div class="actions"><button id="nz-draw" type="button">Draw area</button><button id="nz-finish" type="button" disabled>Finish area</button><button id="nz-accept" type="button" disabled>Confirm outlet</button></div>
 <div id="nz-candidates"></div>
+<div id="nz-boundary-tools" hidden>
+<strong id="nz-boundary-label">Downstream boundary</strong>
+<div class="actions"><button id="nz-draw-boundary" type="button">Draw downstream boundary</button><button id="nz-undo-boundary" type="button" hidden>Undo last point</button><button id="nz-reset-boundary" type="button" hidden>Reset boundary</button></div>
+<small id="nz-boundary-help"></small>
+</div>
 <label for="nz-model-resolution">Hydraulic grid</label><select id="nz-model-resolution"><option value="10">10 m</option><option value="5">5 m</option></select>
 <div class="actions"><button id="nz-delineate" type="button" disabled>Delineate catchment</button></div>
 <p id="nz-domain-summary" role="status"></p>
+<button id="nz-zoom-catchment" type="button" hidden>Zoom to catchment</button>
 <div class="settings">
 <div><label for="nz-ari">Storm return period (years)</label><select id="nz-ari"></select></div>
-<div><label for="nz-duration">Storm duration (h)</label><select id="nz-duration"></select></div>
+<div><label for="nz-duration">Storm duration (h)</label><select id="nz-duration"></select><small id="nz-duration-note"></small></div>
 </div>
 <details><summary>Preparation options</summary>
 <label for="nz-profile">Storm profile</label><select id="nz-profile"><option value="hirds_v4">HIRDS v4 temporal profile</option><option value="nested_duration">Centred nested-duration</option></select>
 <label for="nz-region">Temporal region</label><select id="nz-region"><option value="new_zealand">New Zealand</option><option value="north_ni">North of North Island</option><option value="east_ni">East of North Island</option><option value="west_ni">West of North Island</option><option value="north_si">North of South Island</option><option value="east_si">East of South Island</option><option value="west_si">West of South Island</option></select>
+<label><input id="nz-conditioned" type="checkbox"> Use only existing validated corrected terrain</label>
+<label><input id="nz-channel-enabled" type="checkbox"> Override roughness on confirmed channels</label>
+<label for="nz-channel-n">Confirmed-channel Manning n</label><input id="nz-channel-n" type="number" min="0.000001" step="any" value="0.035" disabled>
+<label><input id="nz-culverts-enabled" type="checkbox"> Use surveyed circular culverts with corrected FV1</label>
+<div id="nz-culvert-field" hidden><label for="nz-culvert-source">Surveyed line layer with invert elevations</label><div class="path"><input id="nz-culvert-source"><button type="button" data-browse="nz-culvert-source">Browse</button></div></div>
 <label for="nz-soil">Soil coverage</label><select id="nz-soil"><option value="none">Zero infiltration</option><option value="error">Require covered soil data</option><option value="covered_mean">Use covered-soil mean at gaps</option></select>
 <label for="nz-roughness">Roughness coverage</label><select id="nz-roughness"><option value="error">Require mapped roughness</option><option value="fill">Use Manning n = 0.03 at gaps</option></select>
+<div id="nz-uncovered-field"><label for="nz-uncovered-n">Manning n at uncovered cells</label><input id="nz-uncovered-n" type="number" min="0.000001" step="any" value="0.03"></div>
+<div id="nz-lake-level-controls" hidden>
+<label for="nz-lake-mode">Downstream boundary condition</label><select id="nz-lake-mode"><option value="free">FREE outflow</option><option value="constant">Constant water level (NZVD2016)</option></select>
+<div id="nz-lake-level-field" hidden><label for="nz-lake-level">Absolute water level (m NZVD2016)</label><input id="nz-lake-level" type="number" step="any"></div>
+</div>
+<div id="nz-coastal-controls">
 <label for="nz-coast">Receiving-water boundary</label><select id="nz-coast"><option value="free">Dataset default (FREE where specified)</option><option value="constant">Constant coastal stage (NZVD2016)</option><option value="time_series">Coastal stage series (NZVD2016)</option></select>
 <div id="nz-level-field" hidden><label for="nz-level">Coastal stage (m)</label><input id="nz-level" type="number" step="any" value="0"></div>
-<div id="nz-series-field" hidden><label for="nz-series">Coastal stage CSV</label><div class="path"><input id="nz-series"><button type="button" data-browse="nz-series">Browse</button></div></div>
-<label><input id="nz-datum" type="checkbox"> Confirm national source elevations use NZVD2016</label>
+<div id="nz-series-field" hidden><label for="nz-series">Coastal stage CSV</label><div class="path"><input id="nz-series"><button type="button" data-browse="nz-series">Browse</button></div><label for="nz-coast-offset">Add to every series level (m)</label><input id="nz-coast-offset" type="number" step="any" value="0"></div>
+</div>
 <label for="nz-routing">Routing grid</label><select id="nz-routing"><option value="8">8 m DEM</option><option value="10">10 m preprocessed LiDAR</option></select>
 <label for="nz-radius">Stream search radius (m)</label><input id="nz-radius" type="number" min="8" max="2000" value="400">
-<label for="nz-stream-area">Minimum stream catchment area (m²)</label><input id="nz-stream-area" type="number" min="1000" max="100000000" value="250000">
+<label for="nz-stream-area">Minimum stream catchment area (m²)</label><input id="nz-stream-area" type="number" min="1000" max="100000000" value="5000000">
+<label for="nz-time-limit">Delineation time limit (s)</label><input id="nz-time-limit" type="number" min="10" max="600" value="90">
 </details>
+<label id="nz-datum-field" hidden><input id="nz-datum" type="checkbox"> I confirm the source elevations use NZVD2016</label>
 <button id="nz-prepare" class="primary" type="button" disabled>Prepare &amp; review</button>
 </div>
 <label for="nz-device">Compute device</label><select id="nz-device"><option value="auto">Automatic</option></select>
@@ -52,8 +73,8 @@
 <button id="nz-open-prepared" type="button">Review prepared model</button></details>
 <p id="nz-message" role="status"></p><button id="nz-cancel" type="button" hidden>Cancel preparation task</button>
 </div>
-<div><div id="nz-map-controls" class="map-controls" hidden><label><input type="checkbox" id="nz-basemap"> OpenStreetMap</label></div>
-<div id="nz-map" class="local-map" aria-label="NZ outlet and area selection map" hidden></div><p id="nz-map-note"></p></div>
+<div><div id="nz-map-controls" class="map-controls" hidden><label><input type="checkbox" id="nz-basemap"> OpenStreetMap</label><label><input type="checkbox" id="nz-hillshade"> Local DEM hillshade</label><label><input type="checkbox" id="nz-shoreline"> LINZ shoreline</label></div>
+<div id="nz-map" class="local-map" aria-label="NZ outlet and area selection map" hidden></div><p id="nz-map-note"></p><p id="nz-elevation" role="status"></p></div>
 </div>
 </details>
 <fieldset id="controls" disabled>

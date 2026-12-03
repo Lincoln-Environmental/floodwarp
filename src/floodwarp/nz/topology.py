@@ -28,7 +28,11 @@ def topology_key(*, manifest: dict, aoi, options: dict) -> str:
         point_metadata=aoi.metadata,
         options=options,
     )
-    if manifest.get('source_mode') == 'national':
+    if options.get('coastal_receiving_system_enabled'):
+        from floodwarp.nz.coastal import COASTAL_DOMAIN_POLICY
+
+        payload['coastal_domain_policy'] = COASTAL_DOMAIN_POLICY
+    elif manifest.get('source_mode') == 'national':
         from floodwarp.nz.routing_terrain import ACCEPTED_POINT_POLICY
 
         payload['accepted_point_policy'] = ACCEPTED_POINT_POLICY
@@ -157,13 +161,20 @@ def delineate_cached(*, root: Path, manifest: dict, aoi, config, options: dict, 
             aoi=aoi,
             config=config,
             resolution_m=manifest.get('routing_resolution_m', 8.0),
+            bay_mouth=options.get('receiving_bay_mouth'),
             initial_bounds=options.get('initial_window_bounds'),
         )
         domain.diagnostics['routing_terrain'] = (
             'Preprocessed 10 m LiDAR mean with 8 m gap fill, Priority-Flood spill elevations and D8 routing across flats'
         )
     else:
-        if manifest.get('source_mode') == 'national' and aoi.metadata.get('point_easting_m') is not None:
+        if config.coastal_receiving_system_enabled:
+            from floodwarp.nz.coastal import coastal_delineator
+
+            delineate_catchment_domain = coastal_delineator(
+                function=delineate_catchment_domain, mouth=options.get('receiving_bay_mouth')
+            )
+        elif manifest.get('source_mode') == 'national' and aoi.metadata.get('point_easting_m') is not None:
             from floodwarp.nz.routing_terrain import accepted_point_delineator
 
             delineate_catchment_domain = accepted_point_delineator(delineate_catchment_domain)
@@ -175,6 +186,11 @@ def delineate_cached(*, root: Path, manifest: dict, aoi, config, options: dict, 
             )
         domain = delineate_catchment_domain(aoi=aoi, config=config)
     domain = normalise_coastline_distances(domain)
+    if config.coastal_receiving_system_enabled:
+        receiving = domain.diagnostics.get('coastal_receiving_system', {})
+        if not receiving.get('selected') or receiving.get('shoreline_context_incomplete'):
+            reason = receiving.get('reason', 'no complete coastal receiving shoreline')
+            raise ValueError(f'Full receiving bay could not be resolved from the LINZ coastline: {reason}')
     if cache_root is not None and not config.retain_window_products:
         payload = _json_safe(value=domain_document(domain=domain))
         digest = hashlib.sha256(string=json.dumps(payload, sort_keys=True).encode()).hexdigest()

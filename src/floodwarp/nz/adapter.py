@@ -24,6 +24,7 @@ class AdaptedInputs:
     convention: str
     stage_series_x: tuple | None = None
     stage_series_y: tuple | None = None
+    structures: tuple = ()
 
 
 def adapt_model(
@@ -37,8 +38,8 @@ def adapt_model(
 ) -> AdaptedInputs:
     if not vertical_datum or not datum_evidence:
         raise ValueError('Explicit vertical datum and its evidence are required')
-    if prepared.inflows or prepared.structures or prepared.green_ampt_ks_m_per_s is not None:
-        raise ValueError('Inflows, culverts and Green-Ampt require a separate input adapter')
+    if prepared.inflows or prepared.green_ampt_ks_m_per_s is not None:
+        raise ValueError('Inflows and Green-Ampt require a separate input adapter')
     if prepared.boundaries and prepared.boundaries != tuple(boundary.get('source_records', [])):
         raise ValueError('Prepared boundary records require an explicit matching source_records declaration')
     if rainfall_end not in ('finite_support', 'zero_node'):
@@ -139,6 +140,11 @@ def adapt_model(
         if not np.any((qx if axis == 'qx' else qy) == 3):
             raise ValueError('Stage series requires stage faces')
         series[axis] = values
+    from floodwarp.nz.options import adapt_culverts
+
+    structures = (
+        adapt_culverts(structures=prepared.structures, terrain=terrain) if prepared.structures else ()
+    )
     return AdaptedInputs(
         terrain=terrain,
         roughness=roughness,
@@ -154,6 +160,7 @@ def adapt_model(
         convention=rainfall_end,
         stage_series_x=series.get('qx'),
         stage_series_y=series.get('qy'),
+        structures=structures,
     )
 
 
@@ -243,7 +250,19 @@ def write_ui_inputs(
             )
     if series:
         write_document(path=output / 'stage_series.json', document=series)
+    culverts_path = ''
+    if adapted.structures:
+        culverts_path = str(output / 'culverts.json')
+        write_document(
+            path=Path(culverts_path),
+            document=dict(
+                vertical_datum=adapted.terrain.metadata['vertical_datum'],
+                row_order='south_to_north',
+                structures=adapted.structures,
+            ),
+        )
     return RunConfig(
+        culverts_json=culverts_path,
         boundary_series_json=str(output / 'stage_series.json') if series else '',
         dem=str(output / 'dem.tif'),
         rainfall_csv=str(output / 'rainfall.csv'),

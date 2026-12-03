@@ -259,3 +259,104 @@ def test_nz_quick_model_is_visible_in_standard_ui(chromium, tmp_path, monkeypatc
         page.get_by_text('Open an existing NZ preparation', exact=True).click()
         assert page.locator('#nz-open-prepared').is_enabled()
         assert page.locator('#example').is_enabled()
+
+
+def test_national_storm_defaults_reach_delineation(chromium, tmp_path):
+    def serve_catalogue(route):
+        route.fulfill(json=dict(
+            source_mode='national', event=dict(ari_years=100.0, duration_h=6.0),
+            storm_options={'2.0': [1.0], '100.0': [1.0, 6.0]}, routing_10m_available=True,
+            hydraulic_resolutions_m=[5, 10], map_bounds=[[-44, 172], [-43, 173]],
+            map=dict(type='FeatureCollection', features=[]),
+        ))
+
+    def receive_request(route):
+        route.fulfill(json=dict(state='running', job_id='test-delineation'))
+
+    def complete_request(route):
+        route.fulfill(json=dict(state='completed', result=dict(
+            contributing_area_m2=1e6, boundary_types=['coast'], preflight=dict(accepted=True),
+            contributing_geojson=None, domain_geojson=None, network=None,
+        )))
+
+    with local_page(browser=chromium, directory=tmp_path, nz=True) as (page, _):
+        page.route('**/nz/bootstrap', serve_catalogue)
+        page.route('**/nz/task', receive_request)
+        page.route('**/nz/job?*', complete_request)
+        page.get_by_role('link', name='NZ Quick Model').click()
+        page.locator('#nz-root').fill(str(tmp_path))
+        page.locator('#nz-load').click()
+        playwright.expect(page.locator('#nz-ari')).to_have_value('100.0')
+        playwright.expect(page.locator('#nz-duration')).to_have_value('6')
+        page.locator('#nz-draw').click()
+        for x, y in ((100, 110), (160, 110), (160, 160)):
+            page.locator('#nz-map').click(position=dict(x=x, y=y))
+        page.locator('#nz-finish').click()
+        with page.expect_request('**/nz/task') as call:
+            page.locator('#nz-delineate').click()
+        submitted = call.value.post_data_json
+        assert submitted['ari_years'] == 100.0
+        assert submitted['storm_duration_h'] == 6.0
+        playwright.expect(page.locator('#nz-prepare')).to_be_enabled()
+
+
+def test_drawn_downstream_boundary_is_sent_to_nz_tasks(chromium, tmp_path):
+    def serve_catalogue(route):
+        route.fulfill(json=dict(
+            source_mode='national', event=dict(ari_years=100., duration_h=6.),
+            storm_options={'100.0': [6.]}, routing_10m_available=True,
+            hydraulic_resolutions_m=[5, 10], map_bounds=[[-44, 172], [-43, 173]],
+            map=dict(type='FeatureCollection', features=[]),
+        ))
+
+    def serve_task(route):
+        route.fulfill(json=dict(state='running', job_id=route.request.post_data_json['action']))
+
+    def complete_task(route):
+        if route.request.url.endswith('=snap'):
+            result = dict(original_point=[172.5, -43.5], network=None,
+                          candidates=[dict(point=[172.5, -43.5], distance_m=3., contributing_area_m2=1000.)])
+        else:
+            result = dict(contributing_area_m2=1000., boundary_types=['drawn_downstream_boundary'],
+                          preflight=dict(accepted=True), contributing_geojson=None,
+                          domain_geojson=None, network=None)
+        route.fulfill(json=dict(state='completed', result=result, job_id='test'))
+
+    def serve_elevation(route):
+        route.fulfill(json=dict(elevation_m=None))
+
+    with local_page(browser=chromium, directory=tmp_path, nz=True) as (page, _):
+        page.route('**/nz/bootstrap', serve_catalogue)
+        page.route('**/nz/task', serve_task)
+        page.route('**/nz/job?*', complete_task)
+        page.route('**/nz/elevation', serve_elevation)
+        page.get_by_role('link', name='NZ Quick Model').click()
+        page.locator('#nz-root').fill(str(tmp_path))
+        page.locator('#nz-load').click()
+        playwright.expect(page.locator('#nz-mode')).to_be_visible()
+        page.locator('#nz-mode').select_option('lake_tributary')
+        page.locator('#nz-map').click(position=dict(x=140, y=120))
+        page.get_by_role('button', name='Accept stream').click()
+        page.locator('#nz-draw-boundary').click()
+        playwright.expect(page.locator('#nz-delineate')).to_be_disabled()
+        for x, y in ((100, 125), (190, 125)):
+            page.locator('#nz-map').click(position=dict(x=x, y=y))
+        page.get_by_role('button', name='Finish boundary line').click()
+        with page.expect_request('**/nz/task') as call:
+            page.locator('#nz-delineate').click()
+        submitted = call.value.post_data_json
+        assert submitted['assessment'] == 'lake_tributary'
+        outline = submitted['lake_boundary_line']
+        assert outline['type'] == 'LineString' and len(outline['coordinates']) == 2
+        page.get_by_text('Preparation options', exact=True).click()
+        page.locator('#nz-lake-mode').select_option('constant')
+        page.locator('#nz-lake-level').fill('42')
+        page.locator('#nz-prepare').click()
+        playwright.expect(page.locator('#nz-message')).to_contain_text('Confirm that the source elevations use NZVD2016')
+        page.locator('#nz-datum').check()
+        with page.expect_request('**/nz/task') as call:
+            page.locator('#nz-prepare').click()
+        submitted = call.value.post_data_json
+        assert submitted['lake_boundary_line'] == outline
+        assert submitted['lake_boundary_mode'] == 'constant'
+        assert float(submitted['lake_level_m']) == 42.

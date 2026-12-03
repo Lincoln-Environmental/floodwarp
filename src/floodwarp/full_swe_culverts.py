@@ -116,47 +116,55 @@ def exchange(q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
     maximum[b] = wp.max(previous[s, 1], q[b][0])
 
 
+def validate_culvert_definitions(*, structures, ny, nx, active):
+    """Normalize surveyed circular culverts and check their grid endpoints."""
+    records = []
+    cells = []
+    parameters = []
+    used = set()
+    ids = set()
+    for item in structures:
+        if item.get('type') != 'culvert' or item.get('shape') != 'circular':
+            raise ValueError('FV1 structures currently support circular culverts only')
+        identifier = item['id']
+        if not isinstance(identifier, str) or not identifier or identifier in ids:
+            raise ValueError('Culvert identifiers must be nonempty and unique')
+        ids.add(identifier)
+        ends = []
+        for prefix in ('inlet', 'outlet'):
+            row, col = item[prefix+'_row'], item[prefix+'_col']
+            if int(row) != row or int(col) != col or not (0 <= row < ny and 0 <= col < nx):
+                raise ValueError('Culvert endpoint is outside the grid')
+            if not active[int(row), int(col)]:
+                raise ValueError('Culvert endpoint must be active')
+            cell = int(row)*nx+int(col)
+            if cell in used:
+                raise ValueError('FV1 culvert endpoint cells must be distinct across all links')
+            used.add(cell)
+            ends.append(cell)
+        names = ('diameter_m', 'inlet_invert_m', 'outlet_invert_m', 'length_m', 'manning_n',
+                 'entrance_loss_coefficient', 'exit_loss_coefficient', 'one_way', 'max_discharge_m3_s')
+        values = [float(item[name]) for name in names]
+        if not np.isfinite(values).all() or min(values[0], values[3], values[8]) <= 0. or min(values[4:7]) < 0. or values[7] not in (0., 1.):
+            raise ValueError('Invalid culvert dimensions, losses or direction constraint')
+        records.append(dict(id=identifier, type='culvert', shape='circular',
+            inlet_row=int(item['inlet_row']), inlet_col=int(item['inlet_col']),
+            outlet_row=int(item['outlet_row']), outlet_col=int(item['outlet_col']),
+            **dict(zip(names, values))))
+        cells.append(ends)
+        parameters.append(values)
+    return records, cells, parameters
+
+
 class FV1Culverts:
     """Disjoint circular links; all arrays participate in native checkpoints."""
 
     def __init__(self, *, solver, structures):
         if PRECISION_MODE != 'fp64':
             raise ValueError('FV1 culverts require FLOODWARP_PRECISION=fp64')
-        records = []
-        cells = []
-        parameters = []
-        used = set()
-        ids = set()
-        for item in structures:
-            if item.get('type') != 'culvert' or item.get('shape') != 'circular':
-                raise ValueError('FV1 structures currently support circular culverts only')
-            identifier = item['id']
-            if not isinstance(identifier, str) or not identifier or identifier in ids:
-                raise ValueError('Culvert identifiers must be nonempty and unique')
-            ids.add(identifier)
-            ends = []
-            for prefix in ('inlet', 'outlet'):
-                row, col = item[prefix+'_row'], item[prefix+'_col']
-                if int(row) != row or int(col) != col or not (0 <= row < solver.ny and 0 <= col < solver.nx):
-                    raise ValueError('Culvert endpoint is outside the grid')
-                if not solver._active[int(row), int(col)]:
-                    raise ValueError('Culvert endpoint must be active')
-                cell = int(row)*solver.nx+int(col)
-                if cell in used:
-                    raise ValueError('FV1 culvert endpoint cells must be distinct across all links')
-                used.add(cell)
-                ends.append(cell)
-            names = ('diameter_m', 'inlet_invert_m', 'outlet_invert_m', 'length_m', 'manning_n',
-                     'entrance_loss_coefficient', 'exit_loss_coefficient', 'one_way', 'max_discharge_m3_s')
-            values = [float(item[name]) for name in names]
-            if not np.isfinite(values).all() or min(values[0], values[3], values[8]) <= 0. or min(values[4:7]) < 0. or values[7] not in (0., 1.):
-                raise ValueError('Invalid culvert dimensions, losses or direction constraint')
-            records.append(dict(id=identifier, type='culvert', shape='circular',
-                inlet_row=int(item['inlet_row']), inlet_col=int(item['inlet_col']),
-                outlet_row=int(item['outlet_row']), outlet_col=int(item['outlet_col']),
-                **dict(zip(names, values))))
-            cells.append(ends)
-            parameters.append(values)
+        records, cells, parameters = validate_culvert_definitions(
+            structures=structures, ny=solver.ny, nx=solver.nx, active=solver._active
+        )
         self.definitions = records
         self.count = len(records)
         self.identity = hashlib.sha256(json.dumps(records, sort_keys=True, separators=(',', ':')).encode()).hexdigest()

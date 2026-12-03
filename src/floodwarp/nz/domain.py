@@ -29,6 +29,12 @@ def delineate_domain(
     if (point is None) == (polygon_wkt is None):
         raise ValueError('Select a point or an AOI polygon')
     options = dict(options)
+    bay_mouth = options.pop('receiving_bay_mouth', None)
+    if options.get('coastal_receiving_system_enabled'):
+        if point is None or bay_mouth is None:
+            raise ValueError('Confirm a stream and draw a line across the receiving-bay mouth')
+        distance = max(max(abs(east - point[0]), abs(north - point[1])) for east, north in bay_mouth)
+        options['initial_context_m'] = max(options['initial_context_m'], distance + 1000.0)
     routing_resolution = options.pop("routing_resolution_m", 8.0)
     manifest = dict(manifest, routing_resolution_m=routing_resolution)
     radius = options.pop('hydraulic_aoi_radius_m', 0.0)
@@ -104,6 +110,8 @@ def delineate_domain(
     )
     if base is not None:
         options['initial_window_bounds'] = list(base.window_bounds)
+    if bay_mouth is not None:
+        options['receiving_bay_mouth'] = bay_mouth
     from floodwarp.nz.topology import delineate_cached
 
     domain, cache = delineate_cached(
@@ -161,9 +169,10 @@ def delineate_domain(
         required_channel_geometry=domain.selected_channel_geometry,
         land_geometry=domain.land_geometry,
     )
-    selection = dict(
-        hydraulic_aoi_radius_m=radius, method='hydraulic_aoi' if radius else 'drainage_point_or_drawn_aoi'
-    )
+    method = 'hydraulic_aoi' if radius else 'drainage_point_or_drawn_aoi'
+    if bay_mouth is not None:
+        method = 'full_receiving_bay'
+    selection = dict(hydraulic_aoi_radius_m=radius, method=method)
     estimate = preflight_grid(
         shape=grid.mask.shape,
         active_cells=int(grid.mask.sum()),

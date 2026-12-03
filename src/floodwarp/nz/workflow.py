@@ -15,6 +15,7 @@ from shapely.ops import transform
 from floodwarp.nz.adapter import write_ui_inputs
 from floodwarp.nz.boundaries import coastal_boundary_request, load_boundary_policy
 from floodwarp.nz.domain import delineate_domain
+from floodwarp.nz.lake import lake_boundary_request, lake_tributary_domain, project_lake_boundary
 from floodwarp.nz.manifest import load_manifest, role_path, write_document
 from floodwarp.nz.national import bootstrap_national, configure_design_event, datum_settings
 from floodwarp.nz.preparation import prepare_model
@@ -86,6 +87,9 @@ def bootstrap_dataset(*, source, cache):
 
 
 def selection_options(*, request, national):
+    scope = request.get('scope', 'hydraulic_aoi')
+    if scope not in ('hydraulic_aoi', 'primary_watershed', 'full_receiving_bay'):
+        raise ValueError('Choose a supported hydraulic scope')
     options = dict(
         initial_context_m=5000.0,
         expansion_step_m=4000.0,
@@ -93,11 +97,14 @@ def selection_options(*, request, national):
         max_window_cells=50000000,
         retain_window_products=False,
         max_contributing_area_km2=None,
-        coastal_receiving_system_enabled=False,
-        hydraulic_aoi_radius_m=100.0 if request.get('scope', 'hydraulic_aoi') == 'hydraulic_aoi' else 0.0,
+        coastal_receiving_system_enabled=scope == 'full_receiving_bay',
+        hydraulic_aoi_radius_m=100.0 if scope == 'hydraulic_aoi' else 0.0,
         hydraulic_downstream_context_m=1500.0,
         routing_resolution_m=float(request.get('routing_resolution_m', 10.0 if national else 8.0)),
     )
+    if scope == 'full_receiving_bay' and request.get('bay_mouth_line') is not None:
+        mouth = project_lake_boundary(draft=request['bay_mouth_line'], epsg=2193)
+        options['receiving_bay_mouth'] = [list(point) for point in mouth.coords]
     if national:
         options.update(
             pour_point_trace_m=0.001,
@@ -139,6 +146,22 @@ def prepare_domain(*, request, preview):
     point, polygon = selection_geometry(request=request, epsg=manifest['epsg'])
     options = selection_options(request=request, national=national)
     duration = manifest['design_event']['duration_h'] * 3600.0 + request['recession_s']
+    if request.get('assessment') == 'lake_tributary':
+        boundary = lake_boundary_request(request=request) if not preview else None
+        domain, grid, estimate = lake_tributary_domain(
+            root=root,
+            manifest=manifest,
+            point=point,
+            request=request,
+            output_parent=Path(request['output_parent']),
+            event_duration_s=duration,
+            device=request.get('device', 'auto'),
+            allocation=request['allocation'],
+            solver_method=request['solver_method'],
+            preview=preview,
+            use_corrected_cache_only=bool(request.get('use_conditioned_terrain', False)),
+        )
+        return root, manifest, boundary, domain, grid, estimate
     boundary = load_boundary_policy(
         root=root, manifest=manifest, requested=coastal_boundary_request(request=request)
     )
@@ -163,7 +186,13 @@ def prepare_domain(*, request, preview):
 
 def domain_geometries(*, domain, epsg):
     inverse = Transformer.from_crs(crs_from=epsg, crs_to=4326, always_xy=True)
+    from shapely import from_wkt
+
+    cut = domain.diagnostics.get('drawn_lake_boundary_nztm')
     return dict(
+        outlet_line_geojson=mapping(ob=transform(func=inverse.transform, geom=from_wkt(cut)))
+        if cut
+        else None,
         domain_geojson=mapping(ob=transform(func=inverse.transform, geom=domain.model_polygon)),
         contributing_geojson=mapping(ob=transform(func=inverse.transform, geom=domain.contributing_area)),
         network=None
@@ -173,12 +202,26 @@ def domain_geometries(*, domain, epsg):
 
 
 def delineate_selection(*, request):
-    _, manifest, _, domain, _, estimate = prepare_domain(request=request, preview=True)
+    _, manifest, boundary, domain, _, estimate = prepare_domain(request=request, preview=True)
+    inland = any(kind not in ('coast', 'coastline', 'sink') for kind in domain.outlet_types)
+    tributary = request.get('assessment') == 'lake_tributary'
     return dict(
         domain_geometries(domain=domain, epsg=manifest['epsg']),
         preflight=estimate,
         contributing_area_m2=domain.contributing_area.area,
-        boundary_types=list(domain.outlet_types),
+        boundary_types=(
+            [
+                'drawn_downstream_boundary'
+                if request.get('lake_boundary_line')
+                else 'selected_tributary_outlet'
+            ]
+            if tributary
+            else list(domain.outlet_types)
+        ),
+        requires_inland_boundary=inland
+        and not tributary
+        and (boundary or {}).get('mode') != 'reviewed_faces',
+        coastal_receiving_system=domain.diagnostics.get('coastal_receiving_system'),
         qa_warnings=list(domain.qa_warnings),
     )
 
@@ -186,6 +229,15 @@ def delineate_selection(*, request):
 def prepare_selection(*, request):
     from floodfm_data import hash_payload
 
+    culvert_source = request.get('culvert_source', '') if request.get('culverts_enabled') else None
+    if culvert_source is not None:
+        if request['solver_method'] != 'fv1':
+            raise ValueError('Choose corrected FV1 to run supplied circular culverts')
+        if not culvert_source or not Path(culvert_source).expanduser().is_file():
+            raise ValueError('Choose the surveyed GeoJSON or GeoPackage culvert line layer')
+    channel_n = (
+        float(request.get('channel_manning_n', 0.035)) if request.get('channel_roughness_enabled') else None
+    )
     started = time.monotonic()
     root, manifest, policy, domain, grid, estimate = prepare_domain(request=request, preview=False)
     national = manifest.get('source_mode') == 'national'
@@ -211,6 +263,8 @@ def prepare_selection(*, request):
         soil_uncovered_policy='covered_mean' if soil_mode == 'covered_mean' else 'error',
         device=device,
         roughness_uncovered_n=uncovered_manning,
+        channel_manning_n=channel_n,
+        culvert_source=culvert_source,
     )
     duration = model.rainfall.duration_s + request['recession_s']
     config = write_ui_inputs(
@@ -237,9 +291,23 @@ def prepare_selection(*, request):
             if name in settings
         },
     )
+    from shapely import from_wkt
+
+    inverse = Transformer.from_crs(crs_from=manifest['epsg'], crs_to=4326, always_xy=True)
+    culvert_features = [
+        dict(
+            type='Feature',
+            geometry=mapping(ob=transform(func=inverse.transform, geom=from_wkt(record['source_geometry']))),
+            properties=dict(id=record['id'], diameter_m=record['diameter_m']),
+        )
+        for record in model.structures
+    ]
     event = manifest['design_event']
     plan = dict(
         domain_geometries(domain=domain, epsg=manifest['epsg']),
+        culvert_geojson=dict(type='FeatureCollection', features=culvert_features)
+        if culvert_features
+        else None,
         config=asdict(config),
         execution_settings=settings,
         preflight=estimate,
@@ -261,8 +329,11 @@ def prepare_selection(*, request):
             explicit_uncovered_manning_n=uncovered_manning,
         ),
         soil=model.qa_results['infiltration'],
+        channel_roughness=model.qa_results['channel_roughness'],
+        culverts=model.qa_results['culverts'],
         conditioning=model.qa_results['conditioning'],
         coastal_boundary=boundary.get('coastal_configuration', dict(kind='free')),
+        lake_boundary=boundary.get('lake_configuration'),
         boundary_assumption=boundary['assumption'],
         qa_warnings=list(model.qa_warnings),
         prepared_directory=str(output),
@@ -274,6 +345,9 @@ def prepare_selection(*, request):
             snap_radius_m=request.get('snap_radius_m'),
             stream_threshold_m2=request.get('stream_threshold_m2'),
             scope=request.get('scope', 'hydraulic_aoi'),
+            assessment=request.get('assessment', 'stream'),
+            bay_mouth_line=request.get('bay_mouth_line'),
+            lake_boundary_line=request.get('lake_boundary_line'),
         ),
         dataset_manifest_sha256=hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest(),
     )

@@ -67,6 +67,7 @@ class RunConfig:
     record_frames: bool = False
     animation_interval_s: float | None = None
     terrain_source_manifest: str = ''
+    culverts_json: str = ''
 
     @classmethod
     def from_submission(cls, *, options):
@@ -104,6 +105,7 @@ class PreparedRun:
     stage_x: np.ndarray
     stage_y: np.ndarray
     stage_series: dict
+    structures: tuple = ()
 
 
 def file_identity(*, path):
@@ -329,6 +331,8 @@ def prepared_signature(*, prepared):
         'duration_s', 'interval_s', 'checkpoint_interval_s', 'record_frames', 'animation_interval_s', 'stage_series',
     )}
     controls['rainfall_end'] = prepared.config.rainfall_end
+    if prepared.structures:
+        controls['structures'] = prepared.structures
     digest.update(json.dumps(controls, sort_keys=True).encode())
     fields = (prepared.terrain.elevation, prepared.terrain.active, prepared.times_s, prepared.rates_m_s,
         prepared.multiplier, prepared.roughness, prepared.infiltration, prepared.qx, prepared.qy,
@@ -341,6 +345,26 @@ def prepared_signature(*, prepared):
         digest.update(repr((array.shape, array.dtype.str)).encode())
         digest.update(memoryview(array).cast('B'))
     return digest.hexdigest()
+
+
+def read_ui_culverts(*, config, method, terrain, identities):
+    if not config.culverts_json:
+        return ()
+    if method != 'fv1':
+        raise ValueError('Choose corrected FV1 to run the supplied circular culverts')
+    from floodwarp.full_swe_culverts import validate_culvert_definitions
+
+    path = Path(config.culverts_json).expanduser()
+    document = json.loads(path.read_text())
+    if document.get('vertical_datum') != terrain.metadata['vertical_datum'] or document.get('row_order') != 'south_to_north':
+        raise ValueError('Culvert coordinates must use the terrain datum and south-first solver row order')
+    structures = document.get('structures')
+    if not isinstance(structures, list) or not structures:
+        raise ValueError('Supply one or more reviewed circular culvert definitions')
+    ny, nx = terrain.active.shape
+    canonical, _, _ = validate_culvert_definitions(structures=structures, ny=ny, nx=nx, active=terrain.active)
+    identities['culverts_json'] = file_identity(path=path)
+    return tuple(canonical)
 
 
 def prepare_run(*, config):
@@ -465,6 +489,7 @@ def prepare_run(*, config):
                 raise ValueError('Stage series must cover the full simulation, including recession')
             stage_series[axis] = (times_stage.tolist(), levels.tolist())
         identities['boundary_series_json'] = file_identity(path=path)
+    structures = read_ui_culverts(config=config, method=method, terrain=terrain, identities=identities)
     conditions = stage_conditions(qx=qx, qy=qy, sx=sx, sy=sy, series=stage_series,
                                   identities=identities, datum=config.boundary_stage_datum)
     stage_range = [min(row['range_m'][0] for row in conditions),
@@ -511,21 +536,27 @@ def prepare_run(*, config):
     prepared = PreparedRun(config=config, terrain=terrain, times_s=times, rates_m_s=rates,
         multiplier=multiplier, qx=qx, qy=qy, summary=summary, roughness=roughness,
         infiltration=infiltration, exponential_soil=exponential, stage_x=sx, stage_y=sy,
-        stage_series=stage_series)
+        stage_series=stage_series, structures=structures)
+    if structures:
+        summary['culverts'] = list(structures)
     summary['prepared_signature'] = prepared_signature(prepared=prepared)
     return prepared
 
 
 def create_run_model(*, prepared):
     config = prepared.config
-    model = create_model(terrain=prepared.terrain, solver_method=prepared.summary['solver'],
+    method = prepared.summary['solver']
+    solver_options = fv1_ui_options(config=config, method=method)
+    if prepared.structures:
+        solver_options['structures'] = prepared.structures
+    model = create_model(terrain=prepared.terrain, solver_method=method,
         manning_n=prepared.roughness, infiltration=prepared.infiltration,
         rainfall_series=(prepared.times_s, prepared.rates_m_s), boundary_qx=prepared.qx,
         boundary_qy=prepared.qy, stage_qx=prepared.stage_x, stage_qy=prepared.stage_y,
         stage_series_qx=prepared.stage_series.get('qx'), stage_series_qy=prepared.stage_series.get('qy'),
         stage_datum=config.boundary_stage_datum or None, device=prepared.summary['device'],
         rainfall_end_behavior='finite_support' if config.rainfall_end == 'finite_support' else 'require_coverage',
-        **fv1_ui_options(config=config, method=prepared.summary["solver"]))
+        **solver_options)
     if prepared.exponential_soil is not None:
         model.solver.set_exponential_infiltration(**prepared.exponential_soil)
     model.solver.set_rainfall_spatial_multiplier(multiplier=prepared.multiplier)
@@ -702,6 +733,8 @@ def execute_run(*, config, output, expected_inputs=None, expected_signature=None
         from floodwarp.ui_maps import save_result_maps
         save_result_maps(output=output, model=model, boundary_qx=prepared.qx, boundary_qy=prepared.qy)
         write_json(path=output/'diagnostics.json', value=rows)
+        if prepared.structures:
+            write_json(path=output/'culvert_diagnostics.json', value=model.solver.get_structure_diagnostics())
         resolved['actual_final_time_s'] = model_time(model=model)
         write_json(path=output/'run_config.json', value=resolved)
         metrics['output_seconds'] += time.monotonic()-output_started

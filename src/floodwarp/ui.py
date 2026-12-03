@@ -279,6 +279,24 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self.respond(data=app.template.encode(), content_type='text/csv', download='boundary_faces.csv')
             elif parsed.path == '/status':
                 self.respond(data=app.status())
+            elif parsed.path == '/nz/coastline':
+                app.nz_adapter()
+                from floodwarp.nz.coastal import coastline_viewport
+
+                query = parse_qs(parsed.query)
+                bounds = [float(value) for value in query.get('bounds', [''])[0].split(',')]
+                self.respond(data=coastline_viewport(root=query.get('root', [''])[0], bounds=bounds))
+            elif parsed.path.startswith('/nz/hillshade/'):
+                app.nz_adapter()
+                from floodwarp.nz.hillshade import hillshade_tile
+
+                parts = parsed.path.split('/')
+                if len(parts) != 7 or not parts[6].endswith('.png'):
+                    raise ValueError('Invalid NZ hillshade tile URL')
+                root = Path(parse_qs(parsed.query).get('root', [''])[0]).expanduser().resolve()
+                data = hillshade_tile(root=root, cache_root=app.default_output_parent/'nz_map_cache'/'hillshade',
+                                      resolution=float(parts[3]), z=int(parts[4]), x=int(parts[5]), y=int(parts[6][:-4]))
+                self.respond(data=data, content_type='image/png')
             elif parsed.path == '/nz/job':
                 with app.lock:
                     identifier = parse_qs(parsed.query).get('job_id', [None])[0]
@@ -355,6 +373,13 @@ class LocalHandler(BaseHTTPRequestHandler):
                 result = inundation_result(directory=directory, threshold_m=float(request['threshold_m']))
             elif self.path == '/nz/bootstrap':
                 result = app.nz_adapter().bootstrap(root=request['root'], output_parent=request['output_parent'])
+            elif self.path == '/nz/elevation':
+                app.nz_adapter()
+                from floodwarp.nz.hillshade import elevation_at
+
+                result = elevation_at(root=Path(request['root']).expanduser().resolve(),
+                    resolution=float(request['resolution_m']), longitude=float(request['longitude']),
+                    latitude=float(request['latitude']))
             elif self.path == '/nz/task':
                 with app.lock:
                     result = app.nz_adapter().start(request=request)
