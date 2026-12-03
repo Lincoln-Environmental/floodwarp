@@ -104,9 +104,11 @@ Opening a saved run with recorded frames loads its animation in the results
 browser. **Open 3D viewer** opens the same viewer in its own tab. The viewer
 uses WebGL2 and works with the standard UI installation. Rotate, pan, zoom or
 switch to plan view. Play, scrub or step through actual saved output times.
-The rainfall and discharge charts track the selected time. Use the depth
-legend and opacity control to see the terrain beneath the water. Older runs
-with final depth and compatible terrain show a labelled final snapshot.
+The rainfall and discharge charts track the selected time. The depth colour
+scale starts at 0.01 m, includes a 0.05 m reference and uses its lowest colour
+for shallower saved wet cells. Use opacity to see the terrain beneath the
+water. Older runs with final depth and compatible terrain show a labelled
+final snapshot.
 Saved results distinguish checksum-verified terrain from archived terrain that
 matches the grid and active mask but lacks proof of elevation identity. Both
 views label that historical uncertainty. An external DEM requires a matching

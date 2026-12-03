@@ -191,9 +191,9 @@ def test_webgl_renders_exact_wet_cell_footprints(chromium, tmp_path):
     terrain.metadata['transform'] = [5, 0, 1576400, 0, -5, 5165000, 0, 0, 1]
     recorder = AnimationRecorder(root=output / 'viewer', terrain=terrain, duration_s=2, title='Wet-cell control')
     narrow, isolated, contiguous = np.zeros((3, 5, 5))
-    narrow[:, 2] = 0.1
-    isolated[1, 3] = 0.2
-    contiguous[1:4, 1:4] = 0.3
+    narrow[:, 2] = 0.005
+    isolated[1, 3] = 0.006
+    contiguous[1:4, 1:4] = 0.009
     for seconds, depth in enumerate((narrow, isolated, contiguous)):
         recorder.append(seconds=seconds, depth=depth)
     recorder.publish()
@@ -212,6 +212,9 @@ def test_webgl_renders_exact_wet_cell_footprints(chromium, tmp_path):
 
         page.on('console', note_error)
         playwright.expect(viewer.locator('html')).to_have_attribute('data-viewer-ready', 'true', timeout=20_000)
+        playwright.expect(viewer.locator('.legend-ticks span')).to_have_text(['0.01', '0.05'])
+        playwright.expect(viewer.get_by_text('Wet area ≥ 0.001 m')).to_be_visible()
+        playwright.expect(viewer.locator('#maximum-depth')).to_have_text('0.005 m')
         for second, wet_cells in enumerate((5, 1, 9)):
             if second:
                 viewer.locator('#forward').click()

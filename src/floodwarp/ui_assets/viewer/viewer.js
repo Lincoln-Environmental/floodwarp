@@ -2,6 +2,8 @@ import * as THREE from './vendor/three.module.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { OpenMapLayer } from './open-map.js';
 
+const MINIMUM_COLOUR_DEPTH_M = 0.01;
+const REFERENCE_COLOUR_DEPTH_M = 0.05;
 const element = (id) => document.getElementById(id);
 const state = { index: -1, request: 0, playing: false, frame: null, cache: new Map(), cacheLimit: 6, timer: null, ready: false };
 let manifest, renderer, scene, camera, controls, water, terrainCentres, waterCentres, depthAttribute;
@@ -207,7 +209,11 @@ function setupScene(buffer) {
   waterGeometry.setAttribute('depth', depthAttribute);
   waterGeometry.instanceCount = 0;
   const waterMaterial = new THREE.ShaderMaterial({
-    uniforms: { opacity: { value: Number(element('opacity').value) }, minimum: { value: manifest.configuration.wet_threshold_m }, maximum: { value: manifest.configuration.depth_maximum_m } },
+    uniforms: {
+      opacity: { value: Number(element('opacity').value) },
+      minimum: { value: MINIMUM_COLOUR_DEPTH_M },
+      maximum: { value: Math.max(REFERENCE_COLOUR_DEPTH_M, manifest.configuration.depth_maximum_m) },
+    },
     vertexShader: `#include <common>
       #include <logdepthbuf_pars_vertex>
       attribute vec3 cellCenter; attribute float depth; varying float vDepth;
@@ -408,9 +414,10 @@ function bindControls() {
   bindChart('hydrograph'); bindChart('hyetograph');
 }
 function setupLegend() {
-  const minimum = manifest.configuration.wet_threshold_m;
-  const maximum = manifest.configuration.depth_maximum_m;
-  const values = [minimum, ...[.1, 1].filter((value) => value > minimum && value < maximum), maximum];
+  const minimum = water.material.uniforms.minimum.value;
+  const maximum = water.material.uniforms.maximum.value;
+  function withinScale(value) { return value > minimum && value < maximum; }
+  const values = [minimum, ...[REFERENCE_COLOUR_DEPTH_M, 0.1, 1].filter(withinScale), maximum];
   const container = document.querySelector('.legend-ticks');
   container.replaceChildren();
   values.forEach((value, index) => {
@@ -420,7 +427,8 @@ function setupLegend() {
     tick.style.transform = index === 0 ? 'none' : index === values.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)';
     container.appendChild(tick);
   });
-  element('wet-area').closest('div').querySelector('span').textContent = `Wet area ≥ ${minimum} m`;
+  element('wet-area').closest('div').querySelector('span').textContent =
+    `Wet area ≥ ${manifest.configuration.wet_threshold_m} m`;
 }
 
 async function start() {
