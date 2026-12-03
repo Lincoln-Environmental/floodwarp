@@ -6,7 +6,7 @@ from threading import Lock
 import numpy as np
 
 from floodwarp.ui_saved import (
-    ARCHIVED_TERRAIN_WARNING, depth_terrain, result_summary, saved_record, saved_status, saved_terrain, verified_capture,
+    ARCHIVED_TERRAIN_WARNING, animation_unavailable_reason, depth_terrain, result_summary, saved_record, saved_status, saved_terrain, verified_capture,
 )
 from floodwarp.viewer_data import terrain_payload, depth_payload, write_binary, relative_record
 
@@ -92,7 +92,7 @@ class AnimationRecorder:
         return manifest
 
 
-def final_snapshot(*, directory, root, record, status, final):
+def final_snapshot(*, directory, root, record, status, final, animation_issue):
     if final is None:
         raise ValueError('Saved final depth is unavailable for a 3D snapshot')
     terrain, provenance = saved_terrain(directory=directory, record=record, grid=final)
@@ -101,6 +101,7 @@ def final_snapshot(*, directory, root, record, status, final):
     recorder = AnimationRecorder(root=root, terrain=terrain, duration_s=seconds, title=directory.name,
                                  solver=summary['solver_method'], snapshot=True)
     recorder.manifest['terrain_provenance'] = provenance
+    recorder.manifest['animation_issue'] = animation_issue
     if provenance == 'archived_unverified':
         recorder.manifest['terrain_warning'] = ARCHIVED_TERRAIN_WARNING
     recorder.append(seconds=seconds, depth=final.elevation)
@@ -127,9 +128,11 @@ class SavedViewers:
             scratch = temporary / 'viewer'
             final_path = directory / 'final_depth.tif'
             final = depth_terrain(path=final_path, config=record.get('config', {})) if final_path.is_file() else None
+            animation_error = None
             try:
                 manifest = verified_capture(directory=directory, grid=final)
-            except (OSError, ValueError, KeyError, EOFError):
+            except (OSError, ValueError, KeyError, EOFError) as error:
+                animation_error = error
                 manifest = None
             if manifest is not None:
                 (scratch / 'data').mkdir(parents=True, exist_ok=True)
@@ -142,7 +145,8 @@ class SavedViewers:
                     (scratch / 'native').mkdir()
                     (scratch / 'native/terrain.npz').symlink_to(native)
             else:
-                manifest = final_snapshot(directory=directory, root=scratch, record=record, status=status, final=final)
+                manifest = final_snapshot(directory=directory, root=scratch, record=record, status=status, final=final,
+                    animation_issue=animation_unavailable_reason(record=record, error=animation_error))
             session = dict(source=source, scratch=scratch, temporary=temporary, manifest=manifest)
             self.sessions[identifier] = session
             return session

@@ -159,6 +159,20 @@ def test_stage_review_matches_worker_series(chromium, tmp_path):
         with page.expect_response('**/nz/open-prepared') as response:
             page.locator('#nz-open-prepared').click()
         preview = response.value.json()
+        assert preview['summary']['record_frames'] is False
+        playwright.expect(page.locator('#review-animation')).to_contain_text('3D recording off')
+        # The same setting can be changed in the manual panel while reviewing NZ inputs.
+        page.locator('#record_frames').check()
+        page.locator('#animation_interval_s').fill('0.75')
+        assert page.locator('#nz-record-frames').is_checked()
+        playwright.expect(page.locator('#nz-animation-interval')).to_have_value('0.75')
+        playwright.expect(page.locator('#run')).to_be_disabled()
+        with page.expect_response('**/nz/open-prepared') as response:
+            page.locator('#nz-open-prepared').click()
+        preview = response.value.json()
+        assert preview['summary']['record_frames'] is True
+        assert preview['summary']['animation_interval_s'] == 0.75
+        playwright.expect(page.locator('#review-animation')).to_contain_text('a depth frame every 0.75 s')
         playwright.expect(page.locator('#stage-review')).to_be_visible()
         playwright.expect(page.locator('#stage-review')).to_contain_text('Time-varying stage · qx')
         playwright.expect(page.locator('#stage-review')).to_contain_text('Constant stage · qy')
@@ -178,6 +192,9 @@ def test_stage_review_matches_worker_series(chromium, tmp_path):
         assert worker['stage_y'] is None
         resolved = json.loads((output / 'run_config.json').read_text())['resolved']
         assert resolved['prepared_signature'] == preview['summary']['prepared_signature']
+        assert resolved['record_frames'] is True and resolved['animation_interval_s'] == 0.75
+        manifest = json.loads((output / 'viewer/data/manifest.json').read_text())
+        assert [frame['time_s'] for frame in manifest['frames']] == [0, 0.75, 1.5, 2]
 
 
 def test_webgl_renders_exact_wet_cell_footprints(chromium, tmp_path):

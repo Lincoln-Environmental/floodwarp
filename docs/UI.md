@@ -125,7 +125,7 @@ saved results after restarting the local server reads the saved files.
 ### 3D saved results
 
 Opening a saved run with recorded frames loads its animation in the results
-browser. **Open 3D viewer** opens the same viewer in its own tab. The viewer
+browser. **Open 3D animation** opens the same viewer in its own tab. The viewer
 uses WebGL2 and works with the standard UI installation. Rotate, pan, zoom or
 switch to plan view. Play, scrub or step through actual saved output times.
 The rainfall and discharge charts track the selected time. The depth colour
@@ -143,9 +143,12 @@ diagnostics available. The viewer draws each wet cell at its saved bed elevation
 plus depth over its native footprint. Vertical terrain faces join adjacent
 active cell tops while preserving the stored elevations and wet mask.
 New runs save the terrain with their result rasters. Check **Record depth
-frames for the 3D viewer** before review and enter an animation interval.
-Leave it blank to use the diagnostic interval. The viewer always records
-the initial and final states. Frame capture adds depth transfers and encoding.
+frames for the 3D viewer** before review and enter a 3D depth frame
+interval. The two setup panels share this recording choice. Leave the frame
+interval blank to use the diagnostic interval. Review shows whether
+recording is on and the resolved interval. With recording on, FloodWarp
+also saves the initial and final states. Diagnostics store rainfall, flow
+and water balance at their own cadence. Frame capture adds depth transfers and encoding.
 An independent cadence also adds solver stops at the requested sample times.
 
 Hillshade works offline. OpenStreetMap textures load only when selected.

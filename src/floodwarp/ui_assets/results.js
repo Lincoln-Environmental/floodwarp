@@ -153,7 +153,9 @@ async function openSavedRun(directory, focus) {
     const terrainNote = result.terrain_provenance === 'checksum_verified' ? 'Terrain identity verified by checksum.' : result.terrain_issue;
     terrainStatus.textContent = [terrainNote, result.viewer_issue].filter(Boolean).join(' ');
     terrainStatus.hidden = !terrainStatus.textContent;
-    byId('open-3d').hidden = !result.viewer_available;
+    const openViewer = byId('open-3d');
+    openViewer.hidden = !result.viewer_available;
+    openViewer.textContent = result.recorded_animation ? 'Open 3D animation' : 'Open final 3D snapshot';
     byId('saved-message').textContent = '';
     byId('saved-details').hidden = false;
     savedLayers = {};

@@ -437,11 +437,12 @@ function nzInputChanged(event) {
     nzRootChanged();
     return;
   }
-  changeNZInputs();
-  if (event.target.id === 'nz-record-frames') {
-    byId('nz-animation-field').hidden = !event.target.checked;
-    byId('nz-animation-interval').disabled = !event.target.checked;
+  if (animationInputSource(event.target)) {
+    nzRevision++;
+    changeAnimationControls('nz');
+    return;
   }
+  changeNZInputs();
   if (['nz-mode', 'nz-scope'].includes(event.target.id)) {
     resetNZOutletLine();
     if (event.target.id === 'nz-mode' && (nzDrawing || nzSelection?.polygon)) {
@@ -470,7 +471,7 @@ function initializeNZ(bootstrap) {
   unavailable.hidden = bootstrap.nz_available;
   unavailable.textContent = bootstrap.nz_available ? '' : bootstrap.nz_setup_message;
   byId('nz-output').value = bootstrap.ordinary_defaults.output_parent;
-  byId('nz-animation-interval').disabled = !byId('nz-record-frames').checked;
+
   for (const device of bootstrap.devices) byId('nz-device').add(new Option(device, device));
   byId('nz-load').onclick = loadNZDataset;
   byId('nz-draw').onclick = drawNZArea;

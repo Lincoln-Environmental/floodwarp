@@ -465,7 +465,8 @@ async function start() {
   const terrainNote = manifest.terrain_provenance === 'checksum_verified' ?
     'Terrain identity verified by checksum.' : manifest.terrain_warning;
   document.querySelector('.scene-heading p').textContent =
-    [manifest.interpretation, terrainNote].filter(Boolean).join(' ');
+    [manifest.interpretation, manifest.animation_issue, terrainNote].filter(Boolean).join(' ');
+  element('viewer-charts').hidden = manifest.diagnostics_available === false;
   element('event-duration').textContent = formatClock(manifest.duration_s);
   element('hours').max=manifest.duration_s/3600;
   for(const id of ['hydrograph','hyetograph'])element(id).setAttribute('aria-valuemax',String(manifest.duration_s/3600));

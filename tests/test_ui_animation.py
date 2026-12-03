@@ -85,6 +85,10 @@ def test_saved_viewer_uses_recorded_depths_or_final_snapshot(tmp_path, record_fr
         if record_frames:
             assert manifest['animation_interval_s'] == 0.4
             assert manifest['diagnostics']['time_s'] == [frame['time_s'] for frame in manifest['frames']]
+            assert run['viewer_issue'] is None
+        else:
+            assert manifest['animation_issue'] == run['viewer_issue'] == '3D frame recording was off for this run.'
+            assert run['hydrograph']['time_s'] == [1, 2]
         resource = manifest['frames'][-1]
         with urlopen(url=base + resource['path'], timeout=10) as response:
             payload = gzip.decompress(response.read())

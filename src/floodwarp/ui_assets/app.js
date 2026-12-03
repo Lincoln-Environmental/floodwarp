@@ -17,6 +17,43 @@ async function api(path, data) {
   if (!response.ok) throw new Error(result.error || response.statusText);
   return result;
 }
+const animationFields = {
+  manual: {toggle:'record_frames', interval:'animation_interval_s', section:'animation-field', diagnostic:'interval_s'},
+  nz: {toggle:'nz-record-frames', interval:'nz-animation-interval', section:'nz-animation-field', diagnostic:'nz-interval'}
+};
+function animationControls(source) {
+  const fields = animationFields[source];
+  return {toggle:byId(fields.toggle), interval:byId(fields.interval),
+    section:byId(fields.section), diagnostic:byId(fields.diagnostic)};
+}
+function updateAnimationVisibility(source) {
+  const {toggle, interval, section} = animationControls(source);
+  section.hidden = !toggle.checked;
+  interval.disabled = !toggle.checked;
+}
+function animationInputSource(field) {
+  for (const [source, fields] of Object.entries(animationFields)) {
+    if (field.id === fields.toggle || field.id === fields.interval) return source;
+  }
+  return null;
+}
+function copyAnimationControls(source) {
+  const target = source === 'manual' ? 'nz' : 'manual';
+  const from = animationControls(source), to = animationControls(target);
+  to.toggle.checked = from.toggle.checked;
+  to.interval.value = from.interval.value;
+  updateAnimationVisibility(source);
+  updateAnimationVisibility(target);
+}
+function changeAnimationControls(source) {
+  copyAnimationControls(source);
+  if (reviewSource) invalidateReview(reviewSource);
+}
+function matchesReviewedAnimation(reviewed, source) {
+  const {toggle, interval, diagnostic} = animationControls(source);
+  return toggle.checked === reviewed.record_frames &&
+    (!toggle.checked || Number(interval.value || diagnostic.value) === reviewed.animation_interval_s);
+}
 function visibility() {
   byId('domain-field').hidden = byId('domain_mode').value === 'all';
   byId('multiplier-field').hidden = byId('distribution').value !== 'map';
@@ -28,8 +65,7 @@ function visibility() {
   byId('exponential-fields').hidden=infiltration!=='exponential';
   byId('infiltration-units-field').hidden=infiltration==='uniform';
   byId('boundary-file-field').hidden=byId('boundary').value!=='custom';
-  byId('animation-field').hidden = !byId('record_frames').checked;
-  byId('animation_interval_s').disabled = !byId('record_frames').checked;
+  updateAnimationVisibility('manual');
 }
 function textNode(tag, text) { const node = document.createElement(tag); node.textContent = text; return node; }
 function chart(summary) {
@@ -93,10 +129,14 @@ function isCurrentReview(revision) { return revision === reviewRevision; }
 function review(result, revision, focus=false, signature=null) {
   if (!isCurrentReview(revision)) return false;
   const s = result.summary;
-  currentReview = {id:result.review_id, signature};
+  currentReview = {id:result.review_id, signature,
+    animation:{record_frames:s.record_frames, animation_interval_s:s.animation_interval_s}};
   byId('run').disabled = busy || workerRunning;
   byId('launch-message').textContent = '';
   byId('review').hidden = false;
+  byId('review-animation').textContent = s.record_frames ?
+    `3D recording on · a depth frame every ${s.animation_interval_s} s, including the initial and final states.` :
+    '3D recording off · the viewer will show the final depth only.';
   const roughness=s.roughness_mode==='map'?'spatial Manning n '+s.roughness_range.map(formatMapValue).join('–'):'Manning n '+s.manning_n;
   const infiltration=s.infiltration_mode==='exponential'?'spatial exponential infiltration (f0/fd/k)':s.infiltration_mode==='map'?'spatial constant infiltration '+s.infiltration_range_mm_h.map(formatMapValue).join('–')+' mm/h':'constant infiltration '+s.infiltration_mm_h+' mm/h';
   const boundary=s.boundary==='free'?'FREE exterior':s.boundary==='closed'?'Closed':'Explicit faces';
@@ -136,7 +176,6 @@ function review(result, revision, focus=false, signature=null) {
     ['Checkpoint interval',s.checkpoint_interval_s ? s.checkpoint_interval_s+' s' : 'Every diagnostic'],
     ['Solver memory estimate',resources ? (resources.memory_bytes/1024**2).toFixed(0)+' MiB · '+resources.memory_basis : null],
     ['Runtime',resources?.runtime_note],
-    ['3D capture',s.record_frames ? `Every ${s.animation_interval_s} s, including initial and final states` : null],
     ['Animation arrays before compression',resources?.animation_frames ?
       `${resources.animation_frames} frames · ${(resources.animation_uncompressed_array_bytes/1024**2).toFixed(1)} MiB` : null],
     ['Circular culverts',s.culverts?.length],
@@ -173,6 +212,10 @@ async function validate(submitted, revision) {
 async function start(event) {
   event.preventDefault();
   if (busy || !currentReview) return;
+  if (!matchesReviewedAnimation(currentReview.animation, reviewSource)) {
+    invalidateReview(reviewSource);
+    return;
+  }
   if (reviewSource === 'manual' && currentReview.signature !== JSON.stringify(config())) {
     invalidateManualReview();
     return;
@@ -253,8 +296,9 @@ function choosePath(path) {
   target.dispatchEvent(new Event('change', {bubbles:true}));
   byId('picker').close();
 }
-function setForm(values) {
+function setForm(values, preserveAnimation=false) {
   for (const [name,value] of Object.entries(values)) {
+    if (preserveAnimation && (name === 'record_frames' || name === 'animation_interval_s')) continue;
     const field = byId(name);
     if (!field) continue;
     if (field.type === 'checkbox') field.checked = Boolean(value);
@@ -264,7 +308,7 @@ function setForm(values) {
 }
 function loadSmallExample() {
   const parent=byId('output_parent').value;
-  setForm(ordinaryDefaults); setForm(exampleInputs);
+  setForm(ordinaryDefaults, true); setForm(exampleInputs);
   byId('output_parent').value=parent; byId('domain_mode').value='raster';
   invalidateManualReview();
   visibility(); byId('preset-message').textContent='Small synthetic control loaded · 120 s.';
@@ -277,8 +321,9 @@ async function loadOrton() {
     const result=await api('/preset/orton',{directory:byId('orton_directory').value,
       output_parent:byId('output_parent').value, resolution_m:resolution});
     if (!isCurrentReview(revision)) return;
-    setForm(result.config);
-    if (!await validate(result.config, revision) || !isCurrentReview(revision)) return;
+    setForm(result.config, true);
+    const {record_frames, animation_interval_s} = config();
+    if (!await validate({...result.config, record_frames, animation_interval_s}, revision) || !isCurrentReview(revision)) return;
     byId('preset-message').textContent='Orton Bradley '+resolution+' m grid loaded · '+result.manifest.active_cells.toLocaleString()+' active cells · '+result.manifest.coastal_stage_faces+' explicit coastal contacts · 72-hour event.';
   } catch(error) {
     if (isCurrentReview(revision)) byId('preset-message').textContent=error.message;
@@ -295,6 +340,10 @@ function invalidateReview(source) {
   byId(message).textContent = 'Inputs changed. Review the updated inputs before launching.';
 }
 function invalidateManualReview(event) {
+  if (event && animationInputSource(event.target)) {
+    changeAnimationControls('manual');
+    return;
+  }
   if (!event?.target.closest('#map-area-setup')) invalidateReview('manual');
 }
 async function init() {
@@ -312,6 +361,7 @@ async function init() {
     byId('device').value = b.defaults.device;
     initializeResults(b.ordinary_defaults.output_parent);
     initializeNZ(b);
+    copyAnimationControls('manual');
     if (b.map_area_available) initializeArea();
     byId('example').onclick=loadSmallExample; byId('orton').onclick=loadOrton;
     for(const name of ['domain_mode','distribution','roughness_mode','infiltration_mode','boundary','record_frames']) byId(name).onchange=visibility;

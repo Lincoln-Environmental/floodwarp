@@ -313,6 +313,19 @@ def saved_maps(*, directory, record, terrain):
     return {key: maps[key] for key in ('terrain', 'maximum', 'final', 'boundaries') if key in maps}
 
 
+def animation_unavailable_reason(*, record, error=None):
+    if error is not None:
+        return f'Recorded animation unavailable: {error}.'
+    config = record.get('config', {})
+    resolved = record.get('resolved', {})
+    capture = resolved.get('record_frames', config.get('record_frames'))
+    if capture is False:
+        return '3D frame recording was off for this run.'
+    if capture is True:
+        return '3D recording was enabled. The saved animation manifest is missing.'
+    return 'This run has no saved animation.'
+
+
 def inspect_saved_run(*, directory):
     status = saved_status(directory=directory)
     record = saved_record(directory=directory)
@@ -335,7 +348,9 @@ def inspect_saved_run(*, directory):
         captured = verified_capture(directory=directory, grid=grid)
     except (OSError, ValueError, KeyError, EOFError) as error:
         captured = None
-        viewer_issue = f'Recorded animation unavailable: {error}.'
+        viewer_issue = animation_unavailable_reason(record=record, error=error)
+    if captured is None and viewer_issue is None:
+        viewer_issue = animation_unavailable_reason(record=record)
     viewer_available = captured is not None or (final.is_file() and terrain is not None)
     if not viewer_available:
         reason = 'verified terrain is unavailable' if terrain is None else 'saved final depth is missing'

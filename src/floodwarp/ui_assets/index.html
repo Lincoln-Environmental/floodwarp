@@ -57,7 +57,6 @@
 <label for="nz-time-limit">Delineation time limit (s)</label><input id="nz-time-limit" type="number" min="10" max="600" value="90">
 </details>
 <label id="nz-datum-field" hidden><input id="nz-datum" type="checkbox"> I confirm the source elevations use NZVD2016</label>
-<button id="nz-prepare" class="primary" type="button" disabled>Prepare &amp; review</button>
 </div>
 <label for="nz-device">Compute device</label><select id="nz-device"><option value="auto">Automatic</option></select>
 <div class="settings">
@@ -66,8 +65,10 @@
 <div><label for="nz-interval">Diagnostic interval (s)</label><input id="nz-interval" type="number" min="0" step="any" value="300" required></div>
 <div><label for="nz-checkpoint">Checkpoint interval (s)</label><input id="nz-checkpoint" type="number" min="0" step="any" value="3600" required><small>0 saves a checkpoint at every diagnostic.</small></div>
 </div>
+<small>Diagnostics save rainfall, flow and water balance. The animation interval controls saved depth frames.</small>
 <label><input id="nz-record-frames" type="checkbox"> Record depth frames for the 3D viewer</label>
-<div id="nz-animation-field" hidden><label for="nz-animation-interval">Animation interval (s)</label><input id="nz-animation-interval" type="number" min="0" step="any" placeholder="Use diagnostic interval"></div>
+<div id="nz-animation-field" hidden><label for="nz-animation-interval">3D depth frame interval (s)</label><input id="nz-animation-interval" type="number" min="0" step="any" placeholder="Use diagnostic interval"></div>
+<button id="nz-prepare" class="primary" type="button" disabled>Prepare &amp; review</button>
 <details><summary>Open an existing NZ preparation</summary>
 <label for="nz-prepared">Prepared directory containing plan.json</label><div class="path"><input id="nz-prepared"><button type="button" data-browse="nz-prepared">Browse</button></div>
 <button id="nz-open-prepared" type="button">Review prepared model</button></details>
@@ -135,11 +136,11 @@
 <div><label for="checkpoint_interval_s">Checkpoint interval · s</label><input id="checkpoint_interval_s" name="checkpoint_interval_s" type="number" min="0" step="any" value="0"><small>0 saves each diagnostic. Otherwise save at the first diagnostic at/after this interval, plus final time. Orton Bradley uses hourly checkpoints.</small></div>
 <div><label for="interval_s">Diagnostics &amp; checkpoint interval · s</label><input id="interval_s" name="interval_s" type="number" step="any" min="0.000001" value="60" required></div>
 </div><p class="hint">FREE opens interfaces to exterior-connected inactive cells and active raster edges. Enclosed NoData holes stay closed. No stage boundaries are inferred. Sparse execution, CFL, timestep and CUDA-graph defaults come from the supported solver.</p></details>
-<div class="actions"><button id="validate" type="submit">Validate &amp; review</button><span id="message" role="alert"></span></div>
 <input id="preset_manifest" name="preset_manifest" type="hidden">
 <input id="terrain_source_manifest" name="terrain_source_manifest" type="hidden">
 <label><input id="record_frames" name="record_frames" type="checkbox"> Record depth frames for the 3D viewer</label>
-<div id="animation-field" hidden><label for="animation_interval_s">Animation interval (s)</label><input id="animation_interval_s" name="animation_interval_s" type="number" min="0" step="any" placeholder="Use diagnostic interval"></div>
+<div id="animation-field" hidden><label for="animation_interval_s">3D depth frame interval (s)</label><input id="animation_interval_s" name="animation_interval_s" type="number" min="0" step="any" placeholder="Use diagnostic interval"></div>
+<div class="actions"><button id="validate" type="submit">Validate &amp; review</button><span id="message" role="alert"></span></div>
 </form>
 </fieldset>
 <section id="review" class="card" hidden><h2>Review model inputs</h2><p id="summary"></p>
@@ -147,6 +148,7 @@
 <div class="grid"><div><h3>Rainfall hyetograph</h3><svg id="rain-chart" viewBox="0 0 500 270" role="img" aria-label="Rainfall intensity in millimetres per hour against time in hours"></svg><p id="rain-label"></p></div><div><h3>Run settings</h3><dl id="review-settings" class="data-list"></dl></div></div>
 <section id="stage-review" hidden><h3>Prescribed boundary water levels</h3><div class="grid" id="stage-forcing"></div></section>
 <details id="review-context" hidden><summary>Preparation provenance and coverage</summary><pre id="review-provenance"></pre></details>
+<p id="review-animation" role="status"></p>
 <div class="actions"><button id="run" class="primary" type="button">Launch reviewed model</button><span id="launch-message" role="status"></span></div>
 </section>
 <section id="progress" class="card" hidden><h2 id="state">Ready</h2><progress id="bar" value="0" max="1"></progress><p id="timing"></p><button id="stop-run" type="button" hidden disabled>Stop run</button><span id="stop-message" role="status"></span><p id="run-metrics"></p><p id="output"></p><p id="run-error" role="alert"></p><div id="downloads"></div><img id="maximum-preview" alt="Maximum water depth in metres" hidden></section>
