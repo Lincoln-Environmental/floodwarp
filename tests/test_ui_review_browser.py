@@ -243,3 +243,19 @@ def test_webgl_renders_exact_wet_cell_footprints(chromium, tmp_path):
         playwright.expect(viewer.locator('#wet-area-label')).to_have_text('Wet area ≥ 0.001 m')
         playwright.expect(viewer.locator('.legend-ticks span')).to_have_text(['0.01', '0.05'])
         assert not errors
+
+
+def test_nz_quick_model_is_visible_in_standard_ui(chromium, tmp_path, monkeypatch):
+    from floodwarp import ui_nz
+
+    def missing_nz_dependency(module):
+        return None
+
+    monkeypatch.setattr(ui_nz, 'find_spec', missing_nz_dependency)
+    with local_page(browser=chromium, directory=tmp_path) as (page, _):
+        page.get_by_role('link', name='NZ Quick Model').click()
+        playwright.expect(page.locator('#nz-unavailable')).to_contain_text('optional FloodWarp NZ')
+        assert page.locator('#nz-load').is_hidden()
+        page.get_by_text('Open an existing NZ preparation', exact=True).click()
+        assert page.locator('#nz-open-prepared').is_enabled()
+        assert page.locator('#example').is_enabled()

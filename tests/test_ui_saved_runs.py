@@ -19,6 +19,7 @@ pytest.importorskip('pyproj')
 import floodwarp
 from floodwarp.model import advance, checkpoint_identity, create_model, diagnostics
 from floodwarp.ui import make_server
+from floodwarp import ui_nz
 from floodwarp.ui_nz import reviewed_plan
 from floodwarp.ui_runner import RunConfig, prepare_run
 from tests.test_ui_server import request_json
@@ -36,7 +37,11 @@ def wait_for_run(*, url, output):
     pytest.fail('Reviewed UI run did not complete')
 
 
-def test_reviewed_run_matches_direct_and_reopens_after_restart(tmp_path):
+def test_reviewed_run_matches_direct_and_reopens_after_restart(tmp_path, monkeypatch):
+    def missing_nz_dependency(module):
+        return None
+
+    monkeypatch.setattr(ui_nz, "find_spec", missing_nz_dependency)
     assets = Path(floodwarp.__file__).parent / 'ui_assets/example'
     rainfall = tmp_path / 'rainfall.csv'
     rainfall.write_text('time_s,rainfall_m_s\n0,0.01\n1,0\n')

@@ -138,7 +138,8 @@ def test_tiled_nz_reader_passes_a_bounded_request(tmp_path, monkeypatch):
     bounds = (1576400., 5165000., 1576500., 5165100.)
 
     def run_provider(*, args, capture_output, text, timeout, check):
-        assert args[:3] == [str(tmp_path/'python'), '-I', '-c']
+        assert args[:3] == [str(tmp_path/'python'), '-I', '-m']
+        assert args[3:5] == ['floodwarp.nz.worker', 'terrain']
         assert json.loads(args[-1]) == dict(path=str(source), bounds=list(bounds), target=str(target))
         return SimpleNamespace(returncode=0, stdout='{"tiles":["netcdf_tile_0000"]}', stderr='')
 

@@ -1,11 +1,13 @@
-"""Subprocess bridge to an independently installed NZ preparation environment."""
+"""NZ preparation requests and shared review in the FloodWarp local interface."""
 from dataclasses import fields
+from importlib.util import find_spec
 import json
 import math
 import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 from threading import Thread
 import time
@@ -15,156 +17,11 @@ from floodwarp.ui_runner import RunConfig, file_identity, output_targets, read_h
 from floodwarp.ui_saved import read_document
 
 
-# These calls execute in the NZ environment, which owns the source catalogue
-# and all geographic preparation. Isolated mode keeps the main checkout out.
-BOOTSTRAP_COMMAND = """
-import json
-from pathlib import Path
-import sys
-
-from floodwarp.nz_demo.ui import bootstrap_dataset
-
-if __name__ == "__main__":
-    root = Path(sys.argv[1]).expanduser().resolve()
-    output = Path(sys.argv[2])
-    if root.is_file():
-        if root.name not in ("merge_nz_lidar_scaled.nc", "merged_8m_dem_scaled.nc", "merged_10m_lidar_gapfilled.nc"):
-            raise ValueError("Choose the NZ dataset directory, or open this terrain using the map area picker")
-        root = root.parent
-    dataset = bootstrap_dataset(root=str(root))
-    dataset["dataset_root"] = str(root)
-    if dataset.get("source_mode") == "national":
-        dataset["hydraulic_resolutions_m"] = [5, 10]
-    else:
-        from floodwarp.nz_demo.manifest import load_manifest
-
-        resolution = load_manifest(root=Path(root).expanduser().resolve())["resolution_m"]
-        dataset["hydraulic_resolutions_m"] = [resolution] if resolution in (5, 10) else []
-    output.write_text(json.dumps(dataset, allow_nan=False), encoding="utf-8")
-"""
-TILED_TERRAIN_COMMAND = """
-import json
-from pathlib import Path
-import sys
-
-import numpy as np
-from floodfm_terrain.store import NetCDFStore
-from netCDF4 import Dataset
-
-
-def read_terrain_store(*, request):
-    path = Path(request["path"])
-    with Dataset(path, mode="r") as dataset:
-        if not {"elevation_scaled", "dx", "dy", "ulx", "lry"}.issubset(dataset.variables):
-            raise ValueError("This file is not a tiled New Zealand DEM")
-        if "topology only" in str(getattr(dataset, "source_role", "")).lower():
-            raise ValueError("This file is marked as routing terrain only. Choose a hydraulic DEM")
-        dx = abs(float(dataset["dx"][...]))
-        datum = getattr(dataset, "vertical_datum", None)
-    if not np.isfinite(dx) or dx <= 0:
-        raise ValueError("Invalid spacing in the tiled DEM")
-    with NetCDFStore(path=path, expected_resolution_m=dx) as store:
-        west, south = float(store.ulx.min()), float(store.lry.min())
-        east, north = float(store.right.max()), float(store.top.max())
-        for origins in ((store.ulx - west) / dx, (north - store.top) / store.dy):
-            if not np.allclose(origins, np.rint(origins), rtol=0, atol=1e-7):
-                raise ValueError("Tiled DEM cells do not share one grid origin")
-        if "bounds" in request:
-            window = store.read_window(bounds=request["bounds"])
-            np.save(file=request["target"], arr=window.elevation, allow_pickle=False)
-            return dict(tiles=list(window.source_ids))
-        return dict(crs="EPSG:2193", bounds=[west, south, east, north],
-                    shape=[round((north-south)/store.dy), round((east-west)/dx)],
-                    transform=[dx, 0, west, 0, -store.dy, north, 0, 0, 1],
-                    cell_size=[dx, store.dy], vertical_datum=datum)
-
-
-if __name__ == "__main__":
-    request = json.loads(sys.argv[1])
-    print(json.dumps(read_terrain_store(request=request), allow_nan=False))
-"""
-# The supported NZ provider exports geographic inputs through its existing jobs.
-# Adapt its original UI defaults within this isolated process only.
-JOB_COMMAND = """
-import json
-from pathlib import Path
-import sys
-
-from floodwarp.nz_demo import domain, jobs, resources, timings, ui
-
-
-def configure_preparation(*, request):
-    prepare_selection = ui.prepare_selection
-    delineate_domain = domain.delineate_domain
-    preflight_grid = resources.preflight_grid
-    recession = request["recession_s"]
-    allocation = request["allocation"]
-
-    def prepare_with_recession(**options):
-        options["recession_s"] = recession
-        plan = prepare_selection(**options)
-        plan["execution_settings"] = {name: request[name] for name in (
-            "solver_method", "recession_s", "interval_s", "checkpoint_interval_s", "routing_resolution_m",
-            "model_resolution_m", "record_frames", "animation_interval_s",
-        ) if name in request}
-        return plan
-
-    def delineate_with_recession(**options):
-        if options.get("preview"):
-            options["event_duration_s"] += recession
-        return delineate_domain(**options)
-
-    def preflight_current_solver(**options):
-        options.update(benchmark=None, allow_conditional_estimate=False)
-        result = preflight_grid(**options)
-        # Preserve independent NZ native terrain and routing checks.
-        reasons = [reason for reason in result["rejection_reasons"]
-                   if reason.startswith(("Hydraulic terrain preparation:", "Native 1 m preparation budget"))]
-        required = allocation["bytes_per_cell"] * result["allocated_cells"] + allocation["reserve_bytes"]
-        if required > result["available_device_bytes"]:
-            reasons.append("Current solver allocation estimate exceeds available memory")
-        for name in ("memory", "solver_budget_bytes"):
-            result.pop(name, None)
-        result.update(estimated_vram_bytes=required, memory_basis=allocation["basis"],
-                      solver_method=request["solver_method"], runtime_note="No matching runtime measurement",
-                      rejection_reasons=reasons, accepted=not reasons)
-        return result
-
-    def no_retained_timing(*args, **kwargs):
-        return None
-
-    ui.prepare_selection = prepare_with_recession
-    domain.delineate_domain = delineate_with_recession
-    domain.preflight_grid = resources.preflight_grid = preflight_current_solver
-    timings.matched_timing = no_retained_timing
-
-
-def run_job(*, directory):
-    request = json.loads((directory / "request.json").read_text())
-    if request["action"] != "snap":
-        configure_preparation(request=request)
-    jobs.execute_job(directory=directory)
-
-
-if __name__ == "__main__":
-    directory = Path(sys.argv[1])
-    run_job(directory=directory)
-"""
-AERIAL_COMMAND = """
-import json
-from pathlib import Path
-import sys
-
-from floodwarp.nz_demo.aerial import viewer_aerial
-
-if __name__ == "__main__":
-    session = Path(sys.argv[1])
-    local_tiles = Path(sys.argv[2])
-    resolution = float(sys.argv[3])
-    target = session / "imagery-response.json"
-    result = viewer_aerial(output=session, root=local_tiles, resolution=resolution)
-    target.write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
-"""
+NZ_DEPENDENCIES = ('floodfm_terrain', 'floodfm_data', 'geopandas', 'netCDF4', 'pyarrow', 'sklearn')
+NZ_SETUP_MESSAGE = (
+    'Install the optional FloodWarp NZ preparation dependencies in this Python environment. '
+    'You can still review an existing preparation or choose terrain in the model area map.'
+)
 ACTIONS = ('snap', 'delineate', 'prepare')
 CONFIG_FIELDS = {field.name for field in fields(RunConfig)}
 # Conservative construction/array allowances including face workspaces and
@@ -287,11 +144,20 @@ def reviewed_plan(*, path, output_parent, device, request=None):
     return config, context
 
 
+def new_nz_preparation(*, python=None):
+    if python is None and any(find_spec(module) is None for module in NZ_DEPENDENCIES):
+        return None
+    return NZPreparation(python=python or sys.executable)
+
+
 class NZPreparation:
     def __init__(self, *, python):
         # Do not dereference a virtualenv's Python symlink.
         self.python = Path(python).expanduser().absolute()
         self.job = None
+
+    def worker_arguments(self, *, action, arguments):
+        return [str(self.python), '-I', '-m', 'floodwarp.nz.worker', action, *arguments]
 
     def bootstrap(self, *, root, output_parent):
         if not root.strip():
@@ -301,8 +167,8 @@ class NZPreparation:
             raise ValueError('Choose an existing output directory')
         with tempfile.TemporaryDirectory(prefix='nz-catalogue-', dir=parent) as workspace:
             result_path = Path(workspace) / 'dataset.json'
-            completed = subprocess.run(args=[str(self.python), '-I', '-c', BOOTSTRAP_COMMAND,
-                                              root, str(result_path)],
+            completed = subprocess.run(args=self.worker_arguments(action='bootstrap', arguments=[
+                                           root, str(result_path), str(parent/'nz_map_cache')]),
                                        cwd=parent, capture_output=True, text=True, timeout=120)
             if completed.returncode:
                 message = completed.stderr.strip().splitlines() or ['NZ catalogue failed']
@@ -315,7 +181,7 @@ class NZPreparation:
         if bounds is not None:
             request.update(bounds=bounds, target=str(target))
         try:
-            completed = subprocess.run(args=[str(self.python), '-I', '-c', TILED_TERRAIN_COMMAND, json.dumps(request)],
+            completed = subprocess.run(args=self.worker_arguments(action='terrain', arguments=[json.dumps(request)]),
                                        capture_output=True, text=True, timeout=120, check=False)
         except subprocess.TimeoutExpired as error:
             raise ValueError('The NZ terrain read timed out. Try a smaller selection') from error
@@ -323,19 +189,6 @@ class NZPreparation:
             message = completed.stderr.strip().splitlines() or ['NZ terrain read failed']
             raise ValueError(message[-1])
         return json.loads(completed.stdout.strip().splitlines()[-1])
-
-    def aerial(self, *, session, tiles, resolution):
-        if resolution not in (1.0, 5.0):
-            raise ValueError('Choose 1 m or 5 m for local aerial coverage')
-        if not (session / 'viewer/native/terrain.npz').is_file():
-            raise ValueError('This 3D view has no retained native terrain mask for imagery coverage')
-        completed = subprocess.run(args=[str(self.python), '-I', '-c', AERIAL_COMMAND,
-                                          str(session), str(tiles), str(resolution)],
-                                   cwd=session, capture_output=True, text=True, timeout=120)
-        if completed.returncode:
-            message = completed.stderr.strip().splitlines() or ['Local imagery preparation failed']
-            raise ValueError(message[-1])
-        return read_document(path=session / 'imagery-response.json')
 
     def start(self, *, request):
         if self.job and self.job['process'].poll() is None:
@@ -365,7 +218,7 @@ class NZPreparation:
         write_json(path=status_path, value=dict(state='running', message='Starting local NZ preparation'))
         environment = dict(os.environ, FLOODWARP_PREP_STATUS=str(status_path))
         with (directory / 'worker.log').open('wb') as stream:
-            process = subprocess.Popen(args=[str(self.python), '-I', '-c', JOB_COMMAND, str(directory)],
+            process = subprocess.Popen(args=self.worker_arguments(action='job', arguments=[str(directory)]),
                                        cwd=parent, env=environment, stdout=stream, stderr=subprocess.STDOUT)
         identifier = secrets.token_urlsafe(18)
         self.job = dict(id=identifier, process=process, directory=directory, action=action, started=time.monotonic(),

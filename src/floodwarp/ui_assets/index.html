@@ -2,14 +2,17 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FloodWarp · Local rainfall simulation</title><link rel="stylesheet" href="/leaflet.css"><link rel="stylesheet" href="/style.css"><script src="/leaflet.js" defer></script><script src="/map.js" defer></script><script src="/area.js" defer></script><script src="/results.js" defer></script><script src="/nz.js" defer></script><script src="/app.js" defer></script></head>
 <body><main>
 <header><span class="brand">FloodWarp</span><span class="badge">LOCAL · FP64</span><h1>Rainfall-driven inundation</h1><p>Choose your terrain, domain and rainfall hyetograph. Results stay on this computer.</p></header>
-<nav class="actions"><a href="#controls">Set up a model</a><a href="#saved-runs">Explore saved runs</a><a id="nz-nav" href="#nz-quick" hidden>NZ Quick Model</a></nav>
-<details id="nz-quick" class="card" hidden>
+<nav class="actions"><a href="#controls">Set up a model</a><a href="#saved-runs">Explore saved runs</a><a id="nz-nav" href="#nz-quick">NZ Quick Model</a></nav>
+<details id="nz-quick" class="card">
 <summary>NZ Quick Model</summary>
+<p id="nz-unavailable" role="status" hidden></p>
 <div class="grid">
 <div>
+<div id="nz-dataset-controls" hidden>
 <label for="nz-root">Local NZ dataset directory or national NetCDF</label><div class="path"><input id="nz-root"><button type="button" data-browse="nz-root">Browse</button></div>
 <label for="nz-output">Output parent directory</label><div class="path"><input id="nz-output"><button type="button" data-browse="nz-output">Browse</button></div>
 <button id="nz-load" type="button">Open offline map</button>
+</div>
 <div id="nz-selection" hidden>
 <div class="actions"><button id="nz-draw" type="button">Draw area</button><button id="nz-finish" type="button" disabled>Finish area</button><button id="nz-accept" type="button" disabled>Confirm outlet</button></div>
 <div id="nz-candidates"></div>

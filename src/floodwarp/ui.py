@@ -19,7 +19,7 @@ from floodwarp.ui_runner import (RunConfig, available_devices, create_run_direct
 from floodwarp.ui_fields import boundary_template
 from floodwarp.ui_area import AREA_SOURCE_SUFFIXES, inspect_area_source, prepare_area_source
 from floodwarp.ui_review import preparation_review
-from floodwarp.ui_nz import NZPreparation, nz_review_context, reviewed_plan
+from floodwarp.ui_nz import NZ_SETUP_MESSAGE, new_nz_preparation, nz_review_context, reviewed_plan
 from floodwarp.ui_saved import PRODUCTS, SavedRuns, completed_runs, inundation_result, read_document, run_product
 from floodwarp.ui_animation import SavedViewers, viewer_resource
 from floodwarp.viewer_maps import viewer_map_coordinates
@@ -50,7 +50,7 @@ class LocalApplication:
         self.template = None
         self.saved_runs = SavedRuns()
         self.viewers = SavedViewers()
-        self.nz = NZPreparation(python=nz_python) if nz_python else None
+        self.nz = new_nz_preparation(python=nz_python)
         self.nz_aerial = Path(nz_aerial).expanduser().resolve() if nz_aerial else None
 
     def validate(self, *, config):
@@ -77,7 +77,7 @@ class LocalApplication:
 
     def nz_adapter(self):
         if self.nz is None:
-            raise ValueError('NZ Quick Model requires a configured NZ preparation environment')
+            raise ValueError(NZ_SETUP_MESSAGE)
         return self.nz
 
     def load_orton(self, *, directory, output_parent, resolution_m=ORTON_NATIVE_RESOLUTION_M):
@@ -267,7 +267,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                 example = assets/'example'
                 self.respond(data=dict(token=app.token, directory=str(app.initial_directory),
                     defaults=defaults, ordinary_defaults=ordinary_defaults, devices=available_devices(),
-                    nz_available=app.nz is not None, map_area_available=True, has_configuration=app.default_config is not None,
+                    nz_available=app.nz is not None, nz_setup_message=NZ_SETUP_MESSAGE, map_area_available=True, has_configuration=app.default_config is not None,
                     orton_directory=find_orton_archive(directory=app.initial_directory), orton_catalog=preset_catalog(),
                     orton_resolution_m=app.orton_resolution_m,
                     validated=None if app.validated is None else app.validated['result'],
@@ -339,14 +339,15 @@ class LocalHandler(BaseHTTPRequestHandler):
                 directory = app.saved_runs.directory(identifier=identifier)
                 app.viewers.open(identifier=identifier, directory=directory)
                 result = dict(url=f'/viewer/{identifier}/index.html',
-                              local_nz_imagery=app.nz is not None and app.nz_aerial is not None)
+                              local_nz_imagery=app.nz_aerial is not None)
             elif self.path == '/viewer/aerial':
                 session = app.viewers.session(identifier=request['viewer_id'])
                 if app.nz_aerial is None:
                     raise ValueError('No local NZ aerial cache was configured')
                 with app.viewers.lock:
-                    result = app.nz_adapter().aerial(session=session['temporary'],
-                        tiles=app.nz_aerial, resolution=float(request['resolution_m']))
+                    from floodwarp.nz.imagery import local_aerial
+                    result = local_aerial(session=session['temporary'], tiles=app.nz_aerial,
+                                          resolution=float(request['resolution_m']))
             elif self.path == '/runs/catalogue':
                 result = completed_runs(parent=Path(request['parent']).expanduser().resolve())
             elif self.path == '/runs/inundation':
@@ -362,9 +363,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                     result = app.nz_adapter().cancel(identifier=request.get('job_id'))
             elif self.path in ('/nz/review', '/nz/open-prepared'):
                 with app.lock:
-                    adapter = app.nz_adapter()
                     if self.path == '/nz/review':
-                        config, context = adapter.prepared(identifier=request['job_id'])
+                        config, context = app.nz_adapter().prepared(identifier=request['job_id'])
                     else:
                         path = Path(request['directory']).expanduser().resolve() / 'plan.json'
                         config, context = reviewed_plan(path=path,
@@ -410,6 +410,5 @@ def serve(*, port, initial_directory, nz_python=None, nz_aerial=None):
 if __name__ == "__main__":
     port = 8765
     initial_directory = Path.cwd()
-    nz_python = os.environ.get('FLOODWARP_NZ_PREPARATION_PYTHON')
     nz_aerial = os.environ.get('FLOODWARP_NZ_AERIAL_DIRECTORY')
-    serve(port=port, initial_directory=initial_directory, nz_python=nz_python, nz_aerial=nz_aerial)
+    serve(port=port, initial_directory=initial_directory, nz_aerial=nz_aerial)

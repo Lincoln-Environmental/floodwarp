@@ -278,8 +278,11 @@ function nzInputChanged(event) {
   }
 }
 function initializeNZ(bootstrap) {
-  if (!bootstrap.nz_available) return;
-  byId('nz-nav').hidden = false; byId('nz-quick').hidden = false;
+  byId('nz-nav').onclick = function showNZQuickModel() { byId('nz-quick').open = true; };
+  byId('nz-dataset-controls').hidden = !bootstrap.nz_available;
+  const unavailable = byId('nz-unavailable');
+  unavailable.hidden = bootstrap.nz_available;
+  unavailable.textContent = bootstrap.nz_available ? '' : bootstrap.nz_setup_message;
   byId('nz-output').value = bootstrap.ordinary_defaults.output_parent;
   byId('nz-animation-interval').disabled = !byId('nz-record-frames').checked;
   for (const device of bootstrap.devices) byId('nz-device').add(new Option(device, device));

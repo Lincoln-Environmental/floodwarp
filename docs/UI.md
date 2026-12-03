@@ -47,7 +47,7 @@ cell size. The picker uses nearest-neighbour elevation samples and records
 that choice. Enter the source vertical datum when the DEM does not record it.
 The review shows any NoData cells or selections that extend outside the DEM.
 
-With the optional NZ preparation environment configured, this picker also
+With the optional NZ dependencies installed, this picker also
 opens a tiled national NetCDF directly from a local folder or mounted drive.
 Use **NZ Quick Model** for automated catchment delineation, HIRDS rainfall
 and national land-use and soil inputs. Quick Model accepts the national
@@ -149,24 +149,37 @@ the initial and final states. Frame capture adds depth transfers and encoding.
 An independent cadence also adds solver stops at the requested sample times.
 
 Hillshade works offline. OpenStreetMap textures load only when selected.
-For optional local NZ aerial imagery, configure the NZ preparation interpreter
-and set `FLOODWARP_NZ_AERIAL_DIRECTORY` to its local imagery cache. The viewer
+For optional local NZ aerial imagery, set `FLOODWARP_NZ_AERIAL_DIRECTORY`
+to the local imagery cache. The viewer
 can then request those tiles and display their attribution and coverage.
 
-### Optional NZ Quick Model
+### NZ Quick Model
 
-Install the NZ preparation environment separately and set its interpreter
-path before starting the ordinary FloodWarp UI:
+The link appears in the top navigation of the FloodWarp local UI. In PyCharm,
+run `src/floodwarp/ui.py` using the FloodWarp project interpreter. That
+interpreter uses the preparation code shipped with FloodWarp.
+
+Creating a new NZ preparation requires the optional GIS dependencies and
+access to the pinned private `floodfm-data` 0.2.0 build. Install from the
+FloodWarp checkout using the approved local wheel for that dependency:
 
 ```sh
-FLOODWARP_NZ_PREPARATION_PYTHON=/path/to/nz-preparation/.venv/bin/python python -m floodwarp.ui
+python -m pip install -e '.[ui,nz]' /path/to/floodfm_data-0.2.0-py3-none-any.whl
 ```
 
-Open the local dataset map, confirm an outlet or draw a polygon, delineate the
+The pinned build uses FloodFM Data revision
+`2232c79019fe71353c3f091ca7fa2aaa3bc1d5ea` with its hydraulic diagnostic factory
+interface. Dataset assets stay local. Portable datasets contain a checksummed
+`manifest.json`. National sources include the local LiDAR and routing NetCDFs,
+LINZ coastline, HIRDS archives, LUCAS land use and FSL soil mapping. Select the
+national directory or one of its named DEM files. The **Choose model area on
+map** workflow handles a standalone local GeoTIFF or georeferenced NetCDF.
+Existing NZ preparations can be reviewed with the standard UI installation.
+
+Open the offline map, confirm an outlet or draw a polygon, delineate the
 catchment, and choose a source-backed storm. **Prepare & review** and **Review
-prepared model** open the shared review. The independent NZ environment owns
-dataset discovery, HIRDS, LiDAR, land use and soil preparation, and coverage
-checks. The default hydraulic grid is 10 m where available. Choose 5 m where
+prepared model** open the shared review. Quick Model performs source discovery
+and the terrain, rainfall, land-use and soil coverage checks. The default hydraulic grid is 10 m where available. Choose 5 m where
 the local source supports it. Portable datasets use their prepared grid.
 The routing DEM has its own resolution. Select adaptive MUSCL–Hancock (the
 default) or corrected FV1. Choose a source-backed rainfall duration and set the
@@ -180,12 +193,11 @@ and grid. Runtime is unmeasured for these configurations.
 FloodWarp uses the ordinary local input path to execute the reviewed model.
 `preparation.json` records the selected settings, preparation coverage,
 boundary assumptions, source manifest and input identities. This entry point
-supports exported Closed, FREE and prescribed-stage boundaries. Optional NZ
-culvert, lake and full-bay preparation controls stay in the standalone demo.
+supports exported Closed, FREE and prescribed-stage boundaries. The NZ controls cover catchment and hydraulic-area preparation with Closed, FREE and prescribed-stage faces.
 
-Integration starting revisions were FloodWarp `dev`
-`ad850214f18a3f7bfddfbdcd8bc22c568b8482c4` and demo `dev`
-`80a40670db58939c712480fe821e124e560de80b`.
+The NZ preparation code was ported from `floodwarp-nz-demo/dev`
+`80a40670db58939c712480fe821e124e560de80b` onto FloodWarp `dev`
+`2190a6af`.
 
 The interface starts adaptive Hancock on an initially dry, uniform grid. It
 shows FP64 state storage separately from the FP32 Manning depth-power
