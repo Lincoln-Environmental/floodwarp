@@ -106,7 +106,9 @@ uses WebGL2 and works with the standard UI installation. Rotate, pan, zoom or
 switch to plan view. Play, scrub or step through actual saved output times.
 The rainfall and discharge charts track the selected time. The depth colour
 scale starts at 0.01 m, includes a 0.05 m reference and uses its lowest colour
-for shallower saved wet cells. Use opacity to see the terrain beneath the
+for shallower saved wet cells. Enter a **Minimum displayed depth (m)** to hide
+shallower water and recalculate the visible wet area. Clear the field to
+restore all recorded wet cells. Use opacity to see the terrain beneath the
 water. Older runs with final depth and compatible terrain show a labelled
 final snapshot.
 Saved results distinguish checksum-verified terrain from archived terrain that

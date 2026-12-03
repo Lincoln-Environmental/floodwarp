@@ -194,6 +194,7 @@ def test_webgl_renders_exact_wet_cell_footprints(chromium, tmp_path):
     narrow[:, 2] = 0.005
     isolated[1, 3] = 0.006
     contiguous[1:4, 1:4] = 0.009
+    contiguous[1, 1] = 0.007
     for seconds, depth in enumerate((narrow, isolated, contiguous)):
         recorder.append(seconds=seconds, depth=depth)
     recorder.publish()
@@ -224,4 +225,21 @@ def test_webgl_renders_exact_wet_cell_footprints(chromium, tmp_path):
             assert geometry['wet_triangles'] == 2 * wet_cells
             assert geometry['wet_area_m2'] == 25 * wet_cells
             assert geometry['terrain_risers'] == 40
+        cutoff = viewer.get_by_label('Minimum displayed depth (m)')
+        viewer.locator('#start').click()
+        playwright.expect(viewer.locator('#clock')).to_have_text('00:00:00')
+        cutoff.fill('0.006')
+        playwright.expect(viewer.locator('#wet-area')).to_have_text('0 m²')
+        playwright.expect(viewer.locator('#maximum-depth')).to_have_text('0.005 m')
+        viewer.locator('#forward').click()
+        playwright.expect(viewer.locator('#wet-area')).to_have_text('25 m²')
+        viewer.locator('#forward').click()
+        playwright.expect(viewer.locator('#wet-area')).to_have_text('225 m²')
+        cutoff.fill('0.009')
+        playwright.expect(viewer.locator('#wet-area')).to_have_text('200 m²')
+        playwright.expect(viewer.locator('#wet-area-label')).to_have_text('Wet area ≥ 0.009 m')
+        cutoff.fill('')
+        playwright.expect(viewer.locator('#wet-area')).to_have_text('225 m²')
+        playwright.expect(viewer.locator('#wet-area-label')).to_have_text('Wet area ≥ 0.001 m')
+        playwright.expect(viewer.locator('.legend-ticks span')).to_have_text(['0.01', '0.05'])
         assert not errors

@@ -5,7 +5,8 @@ import { OpenMapLayer } from './open-map.js';
 const MINIMUM_COLOUR_DEPTH_M = 0.01;
 const REFERENCE_COLOUR_DEPTH_M = 0.05;
 const element = (id) => document.getElementById(id);
-const state = { index: -1, request: 0, playing: false, frame: null, cache: new Map(), cacheLimit: 6, timer: null, ready: false };
+const state = { index: -1, request: 0, playing: false, frame: null, cache: new Map(), cacheLimit: 6,
+  timer: null, ready: false, minimumDisplayedDepth: 0 };
 let manifest, renderer, scene, camera, controls, water, terrainCentres, waterCentres, depthAttribute;
 let canvasWidth = 1, canvasHeight = 1, modelBounds, terrainColourAttribute, baseTerrainColours, aerialTerrainColours;
 let terrainRiserCount = 0;
@@ -138,9 +139,11 @@ function createTerrainRisers(valid, nx, dx, dy) {
 }
 function showWetCells(depth, wet) {
   let count = 0;
+  // Frame depths are stored as Float32. Use that precision at the inclusive boundary.
+  const minimum = Math.fround(state.minimumDisplayedDepth);
   const centres = waterCentres.array, depths = depthAttribute.array;
   for (let i = 0; i < wet.length; i++) {
-    if (!wet[i]) continue;
+    if (!wet[i] || depth[i] < minimum) continue;
     const from = 3 * i, to = 3 * count;
     centres[to] = terrainCentres[from];
     centres[to + 1] = terrainCentres[from + 1];
@@ -150,6 +153,30 @@ function showWetCells(depth, wet) {
   waterCentres.needsUpdate = true;
   depthAttribute.needsUpdate = true;
   water.geometry.instanceCount = count;
+  return count;
+}
+function displayWaterFrame(buffer) {
+  const {shape:[rows, columns], dx, dy} = manifest.grid;
+  const count = rows * columns;
+  const visible = showWetCells(new Float32Array(buffer, 0, count), new Uint8Array(buffer, count * 4, count));
+  const minimum = Math.max(manifest.configuration.wet_threshold_m, state.minimumDisplayedDepth);
+  element('wet-area-label').textContent = `Wet area ≥ ${minimum} m`;
+  const area = visible * dx * dy;
+  element('wet-area').textContent = area < 1000
+    ? `${area.toLocaleString(undefined, {maximumFractionDigits:3})} m²`
+    : `${(area / 1e6).toFixed(3)} km²`;
+}
+function changeMinimumDisplayedDepth(event) {
+  const input = event.target;
+  if (!input.reportValidity()) return;
+  const minimum = input.value === '' ? 0 : input.valueAsNumber;
+  if (minimum === state.minimumDisplayedDepth) return;
+  state.minimumDisplayedDepth = minimum;
+  const buffer = state.cache.get(state.index);
+  if (buffer) {
+    displayWaterFrame(buffer);
+    drawScene();
+  }
 }
 function setupScene(buffer) {
   const {shape:[ny, nx], dx, dy} = manifest.grid;
@@ -343,8 +370,7 @@ async function selectFrame(index) {
     if (request !== state.request) return false;
     state.cache.delete(index); state.cache.set(index, buffer);
     while (state.cache.size > state.cacheLimit) state.cache.delete(state.cache.keys().next().value);
-    const count = manifest.grid.shape[0] * manifest.grid.shape[1];
-    showWetCells(new Float32Array(buffer, 0, count), new Uint8Array(buffer, count * 4, count));
+    displayWaterFrame(buffer);
     state.index = index; state.frame = record;
     const second = record.time_s, diagnostic = diagnosticAtTime(second);
     element('clock').textContent = formatClock(second);
@@ -352,7 +378,6 @@ async function selectFrame(index) {
     element('hours').value = Number((second / 3600).toFixed(6));
     element('discharge').textContent = manifest.diagnostics_available===false?'Not saved':`${manifest.diagnostics.discharge_m3_s[diagnostic].toFixed(2)} m³/s`;
     element('rainfall').textContent = manifest.diagnostics_available===false?'Not saved':`${manifest.diagnostics.rainfall_mm_h[diagnostic].toFixed(2)} mm/h`;
-    element('wet-area').textContent = `${(record.wet_cells * manifest.grid.dx * manifest.grid.dy / 1e6).toFixed(3)} km²`;
     element('maximum-depth').textContent = `${record.native_maximum_depth_m.toFixed(3)} m`;
     drawCharts(second); drawScene(); setLoading('');
     element('back').disabled = index === 0; element('forward').disabled = index === manifest.frames.length - 1;
@@ -405,6 +430,7 @@ function bindControls() {
   const zoom = (factor) => { camera.position.sub(controls.target).multiplyScalar(factor).add(controls.target); controls.update(); drawScene(); };
   element('zoom-in').addEventListener('click', () => zoom(.8)); element('zoom-out').addEventListener('click', () => zoom(1.25));
   element('opacity').addEventListener('input', (event) => { water.material.uniforms.opacity.value = Number(event.target.value); drawScene(); });
+  element('minimum-displayed-depth').addEventListener('input', changeMinimumDisplayedDepth);
   element('fullscreen').addEventListener('click', async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch (error) { console.warn(error); } });
   element('terrain-style').querySelector('[value="aerial"]').disabled=!state.aerial;
   element('terrain-style').value='hillshade';
@@ -427,8 +453,6 @@ function setupLegend() {
     tick.style.transform = index === 0 ? 'none' : index === values.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)';
     container.appendChild(tick);
   });
-  element('wet-area').closest('div').querySelector('span').textContent =
-    `Wet area ≥ ${manifest.configuration.wet_threshold_m} m`;
 }
 
 async function start() {
