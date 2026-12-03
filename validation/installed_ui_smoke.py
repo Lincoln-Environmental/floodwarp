@@ -2,13 +2,13 @@
 from dataclasses import asdict
 import json
 from pathlib import Path
-import subprocess
-import sys
+from threading import Thread
 import tempfile
 import time
 from urllib.request import Request, urlopen
 
 import floodwarp
+from floodwarp.ui import make_server
 from floodwarp.ui_runner import RunConfig
 
 
@@ -23,30 +23,22 @@ def post_json(*, url, value, token):
     return get_json(url=request)
 
 
-def verify_interface(*, url, duration, interval, timeout_s):
+def verify_interface(*, duration, interval, timeout_s):
     assets = Path(floodwarp.__file__).parent/'ui_assets/example'
     with tempfile.TemporaryDirectory(prefix='floodwarp-installed-ui-') as directory:
         output = Path(directory)
-        with (output/'server.log').open('w') as log:
-            process = subprocess.Popen(args=[sys.executable, '-m', 'floodwarp.ui'], cwd=output,
-                stdout=log, stderr=subprocess.STDOUT)
+        server = make_server(port=0, initial_directory=output)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
         try:
-            deadline = time.monotonic()+timeout_s
-            while True:
-                if process.poll() is not None:
-                    raise RuntimeError((output/'server.log').read_text())
-                try:
-                    bootstrap = get_json(url=url+'/bootstrap')
-                    break
-                except OSError:
-                    if time.monotonic() > deadline:
-                        raise TimeoutError('UI did not launch')
-                    time.sleep(.1)
+            url = f'http://127.0.0.1:{server.server_port}'
+            deadline = time.monotonic() + timeout_s
+            bootstrap = get_json(url=url+'/bootstrap')
             config = RunConfig(dem=str(assets/'dem.tif'), rainfall_csv=str(assets/'rainfall.csv'),
                 output_parent=str(output), vertical_datum='local', device='cpu', duration_s=duration,
                 interval_s=interval, domain_mode='raster', domain=str(assets/'domain.tif'))
-            post_json(url=url+'/validate', value=asdict(config), token=bootstrap['token'])
-            post_json(url=url+'/run', value=asdict(config), token=bootstrap['token'])
+            review = post_json(url=url+'/validate', value=asdict(config), token=bootstrap['token'])
+            post_json(url=url+'/run-reviewed', value={'review_id': review['review_id']}, token=bootstrap['token'])
             while True:
                 status = get_json(url=url+'/status')
                 if status['state'] in ('completed', 'failed'):
@@ -57,15 +49,15 @@ def verify_interface(*, url, duration, interval, timeout_s):
             assert status['state'] == 'completed', status
             assert status['time_s'] == duration
             assert (Path(status['output'])/'maximum_depth.tif').is_file()
-            print(json.dumps(dict(launch='python -m floodwarp.ui', module=floodwarp.__file__, status=status)))
+            print(json.dumps(dict(launch='installed local server and worker', module=floodwarp.__file__, status=status)))
         finally:
-            process.terminate()
-            process.wait(timeout=10.)
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=10.)
 
 
 if __name__ == "__main__":
-    url = 'http://127.0.0.1:8765'
     duration = 73.
     interval = 30.
     timeout_s = 60.
-    verify_interface(url=url, duration=duration, interval=interval, timeout_s=timeout_s)
+    verify_interface(duration=duration, interval=interval, timeout_s=timeout_s)
