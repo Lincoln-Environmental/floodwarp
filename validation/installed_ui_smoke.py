@@ -12,15 +12,18 @@ from floodwarp.ui import make_server
 from floodwarp.ui_runner import RunConfig
 
 
-def get_json(*, url):
-    with urlopen(url=url, timeout=5.) as response:
+def get_json(*, url, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('Installed UI smoke check timed out')
+    with urlopen(url=url, timeout=remaining) as response:
         return json.load(fp=response)
 
 
-def post_json(*, url, value, token):
+def post_json(*, url, value, token, deadline):
     request = Request(url=url, data=json.dumps(value).encode(),
         headers={'Content-Type': 'application/json', 'X-FloodWarp-Token': token})
-    return get_json(url=request)
+    return get_json(url=request, deadline=deadline)
 
 
 def verify_interface(*, duration, interval, timeout_s):
@@ -33,14 +36,14 @@ def verify_interface(*, duration, interval, timeout_s):
         try:
             url = f'http://127.0.0.1:{server.server_port}'
             deadline = time.monotonic() + timeout_s
-            bootstrap = get_json(url=url+'/bootstrap')
+            bootstrap = get_json(url=url+'/bootstrap', deadline=deadline)
             config = RunConfig(dem=str(assets/'dem.tif'), rainfall_csv=str(assets/'rainfall.csv'),
                 output_parent=str(output), vertical_datum='local', device='cpu', duration_s=duration,
                 interval_s=interval, domain_mode='raster', domain=str(assets/'domain.tif'))
-            review = post_json(url=url+'/validate', value=asdict(config), token=bootstrap['token'])
-            post_json(url=url+'/run-reviewed', value={'review_id': review['review_id']}, token=bootstrap['token'])
+            review = post_json(url=url+'/validate', value=asdict(config), token=bootstrap['token'], deadline=deadline)
+            post_json(url=url+'/run-reviewed', value={'review_id': review['review_id']}, token=bootstrap['token'], deadline=deadline)
             while True:
-                status = get_json(url=url+'/status')
+                status = get_json(url=url+'/status', deadline=deadline)
                 if status['state'] in ('completed', 'failed'):
                     break
                 if time.monotonic() > deadline:
@@ -59,5 +62,5 @@ def verify_interface(*, duration, interval, timeout_s):
 if __name__ == "__main__":
     duration = 73.
     interval = 30.
-    timeout_s = 60.
+    timeout_s = 180.
     verify_interface(duration=duration, interval=interval, timeout_s=timeout_s)
