@@ -243,16 +243,22 @@ function loadSmallExample() {
 }
 async function loadOrton() {
   const revision = beginReview('manual');
+  const resolution = Number(byId('orton-resolution').value);
   byId('preset-message').textContent='Checking original inputs and preparing the full-domain setup…';
   try {
-    const result=await api('/preset/orton',{directory:byId('orton_directory').value,output_parent:byId('output_parent').value});
+    const result=await api('/preset/orton',{directory:byId('orton_directory').value,
+      output_parent:byId('output_parent').value, resolution_m:resolution});
     if (!isCurrentReview(revision)) return;
     setForm(result.config);
     if (!await validate(result.config, revision) || !isCurrentReview(revision)) return;
-    byId('preset-message').textContent='Orton Bradley full domain loaded · '+result.manifest.active_cells.toLocaleString()+' active cells · '+result.manifest.coastal_stage_faces+' explicit coastal contacts · 72-hour event.';
+    byId('preset-message').textContent='Orton Bradley '+resolution+' m grid loaded · '+result.manifest.active_cells.toLocaleString()+' active cells · '+result.manifest.coastal_stage_faces+' explicit coastal contacts · 72-hour event.';
   } catch(error) {
     if (isCurrentReview(revision)) byId('preset-message').textContent=error.message;
   }
+}
+function changeOrtonResolution() {
+  invalidateManualReview();
+  byId('preset-message').textContent = 'Load the Orton Bradley setup to review the selected grid.';
 }
 function invalidateReview(source) {
   if (reviewSource !== source) return;
@@ -265,6 +271,12 @@ async function init() {
   try {
     const b=await api('/bootstrap'); token=b.token; browseDirectory=b.directory; ordinaryDefaults=b.ordinary_defaults; exampleInputs=b.example;
     byId('orton_directory').value=b.orton_directory;
+    const ortonResolution = byId('orton-resolution');
+    const resolutions = b.orton_catalog.hydraulic_resolutions_m;
+    for (const metres of resolutions || [5]) ortonResolution.add(new Option(metres + ' m', metres));
+    ortonResolution.value = b.orton_resolution_m ?? ortonResolution.options[0].value;
+    ortonResolution.disabled = !resolutions;
+    ortonResolution.addEventListener('input', changeOrtonResolution);
     setForm(b.defaults);
     for (const device of b.devices) {const option=textNode('option',device); option.value=device; byId('device').append(option);}
     byId('device').value = b.defaults.device;

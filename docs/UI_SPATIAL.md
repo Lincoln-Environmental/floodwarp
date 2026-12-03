@@ -28,8 +28,15 @@ archive directory using Browse. The page links the existing authorised data
 archive; it does not silently download the large dataset. The small synthetic
 example remains a separate button and resets the form to ordinary settings.
 
-The preset verifies five retained source SHA-256 identities before preparing
-ordinary UI files in `<output parent>/orton-bradley-ui-inputs`:
+Use **Hydraulic grid** to select 5 m, 10 m or 20 m before loading the preset.
+The default 5 m setup uses the original inputs. The coarser choices use the
+retained Orton Bradley validation method to aggregate the terrain and fields
+and map the north-facing stage contacts. Those inputs are written separately
+under `orton-bradley-ui-inputs-10m` or `orton-bradley-ui-inputs-20m` in the output
+parent. All grids use the same 48-hour rainfall series and 24-hour recession.
+
+The preset verifies five retained source SHA-256 identities. The 5 m model
+writes these ordinary UI inputs to `<output parent>/orton-bradley-ui-inputs`:
 
 - The original 1123×843, 5 m DEM and 559,985 active cells; no new conditioning,
   resampling, crop or vertical shift. The DEM is copied byte-for-byte.

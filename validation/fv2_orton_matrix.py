@@ -6,20 +6,15 @@ import hashlib
 import json
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 from floodwarp.full_swe_solver import FullSWESolver
 from floodwarp.fv2_solver import FV2Solver
+from floodwarp.orton_grid import orton_block_field, orton_block_mean, orton_north_stage_faces, padded
 from validation.sparse_fv1_benchmark import select_checkpoints
 from validation.fv1_riemann import errors, report_json
 from validation.fv1_riemann_catchment import checkpoint_solver
 from validation.fv1_riemann_transport import InteriorTransport
 from validation.fv2_terrain import blocks
-
-
-def padded(*, a, multiple):
-    py, px = (-a.shape[0]) % multiple, (-a.shape[1]) % multiple
-    return np.pad(a, [(0, py), (0, px)] + [(0, 0)] * (a.ndim - 2))
 
 
 def geometry(*, state, factor):
@@ -28,32 +23,22 @@ def geometry(*, state, factor):
     shape = (config["ny"], config["nx"])
     active = fields["active"].reshape(shape).astype(bool)
 
-    def mean(*, array):
-        return blocks(value=padded(a=array, multiple=factor), factor=factor)
-
-    fraction = mean(array=active.astype(float))
+    fraction = orton_block_mean(values=active.astype(float), factor=factor)
     mask = fraction > 0.0
 
     def cell(*, name, weighted):
-        a = fields[name].reshape(shape)
-        reduced = mean(array=np.where(active, a, 0.0))
-        if weighted:
-            return np.divide(reduced, fraction, out=np.zeros_like(fraction), where=mask)
-        return reduced
+        return orton_block_field(values=fields[name].reshape(shape), active=active,
+                                 fraction=fraction, factor=factor, weighted=weighted)
 
-    q = mean(array=fields["q"].reshape(*shape, 3))
+    q = orton_block_mean(values=fields["q"].reshape(*shape, 3), factor=factor)
     y, x = np.where(fields["types_y"].reshape(shape[0] + 1, shape[1]) == 3)
     if np.any(fields["types_x"] == 3) or np.any(fields["types_y"] == 2) or np.any(fields["types_x"] == 2):
         raise ValueError("Orton boundary mapping requires its original north-facing stage outlets")
     if np.any(~active[y - 1, x]) or np.any(active[y, x]):
         raise ValueError("Unexpected stage orientation")
-    north = np.pad(mask, ((0, 1), (0, 0))) & ~np.pad(mask[1:], ((0, 2), (0, 0)))
-    cy, cx = np.where(north)
-    coordinates = np.column_stack(((cy + 1) * factor, (cx + 0.5) * factor))
-    tree = cKDTree(coordinates)
-    shifts, idx = tree.query(np.column_stack((y, x + 0.5)))
+    cy, cx, shifts = orton_north_stage_faces(active=mask, factor=factor, rows=y, columns=x)
     by = np.zeros((mask.shape[0] + 1, mask.shape[1]), dtype=np.int32)
-    by[cy[idx] + 1, cx[idx]] = 3
+    by[cy, cx] = 3
     sy = np.zeros_like(by, float)
     level = fields["stages_y"].reshape(shape[0] + 1, shape[1])[y, x]
     if np.ptp(level) > 0.0:

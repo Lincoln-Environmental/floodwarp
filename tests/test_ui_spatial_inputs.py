@@ -169,6 +169,25 @@ def test_preset_conversion_preserves_exact_original_arrays(spatial_inputs, tmp_p
     np.testing.assert_array_equal(actual=actual_times, desired=times)
     np.testing.assert_array_equal(actual=actual_rates, desired=rates)
     assert convert_orton_inputs(directory=source, output=output, expected_digests=digests) == manifest
+    assert (output/'dem.tif').read_bytes() == (source/'outputs/orton_bradley_dem_5m.tif').read_bytes()
+    for resolution, coarse_shape in ((10, (2, 3)), (20, (1, 2))):
+        coarse_output = tmp_path / f'converted-{resolution}m'
+        coarse_manifest = convert_orton_inputs(directory=source, output=coarse_output,
+                                               expected_digests=digests, resolution_m=resolution)
+        coarse = read_terrain(path=coarse_output/'dem.tif', vertical_datum='NZVD2016')
+        assert coarse_manifest['resolution_m'] == coarse.dx == coarse.dy == resolution
+        assert coarse.active.shape == coarse_shape
+        assert coarse_manifest['coastal_stage_faces'] == 1
+        _, _, west, _, southward_spacing, north = terrain.metadata['transform'][:6]
+        _, _, coarse_west, _, coarse_southward_spacing, coarse_north = coarse.metadata['transform'][:6]
+        assert west == coarse_west
+        assert north + southward_spacing*shape[0] == coarse_north + coarse_southward_spacing*coarse_shape[0]
+        multiplier = read_aligned_field(path=coarse_output/'multiplier.tif', terrain=coarse)
+        roughness = read_aligned_field(path=coarse_output/'roughness.tif', terrain=coarse)
+        assert multiplier[coarse.active].sum() * resolution**2 == pytest.approx(
+            fields[1][terrain.active].sum() * terrain.dx * terrain.dy)
+        np.testing.assert_allclose(actual=roughness[coarse.active], desired=.035)
+        assert (coarse_output/'rainfall.csv').read_bytes() == (output/'rainfall.csv').read_bytes()
     (output/'rainfall.csv').write_text('changed')
     with pytest.raises(ValueError, match='changed'):
         convert_orton_inputs(directory=source, output=output, expected_digests=digests)

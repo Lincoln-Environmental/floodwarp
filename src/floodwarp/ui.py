@@ -22,7 +22,9 @@ from floodwarp.ui_nz import NZPreparation, nz_review_context, reviewed_plan
 from floodwarp.ui_saved import PRODUCTS, SavedRuns, completed_runs, inundation_result, read_document, run_product
 from floodwarp.ui_animation import SavedViewers, viewer_resource
 from floodwarp.viewer_maps import viewer_map_coordinates
-from floodwarp.ui_presets import find_orton_archive, prepare_orton_bradley, preset_catalog, ui_start_directory
+from floodwarp.ui_presets import (
+    ORTON_NATIVE_RESOLUTION_M, find_orton_archive, prepare_orton_bradley, preset_catalog, ui_start_directory,
+)
 
 
 class LocalApplication:
@@ -37,6 +39,7 @@ class LocalApplication:
         self.started = None
         self.validated = None
         self.default_config = None
+        self.orton_resolution_m = ORTON_NATIVE_RESOLUTION_M
         self.template = None
         self.saved_runs = SavedRuns()
         self.viewers = SavedViewers()
@@ -70,7 +73,7 @@ class LocalApplication:
             raise ValueError('NZ Quick Model requires a configured NZ preparation environment')
         return self.nz
 
-    def load_orton(self, *, directory, output_parent):
+    def load_orton(self, *, directory, output_parent, resolution_m=ORTON_NATIVE_RESOLUTION_M):
         with self.lock:
             if not directory.strip():
                 raise ValueError('Choose the extracted Orton Bradley v0.1.0 archive directory using Browse')
@@ -79,7 +82,8 @@ class LocalApplication:
                 raise ValueError('Choose an existing output parent directory for the prepared input set')
             # An explicit reload verifies checksums even when the form was
             # previously loaded. Existing prepared fields are not decoded again.
-            result = prepare_orton_bradley(directory=source, output_parent=parent)
+            result = prepare_orton_bradley(directory=source, output_parent=parent, resolution_m=resolution_m)
+            self.orton_resolution_m = resolution_m
             self.default_config = result['config']
             return result
 
@@ -225,6 +229,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                     defaults=defaults, ordinary_defaults=ordinary_defaults, devices=available_devices(),
                     nz_available=app.nz is not None, has_configuration=app.default_config is not None,
                     orton_directory=find_orton_archive(directory=app.initial_directory), orton_catalog=preset_catalog(),
+                    orton_resolution_m=app.orton_resolution_m,
                     validated=None if app.validated is None else app.validated['result'],
                     example=dict(dem=str(example/'dem.tif'), domain=str(example/'domain.tif'),
                         rainfall_csv=str(example/'rainfall.csv'), multiplier=str(example/'multiplier.tif'))))
@@ -270,7 +275,8 @@ class LocalHandler(BaseHTTPRequestHandler):
             if self.path == '/browse':
                 result = directory_listing(path=Path(request['path']))
             elif self.path == '/preset/orton':
-                result = self.server.app.load_orton(directory=request['directory'], output_parent=request['output_parent'])
+                result = app.load_orton(directory=request['directory'], output_parent=request['output_parent'],
+                                        resolution_m=request.get('resolution_m', ORTON_NATIVE_RESOLUTION_M))
             elif self.path == '/validate':
                 result = self.server.app.validate(config=RunConfig.from_submission(options=request))
             elif self.path == '/run':
