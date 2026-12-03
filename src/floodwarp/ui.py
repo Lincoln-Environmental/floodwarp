@@ -7,6 +7,7 @@ import mimetypes
 import os
 from pathlib import Path
 import secrets
+import signal
 import shutil
 from signal import SIGSEGV
 import subprocess
@@ -41,6 +42,7 @@ class LocalApplication:
         self.initial_directory = initial_directory
         self.default_output_parent = initial_directory/'outputs' if (initial_directory/'outputs').is_dir() else initial_directory
         self.lock = threading.RLock()
+        self.closed = False
         self.process = None
         self.stop_requested = False
         self.output = None
@@ -78,6 +80,8 @@ class LocalApplication:
             return self.start(config=RunConfig(**self.validated['config']))
 
     def nz_adapter(self):
+        if self.closed:
+            raise ValueError('The local server is closing')
         if self.nz is None:
             raise ValueError(self.nz_setup_error)
         return self.nz
@@ -98,6 +102,8 @@ class LocalApplication:
 
     def start(self, *, config):
         with self.lock:
+            if self.closed:
+                raise ValueError('The local server is closing')
             if self.process is not None:
                 if self.process.poll() is None:
                     raise ValueError('A run is already active; wait for it to finish')
@@ -117,15 +123,41 @@ class LocalApplication:
                 write_json(path=self.output/'preparation.json', value=self.validated['context'])
             write_json(path=self.output/'status.json', value=dict(state='running', time_s=0.,
                 end_time_s=config.duration_s, elapsed_s=0., output=str(self.output), error=None))
+            self.process = None
             try:
                 with (self.output/'run.log').open('wb') as log:
                     self.process = subprocess.Popen(args=[sys.executable, '-X', 'faulthandler', '-m', 'floodwarp.ui_worker',
-                        str(self.output/'request.json')], stdout=log, stderr=subprocess.STDOUT)
+                        str(self.output/'request.json'), '--owned'], stdin=subprocess.PIPE, start_new_session=True, stdout=log, stderr=subprocess.STDOUT)
             except Exception as error:
                 write_json(path=self.output/'status.json', value=dict(state='failed', error=str(error),
                     output=str(self.output), time_s=0., end_time_s=config.duration_s, elapsed_s=0.))
                 raise
+            threading.Thread(target=self.watch_exit, kwargs=dict(process=self.process), daemon=True).start()
             return self.status()
+
+    def watch_exit(self, *, process):
+        """Persist a native exit even when the browser has disconnected.
+
+        :param process: Hydraulic subprocess originally launched for this run.
+        """
+        process.wait()
+        with self.lock:
+            if self.process is process:
+                self.status()
+        process.stdin.close()
+
+    def close(self):
+        """Stop and reap the workers before the server releases their records."""
+        with self.lock:
+            self.closed = True
+            if self.process is not None:
+                if self.process.poll() is None:
+                    self.stop_requested = True
+                    self.process.terminate()
+                    self.wait_for_stop(process=self.process)
+                self.status()
+            if self.nz is not None:
+                self.nz.close()
 
     def stop(self, *, output):
         with self.lock:
@@ -159,18 +191,22 @@ class LocalApplication:
             if self.process is not None:
                 if code is None:
                     status['elapsed_s'] = time.monotonic() - self.started
-                    if self.stop_requested and status['state'] == 'running':
+                    if self.stop_requested and status['state'] in ('running', 'finishing'):
                         status['state'] = 'stopping'
-                elif status['state'] == 'running':
-                    if self.stop_requested:
+                elif status['state'] in ('running', 'finishing') or (code and status['state'] == 'completed'):
+                    if code == 0 and status['state'] == 'finishing':
+                        status['state'] = 'completed'
+                    elif self.stop_requested:
                         status.update(state='stopped', elapsed_s=time.monotonic() - self.started, error=None)
                     else:
                         reason = 'crashed with SIGSEGV' if code == -SIGSEGV else f'exited with code {code}'
                         status.update(state='failed', error=f'Worker {reason}. See run.log for details.')
                     write_json(path=path, value=status)
+            if status['state'] == 'finishing':
+                status['state'] = 'running'
             status['can_stop'] = status['state'] == 'running' and self.process is not None
             # A worker stopped during final output can leave unpublished rasters.
-            products = STOPPED_PRODUCTS if status['state'] in ('stopped', 'stopping') else PRODUCTS
+            products = PRODUCTS if status['state'] == 'completed' else STOPPED_PRODUCTS
             status['files'] = [name for name in products if (self.output/name).is_file()]
             return status
 
@@ -410,9 +446,13 @@ class LocalHandler(BaseHTTPRequestHandler):
 
 
 class LocalServer(ThreadingHTTPServer):
+
     def server_close(self):
+        if hasattr(self, 'app'):
+            self.app.close()
         super().server_close()
-        self.app.viewers.close()
+        if hasattr(self, 'app'):
+            self.app.viewers.close()
 
 
 def make_server(*, port, initial_directory, nz_python=None, nz_aerial=None):
@@ -435,7 +475,13 @@ def serve(*, port, initial_directory, nz_python=None, nz_aerial=None):
         server.server_close()
 
 
+def terminate_server(signum, frame):
+    """Unwind the serving loop so SIGTERM follows normal worker cleanup."""
+    raise SystemExit(0)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate_server)
     port = 8765
     initial_directory = Path.cwd()
     nz_aerial = os.environ.get('FLOODWARP_NZ_AERIAL_DIRECTORY')

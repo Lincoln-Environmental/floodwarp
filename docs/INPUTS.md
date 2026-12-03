@@ -23,7 +23,7 @@ Rasterio is imported only when these IO functions are called.
 
 ## Solvers and initial state
 
-New `create_model(terrain=...)` and `create_overland_solver(...)` calls on dev
+New `create_model(terrain=...)` and `create_overland_solver(...)` calls in v0.3.0
 select adaptive `fv1_hancock` with contact-HLL and
 `manning_precision="fp32_power"`. The short alias `hancock` records the
 canonical method. FV1, MUSCL–Euler, FV2 and LI remain explicitly selectable.
@@ -59,8 +59,7 @@ New factory models selecting `solver_method="fv1"` use
 `bed_reconstruction="limited_linear"` with endpoint HLL fluxes. It uses
 limited bed and water-surface traces, a one-sided slope at a FREE outlet,
 and an implicit Manning solve for the new momentum. Dense and sparse uniform
-FV1 support the correction. Use `bed_reconstruction="constant"` for a
-historical FV1 checkpoint. The advanced `FullSWESolver` constructor and
+FV1 support the correction. Use `bed_reconstruction="constant"` to select the historical FV1 bed formulation. The advanced `FullSWESolver` constructor and
 the alternative star-bound, Roe and HLLC fluxes retain constant-bed FV1 by
 default. See the
 [Manning plane verification](../validation/targeted_solver_review/FV1.md).
@@ -75,7 +74,7 @@ that records `"trace_envelope"` without a revision requires
 `cfl_trace_revision=2`. `create_model_from_config` applies the historical
 interpretation when the revision is absent.
 
-v0.1.1 FV1 defaults to exact-zero sparse execution on the same uniform grid,
+Uniform FV1 defaults to exact-zero sparse execution on the same uniform grid,
 with dense FP64 state, 8×8 tiles and a 0.65 dense-indexing fallback fraction.
 Native and factory constructors accept `execution_mode='dense'` to use the
 retained reference without scheduling overhead. `tile_size` (8, 16 or 32)
@@ -202,8 +201,7 @@ beside the checkpoint (and the JSON sidecar for legacy archives). Restore into
 an identically configured fresh model.
 External source-slot and environment names were renamed for standalone use;
 old LI/SGS disk archives are not silently accepted as new FloodWarp packages.
-Historical numerical profiles remain available, and FV1 legacy checkpoint
-identity handling is unchanged. Use `FLOODWARP_PRECISION` before import;
+Historical numerical profiles remain available, and restart requires a matching thin-film flux revision. Use `FLOODWARP_PRECISION` before import;
 FP64 is the default and required for FV1. FP32/mixed LI research settings do
 not acquire new qualification from this extraction.
 
@@ -212,8 +210,7 @@ not acquire new qualification from this extraction.
 See [UI inputs and execution](UI.md) for polygon CRS/rasterisation, binary mask
 intersection, the hours/mm-per-hour rainfall CSV, dimensionless scaling maps,
 FREE exterior interfaces versus enclosed holes, and complete output provenance.
-The UI deliberately requires a final zero rainfall node and extends it with
-zero recession; the ordinary API retains its explicit forcing-coverage contract.
+The ordinary UI requires a final zero rainfall node. Explicit finite-support forcing ends at the final supplied node and allows dry recession.
 `floodwarp.sampling.sample_targets` includes the exact requested end time once.
 
 ## Spatial UI inputs and finite-support FV1 events
@@ -303,4 +300,9 @@ evaluation support. `--tolerance` overrides hydrograph NRMSE for discharge,
 maximum-depth RMSE for detailed inundation, or the requested IoU error for
 a threshold-specific inundation objective.
 
-The archived fit remains reproducible with an explicit `--model` path.
+To use the archived empirical advisor from Python, pass `model=load_model()` to
+`recommend_dem`. The CLI accepts the installed `solver_advisor/model.json` path
+through `--model`. The packaged matched-recession supplement supports
+`relative_peak_discharge` at 10 m within the archived terrain, forcing and hardware
+coverage. Other event-fidelity objectives return insufficient evidence. The original
+absolute-error objectives retain the frozen model's own validation gates. The supplement joins archived parent run IDs to completed recession endpoints and uses the published terrain split and tolerance settings. [Matched storm evidence](../research/floodwarp_methods_paper/fidelity/small_storms/README.md) · [Study evaluation procedure](../research/floodwarp_methods_paper/fidelity/advisor_evaluation.py)

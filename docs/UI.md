@@ -9,15 +9,13 @@ Install on Python 3.14 with `python -m pip install 'floodwarp[ui]'`, or use
 only to loopback. Use the printed IP address; other Host headers are rejected.
 The optional extra adds raster/vector IO and plotting; the browser server uses
 Python's standard library. Core solver imports do not load these dependencies.
-Stop the interface with Ctrl+C. A launched worker continues independently and
-writes its own status, logs and checkpoint; keep its output directory.
+Ctrl+C shuts down the server and stops its active hydraulic and NZ preparation workers. Closing or refreshing a browser tab leaves the server running.
 
 This is a single-user local tool. It reads paths on the computer running
 Python. Browse selects a path without uploading/copying rasters. It has one
 active run per server and no accounts, cloud execution, GIS editing, automatic
 restart or scheduling. Polling and refreshing the page do not restart a run.
-Restarting the server does not rediscover an old worker; let that worker finish
-before launching another job. Port 8765 must be free.
+After restarting the server, open a completed run by its output directory. Interrupted runs retain their logs and the last complete checkpoint. Port 8765 must be free.
 
 ## Small included example
 
@@ -252,8 +250,7 @@ raster edges and interfaces adjoining inactive cells connected to the outside
 through four-neighbour inactive cells. Enclosed inactive/NoData holes remain
 closed. Thus polygon/mask exterior boundaries can drain; the preset does not
 open every masked interface. The summary reports the number of FREE faces.
-No coastal stage is inferred from elevation. More selective outlets and stages
-require the ordinary Python API. These are existing closures, not new boundary
+No coastal stage is inferred from elevation. For selective outlets and stages, supply explicit boundary faces as described in the spatial UI guide. These are existing closures, not new boundary
 laws. Preview the selected domain before choosing the boundary preset.
 
 ## Execution, outputs and replay

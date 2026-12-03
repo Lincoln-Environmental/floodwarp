@@ -168,3 +168,18 @@ def test_catchment_maximum_extent_uses_requested_threshold(objective, metric, th
     assert missing["status"] == "insufficient_evidence"
     assert missing["method"] is None
     assert metric in missing["reason"]
+
+
+def test_installed_fidelity_support_matches_archived_validation():
+    """The published supplement applies only to the frozen cohort and supported grid."""
+    from floodwarp.solver_advisor import load_model
+    from floodwarp.solver_advisor.fidelity import with_evidence
+
+    model = load_model()
+    calibrated = with_evidence(model=model)
+    support = calibrated['fidelity_validation']
+    assert {name: grids for name, grids in support.items() if grids} == {'relative_peak_discharge': [10.]}
+    assert any(row['qualified'].get('relative_peak_discharge') for row in calibrated['training'])
+    decision = recommend(model=model, features=dict(resolution=10.), objective='spatial_arrival')
+    assert decision['status'] == 'insufficient_evidence'
+    assert decision['method'] is None

@@ -623,7 +623,7 @@ def runtime_sample(*, time_s, cumulative, interval):
         compilation_seconds=interval['compilation_seconds'], graph_capture_seconds=interval['graph_capture_seconds'])
 
 
-def execute_run(*, config, output, expected_inputs=None, expected_signature=None):
+def execute_run(*, config, output, expected_inputs=None, expected_signature=None, managed_worker=False):
     """Headless execution path used by the worker."""
     started = time.monotonic()
     status = dict(state='running', time_s=0., end_time_s=config.duration_s,
@@ -742,7 +742,7 @@ def execute_run(*, config, output, expected_inputs=None, expected_signature=None
         if metrics['accepted_steps'] != model.solver.steps:
             raise ArithmeticError('Recorded step total differs from the native solver')
         write_json(path=output/'metrics.json', value=metrics)
-        status.update(state='completed', time_s=model_time(model=model), elapsed_s=time.monotonic()-started, metrics=metrics)
+        status.update(state='finishing' if managed_worker else 'completed', time_s=model_time(model=model), elapsed_s=time.monotonic()-started, metrics=metrics)
         write_json(path=output/'status.json', value=status)
         return resolved
     except Exception as error:

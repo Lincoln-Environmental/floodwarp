@@ -137,12 +137,13 @@ def test_tiled_nz_reader_passes_a_bounded_request(tmp_path, monkeypatch):
     target = tmp_path / 'crop.npy'
     bounds = (1576400., 5165000., 1576500., 5165100.)
 
-    def run_provider(*, args, capture_output, text, timeout, check):
+    def run_provider(*, arguments):
+        args = arguments
         assert args[:3] == [str(tmp_path/'python'), '-I', '-m']
         assert args[3:5] == ['floodwarp.nz.worker', 'terrain']
         assert json.loads(args[-1]) == dict(path=str(source), bounds=list(bounds), target=str(target))
         return SimpleNamespace(returncode=0, stdout='{"tiles":["netcdf_tile_0000"]}', stderr='')
 
-    monkeypatch.setattr(target=ui_nz.subprocess, name='run', value=run_provider)
     adapter = ui_nz.NZPreparation(python=tmp_path/'python')
+    monkeypatch.setattr(target=adapter, name='read_worker', value=run_provider)
     assert adapter.map_terrain(path=source, bounds=bounds, target=target) == dict(tiles=['netcdf_tile_0000'])

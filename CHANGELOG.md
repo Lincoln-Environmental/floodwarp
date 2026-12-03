@@ -2,7 +2,7 @@
 
 ## v0.3.0
 
-Integrated model review, optional NZ preparation with verified provider and export identity, standalone saved-result animation and checkpoint compatibility for the corrected thin-film flux. Adaptive Hancock is the ordinary default. See [release notes](docs/RELEASE_NOTES_v0.3.0.md).
+Integrated model review, optional NZ preparation with verified provider and export identity, standalone saved-result animation and checkpoint compatibility for the corrected thin-film flux. Adaptive Hancock is the ordinary default. The distribution includes the matched-recession advisor evidence and user guides. Server shutdown stops owned workers and the results browser admits completed hydraulic runs. See [release notes](docs/RELEASE_NOTES_v0.3.0.md).
 
 ## 0.2.0.dev0 — development only
 

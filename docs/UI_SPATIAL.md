@@ -1,17 +1,14 @@
 # Spatial inputs, Orton Bradley and the map view
 
-These features are on **main / v0.1.3**. The prepared v0.1.2 distributions
-and their verification records are unchanged. Install the current checkout
-for this interface:
+FloodWarp v0.3.0 includes the spatial inputs and historical Orton Bradley preset introduced in the v0.1 series. From the release checkout, run
 
 ```bash
 python -m pip install -e '.[ui]'
-python src/floodwarp/ui.py
+python -m floodwarp.ui
 ```
 
 Select the project's `.venv/bin/python` interpreter in PyCharm. Open
-http://127.0.0.1:8765. The same interface starts with `python -m floodwarp.ui`.
-No numerical dependency pins changed.
+http://127.0.0.1:8765. Use the same interpreter for installation and launch.
 
 ## Orton Bradley replay preset
 

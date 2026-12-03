@@ -113,4 +113,9 @@ def main(*, arguments):
 
 if __name__ == "__main__":
     arguments = sys.argv[1:]
+    if arguments[-1:] == ['--owned']:
+        arguments.pop()
+        from floodwarp.ui_worker_owner import watch_server
+        status_path = Path(arguments[1]) / 'status.json' if arguments[0] == 'job' else None
+        watch_server(status_path=status_path)
     main(arguments=arguments)

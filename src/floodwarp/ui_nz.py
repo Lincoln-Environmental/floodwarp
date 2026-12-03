@@ -9,7 +9,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
-from threading import Thread
+from threading import Lock, RLock, Thread
 import time
 
 from floodwarp.nz.dependency import INSTALL, verify_dependency
@@ -34,23 +34,57 @@ DEMO_EXECUTION_FIELDS = (
 
 
 def stop_job(*, job, message):
-    process = job['process']
-    if process.poll() is not None:
+    """Stop the process and persist cancellation before returning.
+
+    :param job: The preparation job owned by this server.
+    :param message: Cancellation or timeout reason shown to the user.
+    """
+    with job['lock']:
+        process = job['process']
+        if process.poll() is None:
+            job['stopped'] = message
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        finish_job(job=job)
+
+
+def finish_job(*, job):
+    """Persist a terminal state under the job lock after the worker exits.
+
+    :param job: An exited preparation job.
+    """
+    path = job['directory'] / 'status.json'
+    status = read_document(path=path)
+    if job.get('stopped'):
+        result = dict(state='stopped', message=job['stopped'])
+    elif status.get('state') == 'failed':
         return
-    job['stopped'] = message
-    process.terminate()
-    try:
-        process.wait(timeout=2)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
+    elif job['process'].returncode == 0 and status.get('state') == 'completed' and (job['directory'] / 'response.json').is_file():
+        return
+    else:
+        code = job['process'].returncode
+        result = dict(state='failed', message=f'NZ preparation worker exited with code {code}. See worker.log.')
+    if status != result:
+        write_json(path=path, value=result)
 
 
-def watch_selection(*, job, timeout):
+def watch_job(*, job, timeout):
+    """Reap the preparation process independently of browser polling.
+
+    :param job: The worker and its output directory.
+    :param timeout: Selection deadline in seconds, or None for preparation.
+    """
     try:
         job['process'].wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         stop_job(job=job, message='The NZ stream search or delineation exceeded its time limit')
+    with job['lock']:
+        finish_job(job=job)
+        job['process'].stdin.close()
 
 
 def nz_execution_settings(*, request, defaults=None):
@@ -163,6 +197,44 @@ class NZPreparation:
         # Do not dereference a virtualenv's Python symlink.
         self.python = Path(python).expanduser().absolute()
         self.job = None
+        self.read_lock = Lock()
+        self.readers = set()
+        self.closed = False
+
+    def read_worker(self, *, arguments, cwd=None):
+        """Run a bounded catalogue or terrain read owned by this server.
+
+        :param arguments: Isolated provider command.
+        :param cwd: Optional catalogue working directory.
+        """
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(write_fd, 'wb'), os.fdopen(read_fd, 'rb') as child_input:
+            with self.read_lock:
+                if self.closed:
+                    raise ValueError('The local server is closing')
+                process = subprocess.Popen(args=[*arguments, '--owned'], cwd=cwd, stdin=child_input,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                self.readers.add(process)
+            try:
+                stdout, stderr = process.communicate(timeout=120)
+                return subprocess.CompletedProcess(args=arguments, returncode=process.returncode,
+                                                   stdout=stdout, stderr=stderr)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise
+            finally:
+                with self.read_lock:
+                    self.readers.discard(process)
+
+    def close(self):
+        """Reap pending provider reads and the active preparation."""
+        with self.read_lock:
+            self.closed = True
+            for process in self.readers:
+                process.kill()
+                process.wait()
+        self.cancel(message='NZ preparation stopped when the server closed')
 
     def worker_arguments(self, *, action, arguments):
         return [str(self.python), '-I', '-m', 'floodwarp.nz.worker', action, *arguments]
@@ -175,9 +247,9 @@ class NZPreparation:
             raise ValueError('Choose an existing output directory')
         with tempfile.TemporaryDirectory(prefix='nz-catalogue-', dir=parent) as workspace:
             result_path = Path(workspace) / 'dataset.json'
-            completed = subprocess.run(args=self.worker_arguments(action='bootstrap', arguments=[
+            completed = self.read_worker(arguments=self.worker_arguments(action='bootstrap', arguments=[
                                            root, str(result_path), str(parent/'nz_map_cache')]),
-                                       cwd=parent, capture_output=True, text=True, timeout=120)
+                                       cwd=parent)
             if completed.returncode:
                 message = completed.stderr.strip().splitlines() or ['NZ catalogue failed']
                 raise ValueError(message[-1])
@@ -189,8 +261,7 @@ class NZPreparation:
         if bounds is not None:
             request.update(bounds=bounds, target=str(target))
         try:
-            completed = subprocess.run(args=self.worker_arguments(action='terrain', arguments=[json.dumps(request)]),
-                                       capture_output=True, text=True, timeout=120, check=False)
+            completed = self.read_worker(arguments=self.worker_arguments(action='terrain', arguments=[json.dumps(request)]))
         except subprocess.TimeoutExpired as error:
             raise ValueError('The NZ terrain read timed out. Try a smaller selection') from error
         if completed.returncode:
@@ -225,14 +296,19 @@ class NZPreparation:
         status_path = directory / 'status.json'
         write_json(path=status_path, value=dict(state='running', message='Starting local NZ preparation'))
         environment = dict(os.environ, FLOODWARP_PREP_STATUS=str(status_path))
-        with (directory / 'worker.log').open('wb') as stream:
-            process = subprocess.Popen(args=self.worker_arguments(action='job', arguments=[str(directory)]),
-                                       cwd=parent, env=environment, stdout=stream, stderr=subprocess.STDOUT)
+        try:
+            with (directory / 'worker.log').open('wb') as stream:
+                process = subprocess.Popen(args=self.worker_arguments(action='job', arguments=[str(directory), '--owned']),
+                                           cwd=parent, env=environment, stdin=subprocess.PIPE, stdout=stream,
+                                           stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as error:
+            write_json(path=status_path, value=dict(state='failed', message=str(error)))
+            raise
         identifier = secrets.token_urlsafe(18)
         self.job = dict(id=identifier, process=process, directory=directory, action=action, started=time.monotonic(),
-                        parent=parent, device=request.get('device', 'auto'))
-        if action != 'prepare':
-            Thread(target=watch_selection, kwargs=dict(job=self.job, timeout=timeout), daemon=True).start()
+                        lock=RLock(), parent=parent, device=request.get('device', 'auto'))
+        Thread(target=watch_job, kwargs=dict(job=self.job, timeout=None if action == 'prepare' else timeout),
+               daemon=True).start()
         return dict(state='running', job_id=identifier)
 
     def check_job(self, *, identifier):
@@ -245,16 +321,15 @@ class NZPreparation:
             return dict(state='idle')
         job = self.job
         directory = job['directory']
-        status = read_document(path=directory / 'status.json')
-        elapsed = time.monotonic() - job['started']
-        if job.get('stopped'):
-            return dict(state='failed', message=job['stopped'])
-        if job['process'].poll() is None:
-            return dict(status, state='running', elapsed_s=elapsed)
-        response = read_document(path=directory / 'response.json')
-        if job['process'].returncode == 0 and status.get('state') == 'completed' and response:
-            return dict(state='completed', job_id=job['id'], action=job['action'], result=response)
-        return dict(state='failed', message=status.get('message', 'NZ preparation failed'), log=str(directory / 'worker.log'))
+        with job['lock']:
+            if job['process'].poll() is None:
+                status = read_document(path=directory / 'status.json')
+                return dict(status, state='running', elapsed_s=time.monotonic() - job['started'])
+            finish_job(job=job)
+            status = read_document(path=directory / 'status.json')
+            if status['state'] == 'completed':
+                return dict(status, job_id=job['id'], action=job['action'], result=read_document(path=directory / 'response.json'))
+            return dict(status, log=str(directory / 'worker.log'))
 
     def prepared(self, *, identifier):
         if self.status(identifier=identifier).get('state') != 'completed' or self.job['action'] != 'prepare':
@@ -266,4 +341,4 @@ class NZPreparation:
         self.check_job(identifier=identifier)
         if self.job:
             stop_job(job=self.job, message=message)
-        return dict(state='failed', message=message)
+        return self.status(identifier=identifier)

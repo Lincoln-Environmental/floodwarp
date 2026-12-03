@@ -44,6 +44,8 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_met
 
     class RunningProcess:
         def __init__(self):
+            from io import BytesIO
+            self.stdin = BytesIO()
             self.exited = threading.Event()
             self.stop_count = 0
             self.exit_code = -15
@@ -54,15 +56,15 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_met
         def terminate(self):
             self.stop_count += 1
 
-        def wait(self, *, timeout):
+        def wait(self, *, timeout=None):
             assert self.exited.wait(timeout=timeout)
             return self.poll()
 
-    def launch_process(*, args, stdout, stderr):
+    def launch_process(*, args, stdin, stdout, stderr, start_new_session):
         assert args[1:5] == ['-X', 'faulthandler', '-m', 'floodwarp.ui_worker']
         return RunningProcess()
 
-    def verify_worker(*, config, output, expected_inputs, expected_signature):
+    def verify_worker(*, config, output, expected_inputs, expected_signature, managed_worker):
         prepared = prepare_run(config=config)
         assert prepared.summary['inputs'] == expected_inputs
         if expected_signature is not None:
@@ -147,9 +149,11 @@ def test_local_requests_and_duplicate_start(tmp_path, monkeypatch, submitted_met
         assert request_json(url=url+'/stop', data=dict(output=str(output)), token=boot['token'])['state'] == 'stopped'
         assert request_json(url=url+'/run', data=request, token=boot['token'])['output'] != str(output)
         crashed = server.app.process
+        (server.app.output/'maximum_depth.tif').write_bytes(b'partial')
         crashed.exit_code = -SIGSEGV
         crashed.exited.set()
         failure = request_json(url=url+'/status')
+        assert 'maximum_depth.tif' not in failure['files']
         assert failure['state'] == 'failed' and 'SIGSEGV' in failure['error'] and 'run.log' in failure['error']
     finally:
         server.shutdown()
@@ -183,3 +187,38 @@ def test_wrong_archive_directory_has_actionable_error(tmp_path):
     with pytest.raises(ValueError, match='not the Python source folder'):
         convert_orton_inputs(directory=tmp_path, output=tmp_path/'converted', expected_digests={'DATA_LICENSE.md':'expected'})
     assert not (tmp_path/'converted').exists()
+
+
+def test_server_close_reaps_workers_and_restart_hides_partial_results(tmp_path, monkeypatch):
+    """Exercise close with both worker types live and an unpublished depth raster."""
+    import subprocess
+    import sys
+    import floodwarp
+    from floodwarp.ui_nz import NZPreparation
+    from floodwarp.ui_saved import saved_status
+
+    server = make_server(port=0, initial_directory=tmp_path, nz_python=sys.executable)
+    assets = Path(floodwarp.__file__).parent / 'ui_assets/example'
+    config = RunConfig(dem=str(assets/'dem.tif'), rainfall_csv=str(assets/'rainfall.csv'),
+                       output_parent=str(tmp_path), vertical_datum='local', device='cpu')
+
+    def wait_for_stop(self, *, action, arguments):
+        return [sys.executable, '-c', 'import time; time.sleep(90)']
+
+    monkeypatch.setattr(target=NZPreparation, name='worker_arguments', value=wait_for_stop)
+    try:
+        server.app.nz.start(request=dict(action='prepare', root=str(tmp_path), output_parent=str(tmp_path)))
+        server.app.start(config=config)
+        output = server.app.output
+        (output/'maximum_depth.tif').write_bytes(b'incomplete')
+    finally:
+        server.server_close()
+    assert isinstance(server.app.process, subprocess.Popen)
+    assert server.app.process.poll() is not None
+    assert server.app.nz.job['process'].poll() is not None
+    assert json.loads((server.app.nz.job['directory']/'status.json').read_text())['state'] == 'stopped'
+    assert json.loads((output/'status.json').read_text())['state'] == 'stopped'
+    with make_server(port=0, initial_directory=tmp_path) as restarted:
+        assert restarted.app.status()['state'] == 'idle'
+        with pytest.raises(ValueError, match='completed'):
+            saved_status(directory=output)

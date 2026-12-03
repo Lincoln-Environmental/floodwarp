@@ -17,8 +17,7 @@ python -m pip install '.[ui]'
 python -m pip check
 ```
 
-Download the wheel from the [v0.3.0 release](https://github.com/Lincoln-Environmental/floodwarp/releases/tag/v0.3.0),
-then use `python -m pip install './floodwarp-0.3.0-py3-none-any.whl[ui]'`.
+For the candidate wheel, use `python -m pip install './floodwarp-0.3.0-py3-none-any.whl[ui]'`.
 Historical v0.1.1 downloads do not include this UI.
 `python -m pip install .` installs just the numerical core. UI and raster/plot
 packages are optional; ordinary solver imports do not require them. Numerical
@@ -48,10 +47,9 @@ not start another run.
 
 The local UI supports rainfall-driven full-SWE methods with uniform or spatial Manning roughness,
 uniform/spatial constant-capacity or spatial exponential infiltration,
-CPU/automatic/specific CUDA devices and Closed/FREE/explicit constant-stage
-boundaries. OpenStreetMap streams the viewed basemap behind local terrain,
+CPU/automatic/specific CUDA devices and Closed/FREE/explicit stage boundaries. Hancock also accepts time-varying stage series. OpenStreetMap streams the viewed basemap behind local terrain,
 domain and maximum/final-depth overlays. No coastal stages are inferred.
-Hancock starts in dense mode and uses CUDA graphs on supported devices.
+Hancock uses FP64 state, faces and predictor with FP32 Manning depth power. It starts in dense mode and uses CUDA graphs on supported devices.
 [Current UI guide](docs/UI_SPATIAL.md) explains spatial inputs, boundary face
 CSVs, map behaviour and replay; [the earlier guide](docs/UI.md) covers setup, NZ preparation and saved results.
 
@@ -109,12 +107,11 @@ Results include `maximum_depth.tif`, `final_depth.tif`, `water_balance.csv`,
 input checksums and resolved numerical/device/source provenance. GeoTIFFs
 preserve the DEM grid, CRS, mask and metre units. Boundary-flow time series are
 **aggregate boundary flows**, not a selected river outlet. Maximum-event maps
-are distinct from simultaneous final depth. Checkpoints are saved after each
-completed diagnostic interval; full depth snapshots are not accumulated.
+are distinct from simultaneous final depth. Checkpoint and diagnostic intervals can be set independently. Select animation recording to retain instantaneous depths for playback.
 
-From a source checkout, `python -m examples.run_synthetic` runs the development default alongside explicit FV1 and LI controls. `python -m examples.run_purau` is the historical **200 m Orton
+From a source checkout, `python -m examples.run_synthetic` runs the v0.3.0 default alongside explicit FV1 and LI controls. `python -m examples.run_purau` is the historical **200 m Orton
 Bradley installation crop**; the name does not identify the actual Purau
-catchment. [run_direct.py](examples/run_direct.py) is the editable own-DEM example using the development default. These examples write to `outputs/` and reach their exact final time.
+catchment. [run_direct.py](examples/run_direct.py) is the editable own-DEM example using the v0.3.0 default. These examples write to `outputs/` and reach their exact final time.
 
 ## Equivalent Python API
 
@@ -141,7 +138,7 @@ if __name__ == "__main__":
 
 `prepare_run` and `create_run_model` expose the resolved inputs and ordinary
 `floodwarp.model` object. `create_model(terrain=terrain)` and
-`create_overland_solver(...)` select adaptive Hancock on dev. New FV1
+`create_overland_solver(...)` select adaptive Hancock in v0.3.0. New FV1
 models use limited-linear bed reconstruction and the source-aware trace
 CFL envelope. For the v0.1.2–v0.1.3 numerical profile, select
 `solver_method="fv1", bed_reconstruction="constant"`.

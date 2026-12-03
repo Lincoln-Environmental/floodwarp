@@ -192,7 +192,7 @@ async function waitForNZTask(action, revision) {
     while (true) {
       const status = await api('/nz/job?job_id='+encodeURIComponent(started.job_id));
       if (status.state === 'completed') return revision === nzRevision ? status : null;
-      if (status.state === 'failed') throw new Error(status.message);
+      if (status.state === 'failed' || status.state === 'stopped') throw new Error(status.message);
       if (revision === nzRevision) setNZMessage(status.message || 'Preparing local data…');
       await new Promise(function schedulePoll(resolve) { setTimeout(resolve, 700); });
     }

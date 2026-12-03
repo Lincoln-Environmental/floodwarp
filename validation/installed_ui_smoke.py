@@ -1,6 +1,7 @@
 """Installed-wheel UI launch and real worker run, outside the source checkout."""
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
 from threading import Thread
 import tempfile
@@ -26,7 +27,14 @@ def post_json(*, url, value, token, deadline):
     return get_json(url=request, deadline=deadline)
 
 
-def verify_interface(*, duration, interval, timeout_s):
+def verify_interface(*, duration, interval, timeout_s, device='cpu'):
+    """Launch an installed UI worker on the selected device.
+
+    :param duration: Simulated seconds through the final output.
+    :param interval: Diagnostic interval in seconds.
+    :param timeout_s: Wall-clock deadline.
+    :param device: Explicit CPU or CUDA device.
+    """
     assets = Path(floodwarp.__file__).parent/'ui_assets/example'
     with tempfile.TemporaryDirectory(prefix='floodwarp-installed-ui-') as directory:
         output = Path(directory)
@@ -38,9 +46,10 @@ def verify_interface(*, duration, interval, timeout_s):
             deadline = time.monotonic() + timeout_s
             bootstrap = get_json(url=url+'/bootstrap', deadline=deadline)
             config = RunConfig(dem=str(assets/'dem.tif'), rainfall_csv=str(assets/'rainfall.csv'),
-                output_parent=str(output), vertical_datum='local', device='cpu', duration_s=duration,
+                output_parent=str(output), vertical_datum='local', device=device, duration_s=duration,
                 interval_s=interval, domain_mode='raster', domain=str(assets/'domain.tif'))
             review = post_json(url=url+'/validate', value=asdict(config), token=bootstrap['token'], deadline=deadline)
+            assert review['summary']['device'] == device
             post_json(url=url+'/run-reviewed', value={'review_id': review['review_id']}, token=bootstrap['token'], deadline=deadline)
             while True:
                 status = get_json(url=url+'/status', deadline=deadline)
@@ -63,4 +72,5 @@ if __name__ == "__main__":
     duration = 73.
     interval = 30.
     timeout_s = 180.
-    verify_interface(duration=duration, interval=interval, timeout_s=timeout_s)
+    device = os.environ.get('FLOODWARP_SMOKE_DEVICE', 'cpu')
+    verify_interface(duration=duration, interval=interval, timeout_s=timeout_s, device=device)
