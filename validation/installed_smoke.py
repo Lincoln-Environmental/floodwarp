@@ -34,7 +34,7 @@ def verify_installation(*, expected_version, duration, rainfall):
 
 
 if __name__ == "__main__":
-    expected_version = '0.2.0.dev0'
+    expected_version = '0.3.0'
     duration = .2
     rainfall = .001
     verify_installation(expected_version=expected_version, duration=duration, rainfall=rainfall)

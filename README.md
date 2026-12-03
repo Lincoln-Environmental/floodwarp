@@ -1,55 +1,14 @@
 # FloodWarp
 
-**Development checkout: 0.2.0.dev0.** Main carries the v0.1.3 release within
-the private repository; visibility remains with the owner. Experimental fixed-block FV1 and
-its reconstruction investigations remain on dev, with their original evidence
-and limitations. They are excluded from the main release artifacts. See
-[development scope](docs/DEVELOPMENT.md), [static controls](validation/static_review/REPORT.md)
-and [reconstruction investigation](validation/static_reconstruction_review/REPORT.md).
+FloodWarp v0.3.0 simulates rainfall-driven surface flooding on CPU and NVIDIA CUDA. Adaptive MUSCL–Hancock is the default. Select corrected first-order FV1 with `solver_method="fv1"` or local inertia with `solver_method="li"`. CUDA graphs are enabled on supported devices. SGS, static-grid and FV2 research methods have separate evidence and limitations.
 
-The spatial UI is now also on main / v0.1.3. See the
-[spatial UI guide](docs/UI_SPATIAL.md). Original v0.1.2 distributions are unchanged.
+The local UI supports model setup, map-based terrain selection, preparation review, simulation control and saved-run exploration. Its offline 3D viewer displays native wet cells and plays recorded depths. NZ Quick Model adds catchment delineation and design storms for users with authorized local data. See the [UI guide](docs/UI.md) and [release notes](docs/RELEASE_NOTES_v0.3.0.md).
 
-FloodWarp simulates rainfall-driven surface flooding on CPU and NVIDIA CUDA.
-New models on dev use FP64 adaptive MUSCL–Hancock for the full shallow-water equations. The v0.1.3 release uses first-order FV1. Developed
-by **Patrick Durney**. Copyright **Lincoln Agritech Ltd**. Software is
-[AGPL-3.0-only](LICENSE); attributed elevation data retain CC BY 4.0.
-
-FloodWarp was inspired in part by LISFLOOD-FP and has been validated against
-LISFLOOD-FP ACC and FV1 results. Its Python/NVIDIA Warp solver implementation
-was developed separately from the LISFLOOD-FP source code using established
-published hydraulic methods. The independent implementation claim refers to
-software implementation, not to invention of the underlying equations.
-See [scientific influence and reference provenance](THIRD_PARTY_NOTICES.md).
-
-**Release status (2 November 2026):** GitHub's latest published release is
-[v0.1.3](https://github.com/Lincoln-Environmental/floodwarp/releases/tag/v0.1.3),
-at `6a67851`, with the local UI and spatial inputs described below. The wheel
-and source archive match that tag; main includes later evidence/documentation
-updates. The repository remains private. Historical v0.1.0/v0.1.1 releases are
-preserved. See [release status](docs/RELEASE_STATUS.md) and
-[v0.1.3 release notes](docs/RELEASE_NOTES_v0.1.3.md).
-
-| Method | Interface | Status and scope |
-|---|---|---|
-| Adaptive MUSCL–Hancock | Local UI and Python factories (also `solver_method="hancock"`) | Development default, FP64 contact-HLL with midpoint prediction |
-| FV1 | Local UI, Python factories, native class | Fast first-order option, exact sparse scheduling, supports culverts through Python |
-| FV2 and MUSCL–Euler | Local UI and Python factories | SSP-RK2 and spatial-reconstruction controls |
-| LI | Explicit `solver_method="li"`, native class | Reduced-complexity local-inertial alternative; ordinary LI physical profile retained |
-| Traditional SGS | Explicit LI Python configuration | Experimental common-stage subgrid geometry |
-| Enhanced SGS | Explicit LI Python configuration | Experimental component-aware subgrid geometry |
-
-On dev, the Python interface supports [Hancock culverts, weirs and bridge openings](docs/HANCOCK_STRUCTURES.md) and [FV1 circular culverts](docs/FV1_STRUCTURES.md).
-
-Static-mesh FV1, dynamic AMR, wavelets, mixed-precision FV1, surrogate and
-coupled-model research are excluded. Numerical agreement with an independent
-solver does not establish observed-event validation or grid convergence.
-Read the [responsible-use guidance](DISCLAIMER.md) when interpreting results.
+Developed by Patrick Durney. Copyright Lincoln Agritech Ltd. Software uses the AGPL-3.0-only license. Attributed elevation data retain CC BY 4.0. See the [scientific attribution and LISFLOOD-FP provenance](THIRD_PARTY_NOTICES.md) and [responsible-use guidance](DISCLAIMER.md).
 
 ## Installation and tested environment
 
-Use **Python 3.14** in a fresh virtual environment. From the v0.1.3 tag or
-the `main` checkout:
+Use **Python 3.14** in a fresh virtual environment. From the v0.3.0 source checkout:
 
 ```bash
 python -m venv .venv
@@ -58,9 +17,9 @@ python -m pip install '.[ui]'
 python -m pip check
 ```
 
-Download the wheel from the [v0.1.3 release](https://github.com/Lincoln-Environmental/floodwarp/releases/tag/v0.1.3),
-then use `python -m pip install './floodwarp-0.1.3-py3-none-any.whl[ui]'`.
-Private-repository downloads require authorised access. Historical v0.1.1 downloads do not include this UI.
+Download the wheel from the [v0.3.0 release](https://github.com/Lincoln-Environmental/floodwarp/releases/tag/v0.3.0),
+then use `python -m pip install './floodwarp-0.3.0-py3-none-any.whl[ui]'`.
+Historical v0.1.1 downloads do not include this UI.
 `python -m pip install .` installs just the numerical core. UI and raster/plot
 packages are optional; ordinary solver imports do not require them. Numerical
 pins remain NumPy 2.3.5, SciPy 1.16.3, Numba 0.67.0 and Warp 1.17.0.
@@ -87,14 +46,14 @@ not start another run.
 
 ![Orton Bradley terrain and explicit coastal stage contacts on OpenStreetMap](docs/ui-orton-map.png)
 
-The development UI supports rainfall-driven full-SWE methods with uniform or spatial Manning roughness,
+The local UI supports rainfall-driven full-SWE methods with uniform or spatial Manning roughness,
 uniform/spatial constant-capacity or spatial exponential infiltration,
 CPU/automatic/specific CUDA devices and Closed/FREE/explicit constant-stage
 boundaries. OpenStreetMap streams the viewed basemap behind local terrain,
 domain and maximum/final-depth overlays. No coastal stages are inferred.
 Hancock starts in dense mode and uses CUDA graphs on supported devices.
 [Current UI guide](docs/UI_SPATIAL.md) explains spatial inputs, boundary face
-CSVs, map behaviour and replay; [the earlier guide](docs/UI.md) records v0.1.2.
+CSVs, map behaviour and replay; [the earlier guide](docs/UI.md) covers setup, NZ preparation and saved results.
 
 Select **Load Orton Bradley setup** to reproduce the original FV1 preset. It uses the archived 5 m inputs, including spatial roughness, original exponential soils,
 rainfall scaling and 212 explicit coastal contacts. It previews the setup and
@@ -192,7 +151,7 @@ FV1 defaults to exact sparse execution; `execution_mode="dense"` retains the
 reference. Existing checkpoints retain their formulation identity; incompatible
 loads fail. SGS callers must explicitly select LI.
 
-## Validation and performance evidence
+## Historical validation and performance evidence
 
 The [spatial UI verification](validation/ui_spatial_review/MAIN.md) records the
 promoted main source and its checks separately from the retained dev results.
@@ -255,7 +214,7 @@ recomputed from checksummed arrays. The [0.10 m map](examples/orton_bradley/figu
 and [quantitative report](examples/orton_bradley/COMPARISON.md) include signed
 extrema, false-positive/negative areas, source/export differences and balances.
 
-## Current FV1 runtime and timestep metrics
+## Historical v0.1.3 FV1 runtime and timestep metrics
 
 The native modified-sparse FV1 implementation used by v0.1.3 matches the
 retained measured runtime modules byte-for-byte. The following is **retained
@@ -263,7 +222,7 @@ completed-event evidence**, not a new timing run of the UI or latest package:
 
 | Matched 72-hour FV1 implementation | Hydraulic [s] | Recorded component [s] | Accepted steps |
 |---|---:|---:|---:|
-| Modified sparse — implementation used by current main | **1512.372** | **1599.164** | **1,570,053** |
+| Modified sparse — v0.1.3 implementation | **1512.372** | **1599.164** | **1,570,053** |
 | Released v0.1.1 sparse — historical | 1641.957 | 1742.796 | 1,570,053 |
 | Dense reference — historical | 1906.106 | 2007.819 | 1,570,053 |
 | Independent LISFLOOD-FP FV1 — historical | 1403.559 | 1486.865 | 816,514 |

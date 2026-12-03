@@ -1,4 +1,8 @@
-# FloodWarp v0.1.3 release status
+# Release records
+
+See the [v0.3.0 release notes](RELEASE_NOTES_v0.3.0.md) for the integrated release. The following entries describe the historical distribution at the recorded dates.
+
+## Historical v0.1.3 release status
 
 ## Published release versus current source
 

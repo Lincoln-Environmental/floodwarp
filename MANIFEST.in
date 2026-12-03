@@ -1,10 +1,8 @@
-include COPYRIGHT THIRD_PARTY_NOTICES.md DISCLAIMER.md CHANGELOG.md
-recursive-include examples *.py *.md *.json *.npy *.npz *.csv *.tif *.png
-recursive-include docs *.md *.json
-recursive-include tests *.py *.npz
-recursive-include validation *.py *.md *.json *.gz *.csv
-prune examples/orton_bradley/outputs
-global-exclude AGENTS.md
-include CITATION.cff CONTRIBUTING.md
-recursive-include .github *.yml *.md
-recursive-include validation *.txt
+include CITATION.cff CONTRIBUTING.md CHANGELOG.md COPYRIGHT THIRD_PARTY_NOTICES.md DISCLAIMER.md
+include docs/UI.md docs/UI_SPATIAL.md docs/INPUTS.md docs/RUN_METRICS.md docs/RELEASE_NOTES_v0.3.0.md
+include docs/FV1_STRUCTURES.md docs/HANCOCK_STRUCTURES.md
+prune tests
+prune validation
+prune research
+prune outputs
+prune examples

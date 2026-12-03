@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.0
+
+Integrated model review, optional NZ preparation with verified provider and export identity, standalone saved-result animation and checkpoint compatibility for the corrected thin-film flux. Adaptive Hancock is the ordinary default. See [release notes](docs/RELEASE_NOTES_v0.3.0.md).
+
 ## 0.2.0.dev0 — development only
 
 - New Python and UI full-SWE models use adaptive MUSCL–Hancock, FP64 and contact-HLL. CUDA graphs activate on supported devices. Select `solver_method="fv1"` for first-order hydraulics and culverts. Historical saved UI requests, the matched Orton preset and explicit FV1/FV2 checkpoints retain their solver identity. See the [development qualification and migration notes](validation/hancock_default_review/REPORT.md).

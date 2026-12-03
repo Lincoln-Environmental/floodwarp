@@ -170,6 +170,20 @@ FloodWarp checkout using the approved local wheel for that dependency:
 python -m pip install -e '.[ui,nz]' /path/to/floodfm_data-0.2.0-py3-none-any.whl
 ```
 
+The authorized wheel must contain the private source at revision
+`2232c79019fe71353c3f091ca7fa2aaa3bc1d5ea` with the reviewed hydraulic solver
+factory patch (stable patch ID `d648397b2ee18b9e0964ad2c03702eeb8ac01a03`).
+Request the wheel from the FloodFM Data maintainer. The 0.3.0 release includes
+the adapter and checks the installed provider source digest. It does not grant
+access to that provider or national assets. Opening manual models, existing
+preparations and saved results uses the ordinary UI installation.
+
+New NZ preparations bind exported physical settings and input files to the
+preparation manifest. An edited export requires a new preparation. Legacy
+archives show an unverified historical identity and a fresh field signature
+for the current review and worker.
+
+
 The pinned build uses FloodFM Data revision
 `2232c79019fe71353c3f091ca7fa2aaa3bc1d5ea` with its hydraulic diagnostic factory
 interface. Dataset assets stay local. Portable datasets contain a checksummed

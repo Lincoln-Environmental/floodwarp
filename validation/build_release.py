@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
+import tomllib
 
 
 def git_output(*, root, arguments):
@@ -39,5 +40,6 @@ def build_candidate(*, root, output):
 
 if __name__ == "__main__":
     root = Path.cwd()
-    output = root/'outputs/release/v0.1.3'
+    version = tomllib.loads((root / 'pyproject.toml').read_text())['project']['version']
+    output = root / 'outputs' / 'release' / f'v{version}'
     build_candidate(root=root, output=output)

@@ -20,7 +20,6 @@ from floodwarp.ui_saved import read_document
 
 
 NZ_DEPENDENCIES = ('floodfm_terrain', 'floodfm_data', 'geopandas', 'netCDF4', 'pyarrow', 'sklearn')
-NZ_SETUP_MESSAGE = INSTALL
 ACTIONS = ('snap', 'delineate', 'prepare')
 CONFIG_FIELDS = {field.name for field in fields(RunConfig)}
 # Conservative construction/array allowances including face workspaces and
