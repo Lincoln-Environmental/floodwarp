@@ -70,6 +70,17 @@ variant in that oracle is explicitly not an exact LISFLOOD-FP operator.
 
 ## Dependencies
 
+The optional `fv1_evaporation.py` source is independently written within this
+project and uses the existing FV1 proportional-momentum withdrawal convention
+from `full_swe_kernels.py:apply_sources_at` (baseline
+`cd0ace3c33fed6624013a89daeedd65c29f7d959`). It adds a separate finite-supply
+evaporation ledger; it contains no CRITERIA-3D, ParFlow or other external source.
+FloodWarp copyright Patrick Durney / Lincoln Agritech Ltd and AGPL-3.0-only
+terms remain applicable. Atmospheric/crop methodological attribution belongs
+to the separately owned RichardsWarp/SHANZ demand modules. Numerical source,
+momentum, conservation, rollback and cost qualification is recorded in
+`docs/SURFACE_EVAPORATION.md` and `validation/fv1_evaporation_review/REPORT.md`.
+
 NumPy, SciPy, Numba, Warp, optional Rasterio and Matplotlib are installed as
 separate distributions. Their licences and notices remain in those installed
 distributions; their source trees and binaries are not vendored here.

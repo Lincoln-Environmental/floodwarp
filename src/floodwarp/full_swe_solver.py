@@ -28,7 +28,7 @@ class FullSWESolver:
                  flux_scheme=DEFAULT_FULL_SWE_FLUX, execution_mode='sparse', tile_size=8,
                  dense_fraction=.65, structures=(), bed_reconstruction="constant",
                  cfl_depth_bound=None, cfl_trace_revision=None,
-                 thin_film_flux_revision=THIN_FILM_FLUX_REVISION):
+                 thin_film_flux_revision=THIN_FILM_FLUX_REVISION, surface_evaporation=False):
         """Prescribed stages use an explicitly selected ghost momentum closure.
 
         Finite-velocity extrapolation is the default. Historical discharge
@@ -105,6 +105,11 @@ class FullSWESolver:
         self.last_cuda_graph = None
         self._sparse_execution = None
         self._fields = {}
+        if not isinstance(surface_evaporation, bool):
+            raise ValueError('surface_evaporation must be an explicit boolean')
+        if surface_evaporation and (flux_scheme != 'contact_hll' or stage_boundary_momentum != 'velocity_extrapolation'):
+            raise ValueError('surface evaporation currently qualifies contact_hll with velocity_extrapolation only')
+        self.surface_evaporation = surface_evaporation
         shape = (self.ny, self.nx)
         self._shape = shape
         mask = np.asarray(active_mask, dtype=bool)
@@ -118,6 +123,11 @@ class FullSWESolver:
             self._allocate(name=name, values=np.zeros(shape))
         for name in ("fd", "multiplier", "theta"):
             self._allocate(name=name, values=np.ones(shape))
+        if self.surface_evaporation:
+            from floodwarp.fv1_evaporation import evaporate
+            self._evaporation_kernel = evaporate
+            for name in ('evaporation', 'evaporation_sum'):
+                self._allocate(name=name, values=np.zeros(shape))
         self.q = wp.zeros(self.nx * self.ny, dtype=wp.vec3d, device=self.device)
         self._source_depths = (
             wp.empty(self.q.size, dtype=wp.vec2d, device=self.device)
@@ -179,6 +189,17 @@ class FullSWESolver:
 
     def set_uniform_rainfall_rate(self, *, rainfall_rate):
         self.set_rainfall_hyetograph(times_s=np.array([0., 1.e100]), rates_m_s=np.full(2, rainfall_rate))
+
+    def set_evaporation_rate(self, *, rate_m_s):
+        """Offer nonnegative surface demand; actual removal is supply limited."""
+        if not self.surface_evaporation:
+            raise ValueError('construct with surface_evaporation=True before staging evaporation')
+        self._assign(name='evaporation', values=self._field(values=rate_m_s))
+
+    def cumulative_evaporation_m(self):
+        if not self.surface_evaporation:
+            return np.zeros(self._shape)
+        return self._fields['evaporation_sum'].numpy().reshape(self._shape).copy()
 
     def set_rainfall_spatial_multiplier(self, *, multiplier):
         self._assign(name="multiplier", values=self._field(values=multiplier))
@@ -300,6 +321,9 @@ class FullSWESolver:
         else:
             wp.launch(kernels.apply_sources, dim=self.nx * self.ny,
                 inputs=[self.q, f["active"], f["rain"], f["multiplier"], f["infil"], f["f0"], f["fd"], f["conductivity"], f["soil"], f["rain_sum"], self.ctrl], device=self.device)
+        if self.surface_evaporation:
+            wp.launch(kernel=self._evaporation_kernel, dim=self.nx*self.ny,
+                inputs=[self.q, f['active'], f['evaporation'], f['evaporation_sum'], self.ctrl], device=self.device)
 
     def _enqueue_hydraulics(self):
         if self._sparse_execution is not None:
@@ -483,6 +507,9 @@ class FullSWESolver:
             (("rain", "rain_sum", area), ("infiltration", "soil", area), ("boundary_inflow", "inflow", 1.), ("boundary_outflow", "outflow", 1.))}
         result["storage"] = float(self.get_water_depth().sum() * area)
         result["residual"] = self.initial_volume + result["rain"] + result["boundary_inflow"] - result["infiltration"] - result["boundary_outflow"] - result["storage"]
+        if self.surface_evaporation:
+            result['evaporation'] = float(self.cumulative_evaporation_m().sum()*area)
+            result['residual'] -= result['evaporation']
         return result
 
     def get_cumulative_face_volumes(self):
@@ -504,6 +531,9 @@ class FullSWESolver:
             configuration['culverts'] = dict(version='fv1_disjoint_circular_v1', sha256=self._culverts.identity,
                 momentum='proportional_withdrawal_zero_jet_mixing', splitting='after_surface',
                 accepted_maximum='composed_step')
+        if self.surface_evaporation:
+            configuration['surface_evaporation'] = dict(version=1, source_order='rain_infiltration_evaporation',
+                momentum='proportional_withdrawal')
         return configuration
 
     def get_structure_diagnostics(self):
@@ -529,7 +559,12 @@ class FullSWESolver:
             state['hllc_revision'] = 2
         return state
 
-    def restore_state(self, *, state):
+    def restore_state(self, *, state, reuse_graph_if_compatible=False):
+        """Restore all state while optionally reusing compatible CUDA allocations.
+
+        :param state: Complete FV1 checkpoint.
+        :param reuse_graph_if_compatible: Retain the graph when forcing arrays coincide.
+        """
         if 'numerical_method' in state and state['numerical_method'] != self._checkpoint_method():
             raise ValueError('Checkpoint configuration mismatch. Select the recorded method, limiter and flux.')
         recorded=dict(state['configuration'])
@@ -549,13 +584,19 @@ class FullSWESolver:
         q = state["arrays"]["q"]
         if np.any(q[:, 0] < 0) or not np.array_equal(state["arrays"]["active"].astype(bool), self._active.ravel()):
             raise ValueError("Invalid checkpoint depths/mask")
+        if self.surface_evaporation and any(np.any(state['arrays'][name] < 0.)
+                for name in ('evaporation', 'evaporation_sum')):
+            raise ValueError('Invalid checkpoint evaporation demand/loss')
         immutable = ['bed', 'manning']
         if self._culverts is not None:
             immutable.extend(['culvert_cells', 'culvert_parameters'])
         for name in immutable:
             if not np.array_equal(state["arrays"][name], self._fields[name].numpy()):
                 raise ValueError("Checkpoint physical input mismatch: " + name)
-        self.set_rainfall_hyetograph(times_s=state["rain_times"], rates_m_s=state["rain_rates"])
+        same_rain = (np.array_equal(self._times, state['rain_times'])
+            and np.array_equal(self._rates, state['rain_rates']))
+        if not (reuse_graph_if_compatible and same_rain):
+            self.set_rainfall_hyetograph(times_s=state["rain_times"], rates_m_s=state["rain_rates"])
         for name, values in state["arrays"].items():
             self._fields[name].assign(values)
         self.ctrl.assign(state["control"])
