@@ -46,12 +46,12 @@ def sources_and_activity(q: wp.array(dtype=wp.vec3d), active: wp.array(dtype=wp.
         infil: wp.array(dtype=wp.float64), f0: wp.array(dtype=wp.float64),
         fd: wp.array(dtype=wp.float64), conductivity: wp.array(dtype=wp.float64),
         soil: wp.array(dtype=wp.float64), rain_sum: wp.array(dtype=wp.float64),
-        ctrl: wp.array(dtype=wp.float64), bed: wp.array(dtype=wp.float64),
+        ctrl: wp.array(dtype=wp.float64), remainder: wp.array2d(dtype=wp.float64), bed: wp.array(dtype=wp.float64),
         bx: wp.array(dtype=wp.int32), by: wp.array(dtype=wp.int32),
         sx: wp.array(dtype=wp.float64), sy: wp.array(dtype=wp.float64),
         flags: wp.array(dtype=wp.int32), nx: int, tile_size: int, tiles_x: int):
     k = wp.tid()
-    apply_sources_at(k, q, active, rain, multiplier, infil, f0, fd, conductivity, soil, rain_sum, ctrl)
+    apply_sources_at(k, q, active, rain, multiplier, infil, f0, fd, conductivity, soil, rain_sum, ctrl, remainder)
     mark_cell(k, q, active, bed, bx, by, sx, sy, flags, nx, tile_size, tiles_x)
 
 
@@ -200,7 +200,7 @@ def sparse_draining(q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d),
 def sparse_limit_faces(flux: wp.array(dtype=wp.vec3d), theta: wp.array(dtype=wp.float64),
                        active: wp.array(dtype=wp.int32), volume: wp.array(dtype=wp.float64),
                        ctrl: wp.array(dtype=wp.float64), nx: int, ny: int, axis: int,
-                       width: wp.float64, work: wp.array(dtype=wp.int32),
+                       width: wp.float64, remainder: wp.array2d(dtype=wp.float64), work: wp.array(dtype=wp.int32),
                        count: wp.array(dtype=wp.int32), tile_size: int, tiles_x: int,
                        dense_cutoff: int, stride: int):
     for index in range(wp.tid(), work_size(count, nx, ny, tile_size, dense_cutoff), stride):
@@ -211,11 +211,11 @@ def sparse_limit_faces(flux: wp.array(dtype=wp.vec3d), theta: wp.array(dtype=wp.
             face = k
             if axis == 0:
                 face = j * (nx + 1) + i
-            limit_faces_at(face, flux, theta, active, volume, ctrl, nx, ny, axis, width)
+            limit_faces_at(face, flux, theta, active, volume, ctrl, nx, ny, axis, width, remainder)
             if axis == 0 and i == nx - 1:
-                limit_faces_at(face + 1, flux, theta, active, volume, ctrl, nx, ny, axis, width)
+                limit_faces_at(face + 1, flux, theta, active, volume, ctrl, nx, ny, axis, width, remainder)
             if axis == 1 and j == ny - 1:
-                limit_faces_at(face + nx, flux, theta, active, volume, ctrl, nx, ny, axis, width)
+                limit_faces_at(face + nx, flux, theta, active, volume, ctrl, nx, ny, axis, width, remainder)
 
 
 @wp.kernel
@@ -225,11 +225,11 @@ def sparse_update(q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d), fy:
                   maximum: wp.array(dtype=wp.float64), inflow: wp.array(dtype=wp.float64),
                   outflow: wp.array(dtype=wp.float64), ctrl: wp.array(dtype=wp.float64),
                   nx: int, ny: int, dx: wp.float64, dy: wp.float64, g: wp.float64, dry: wp.float64,
-                  linear_bed: int,
+                  linear_bed: int, remainder: wp.array2d(dtype=wp.float64),
                   work: wp.array(dtype=wp.int32), count: wp.array(dtype=wp.int32),
                   tile_size: int, tiles_x: int, dense_cutoff: int, stride: int):
     for index in range(wp.tid(), work_size(count, nx, ny, tile_size, dense_cutoff), stride):
         k = work_cell(index, work, count, nx, ny, tile_size, tiles_x, dense_cutoff)
         if k >= 0:
             update_at(k, q, fx, fy, px, py, active, manning, maximum, inflow, outflow,
-                      ctrl, nx, ny, dx, dy, g, dry, linear_bed)
+                      ctrl, nx, ny, dx, dy, g, dry, linear_bed, remainder)

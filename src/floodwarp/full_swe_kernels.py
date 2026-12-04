@@ -2,6 +2,8 @@
 
 import warp as wp
 
+from floodwarp.fv1_accumulation import DEPTH, FACE_X, INFILTRATION, INFLOW, OUTFLOW, RAIN, add_water, withdraw_depth
+
 
 @wp.func
 def stage_ghost(inside: wp.vec3d, depth: wp.float64, dry: wp.float64, momentum_mode: int):
@@ -567,19 +569,20 @@ def apply_sources_at(k: int, q: wp.array(dtype=wp.vec3d), active: wp.array(dtype
                   infil: wp.array(dtype=wp.float64), f0: wp.array(dtype=wp.float64),
                   fd: wp.array(dtype=wp.float64), conductivity: wp.array(dtype=wp.float64),
                   soil: wp.array(dtype=wp.float64), rain_sum: wp.array(dtype=wp.float64),
-                  ctrl: wp.array(dtype=wp.float64)):
+                  ctrl: wp.array(dtype=wp.float64), remainder: wp.array2d(dtype=wp.float64)):
     if active[k] != 0 and ctrl[7] >= wp.float64(0.0):
         dt = ctrl[2]
         added = dt * (rain[k] + multiplier[k] * (ctrl[9] + wp.float64(0.5) * ctrl[11] * dt))
-        available = q[k][0] + added
+        available = add_water(q[k][0], added, remainder, DEPTH, k)
         capacity = infil[k] + conductivity[k] + (f0[k] - conductivity[k]) * wp.exp(-soil[k] / fd[k])
         removed = wp.min(available, dt * capacity)
+        withdrawal = withdraw_depth(available, removed, soil[k], remainder, INFILTRATION, k)
         scale = wp.float64(0.0)
         if available > wp.float64(0.0):
-            scale = (available - removed) / available
-        q[k] = wp.vec3d(available - removed, q[k][1] * scale, q[k][2] * scale)
-        soil[k] += removed
-        rain_sum[k] += added
+            scale = withdrawal[0] / available
+        q[k] = wp.vec3d(withdrawal[0], q[k][1] * scale, q[k][2] * scale)
+        soil[k] = withdrawal[1]
+        rain_sum[k] = add_water(rain_sum[k], added, remainder, RAIN, k)
 
 
 @wp.kernel
@@ -588,8 +591,8 @@ def apply_sources(q: wp.array(dtype=wp.vec3d), active: wp.array(dtype=wp.int32),
                   infil: wp.array(dtype=wp.float64), f0: wp.array(dtype=wp.float64),
                   fd: wp.array(dtype=wp.float64), conductivity: wp.array(dtype=wp.float64),
                   soil: wp.array(dtype=wp.float64), rain_sum: wp.array(dtype=wp.float64),
-                  ctrl: wp.array(dtype=wp.float64)):
-    apply_sources_at(wp.tid(), q, active, rain, multiplier, infil, f0, fd, conductivity, soil, rain_sum, ctrl)
+                  ctrl: wp.array(dtype=wp.float64), remainder: wp.array2d(dtype=wp.float64)):
+    apply_sources_at(wp.tid(), q, active, rain, multiplier, infil, f0, fd, conductivity, soil, rain_sum, ctrl, remainder)
 
 
 @wp.func
@@ -835,7 +838,7 @@ def draining(q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d),
 @wp.func
 def limit_faces_at(k: int, flux: wp.array(dtype=wp.vec3d), theta: wp.array(dtype=wp.float64),
                 active: wp.array(dtype=wp.int32), volume: wp.array(dtype=wp.float64),
-                ctrl: wp.array(dtype=wp.float64), nx: int, ny: int, axis: int, width: wp.float64):
+                ctrl: wp.array(dtype=wp.float64), nx: int, ny: int, axis: int, width: wp.float64, remainder: wp.array2d(dtype=wp.float64)):
     if ctrl[7] < wp.float64(0.0):
         return
     donor = int(-1)
@@ -856,14 +859,14 @@ def limit_faces_at(k: int, flux: wp.array(dtype=wp.vec3d), theta: wp.array(dtype
     if donor >= 0:
         if active[donor] != 0:
             flux[k] = flux[k] * theta[donor]
-    volume[k] += flux[k][0] * ctrl[2] * width
+    volume[k] = add_water(volume[k], flux[k][0]*ctrl[2]*width, remainder, FACE_X+axis, k)
 
 
 @wp.kernel
 def limit_faces(flux: wp.array(dtype=wp.vec3d), theta: wp.array(dtype=wp.float64),
                 active: wp.array(dtype=wp.int32), volume: wp.array(dtype=wp.float64),
-                ctrl: wp.array(dtype=wp.float64), nx: int, ny: int, axis: int, width: wp.float64):
-    limit_faces_at(wp.tid(), flux, theta, active, volume, ctrl, nx, ny, axis, width)
+                ctrl: wp.array(dtype=wp.float64), nx: int, ny: int, axis: int, width: wp.float64, remainder: wp.array2d(dtype=wp.float64)):
+    limit_faces_at(wp.tid(), flux, theta, active, volume, ctrl, nx, ny, axis, width, remainder)
 
 
 @wp.func
@@ -873,7 +876,7 @@ def update_at(k: int, q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d),
            maximum: wp.array(dtype=wp.float64), inflow: wp.array(dtype=wp.float64),
            outflow: wp.array(dtype=wp.float64), ctrl: wp.array(dtype=wp.float64),
            nx: int, ny: int, dx: wp.float64, dy: wp.float64, g: wp.float64, dry: wp.float64,
-           linear_bed: int):
+           linear_bed: int, remainder: wp.array2d(dtype=wp.float64)):
     if active[k] != 0 and ctrl[7] >= wp.float64(0.0):
         j = k / nx
         i = k % nx
@@ -889,6 +892,9 @@ def update_at(k: int, q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d),
         fs = fy[s] - wp.vec3d(wp.float64(0.0), wp.float64(0.0), py[s][1])
         fn = fy[n] - wp.vec3d(wp.float64(0.0), wp.float64(0.0), py[n][0])
         value = q[k] + dt / dx * (fw - fe) + dt / dy * (fs - fn)
+        if remainder.shape[0] > 0:
+            h = add_water(q[k][0], dt/dx*(fw[0]-fe[0]), remainder, DEPTH, k)
+            value[0] = add_water(h, dt/dy*(fs[0]-fn[0]), remainder, DEPTH, k)
         if value[0] < wp.float64(-1.e-12) or not wp.isfinite(value[0]) or not wp.isfinite(value[1]) or not wp.isfinite(value[2]):
             wp.atomic_add(ctrl, 7, wp.float64(1.0))
         depth = wp.max(value[0], wp.float64(0.0))
@@ -930,8 +936,10 @@ def update_at(k: int, q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d),
             c = -fy[s][0] * dx * dt
         if bn:
             d = fy[n][0] * dx * dt
-        outflow[k] += wp.max(a, wp.float64(0.0)) + wp.max(b, wp.float64(0.0)) + wp.max(c, wp.float64(0.0)) + wp.max(d, wp.float64(0.0))
-        inflow[k] -= wp.min(a, wp.float64(0.0)) + wp.min(b, wp.float64(0.0)) + wp.min(c, wp.float64(0.0)) + wp.min(d, wp.float64(0.0))
+        outgoing = wp.max(a, wp.float64(0.0)) + wp.max(b, wp.float64(0.0)) + wp.max(c, wp.float64(0.0)) + wp.max(d, wp.float64(0.0))
+        incoming = wp.min(a, wp.float64(0.0)) + wp.min(b, wp.float64(0.0)) + wp.min(c, wp.float64(0.0)) + wp.min(d, wp.float64(0.0))
+        outflow[k] = add_water(outflow[k], outgoing, remainder, OUTFLOW, k)
+        inflow[k] = add_water(inflow[k], -incoming, remainder, INFLOW, k)
 
 
 @wp.kernel
@@ -941,8 +949,8 @@ def update(q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d), fy: wp.arr
            maximum: wp.array(dtype=wp.float64), inflow: wp.array(dtype=wp.float64),
            outflow: wp.array(dtype=wp.float64), ctrl: wp.array(dtype=wp.float64),
            nx: int, ny: int, dx: wp.float64, dy: wp.float64, g: wp.float64, dry: wp.float64,
-           linear_bed: int):
-    update_at(wp.tid(), q, fx, fy, px, py, active, manning, maximum, inflow, outflow, ctrl, nx, ny, dx, dy, g, dry, linear_bed)
+           linear_bed: int, remainder: wp.array2d(dtype=wp.float64)):
+    update_at(wp.tid(), q, fx, fy, px, py, active, manning, maximum, inflow, outflow, ctrl, nx, ny, dx, dy, g, dry, linear_bed, remainder)
 
 
 @wp.kernel

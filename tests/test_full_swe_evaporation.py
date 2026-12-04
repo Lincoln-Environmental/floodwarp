@@ -171,3 +171,31 @@ def test_late_absolute_clock_integrates_exact_elapsed_evaporation(device):
     bound = (report['steps']+2)*np.finfo(float).eps*expected
     np.testing.assert_allclose(actual=model.cumulative_evaporation_m(), desired=expected, rtol=0., atol=bound)
     assert model.time == 33.*86400.+duration
+
+
+@pytest.mark.parametrize('device', ['cpu', 'cuda:0'])
+@pytest.mark.parametrize('execution', ['dense', 'sparse'])
+def test_subulp_rain_updates_pond_and_all_ledgers_across_restart(device, execution):
+    """Sub-ulp timestep increments sum to an exactly representable analytical change."""
+    if device.startswith('cuda') and (os.environ.get('OVERLANDER_TEST_FULL_SWE_CUDA') != '1' or not wp.get_cuda_devices()):
+        pytest.skip('explicit CUDA qualification disabled or unavailable')
+    grid = dict(ny=1, nx=1, dx=250., dy=250., bed_elevation=0., manning_n=0., active_mask=np.ones((1,1), bool),
+                device=device, execution_mode=execution, cfl=.4, maximum_dt=1., align_step_clock=True,
+                surface_evaporation=True, compensated_water=True)
+    model = FullSWESolver(**grid)
+    model.set_water_depth(depth=8.)
+    unit = 2.**-54
+    model.set_source_rates(rain=7.*unit, infil=2.*unit)
+    model.set_evaporation_rate(rate_m_s=unit)
+    model.run_device_loop(duration=3.)
+    entry = model.capture_state()
+    assert np.any(entry['arrays']['water_remainder'])
+    model.run_device_loop(duration=61.)
+    resumed = FullSWESolver(**grid)
+    resumed.restore_state(state=entry)
+    resumed.run_device_loop(duration=61.)
+    for key, values in model.capture_state()['arrays'].items():
+        np.testing.assert_array_equal(actual=resumed.capture_state()['arrays'][key], desired=values)
+    assert model.get_water_depth().item() == 8.+64.*4.*unit
+    assert model.cumulative_infiltration_m().item() == 64.*2.*unit
+    assert model.cumulative_evaporation_m().item() == 64.*unit

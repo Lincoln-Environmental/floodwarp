@@ -28,9 +28,10 @@ class FullSWESolver:
                  flux_scheme=DEFAULT_FULL_SWE_FLUX, execution_mode='sparse', tile_size=8,
                  dense_fraction=.65, structures=(), bed_reconstruction="constant",
                  cfl_depth_bound=None, cfl_trace_revision=None,
-                 thin_film_flux_revision=THIN_FILM_FLUX_REVISION, surface_evaporation=False, align_step_clock=False):
+                 thin_film_flux_revision=THIN_FILM_FLUX_REVISION, surface_evaporation=False, align_step_clock=False, compensated_water=False):
         """Prescribed stages use an explicitly selected ghost momentum closure.
 
+        :param compensated_water: Accumulate depths, sources and face transfers with FP64 high and low parts.
         :param align_step_clock: Apply sources and fluxes over the representable
             clock increment bounded by the CFL estimate, useful for long runs.
 
@@ -108,6 +109,14 @@ class FullSWESolver:
         self.last_cuda_graph = None
         self._sparse_execution = None
         self._fields = {}
+        if not isinstance(compensated_water, bool):
+            raise ValueError('compensated_water must be an explicit boolean')
+        self.compensated_water = False
+        self._water_remainder = wp.zeros(shape=(0, 0), dtype=wp.float64, device=self.device)
+        if compensated_water and structures:
+            raise ValueError('compensated water requires ordinary FV1 faces without culverts')
+        if compensated_water:
+            self.enable_compensated_water()
         if not isinstance(surface_evaporation, bool):
             raise ValueError('surface_evaporation must be an explicit boolean')
         if surface_evaporation and (flux_scheme != 'contact_hll' or stage_boundary_momentum != 'velocity_extrapolation'):
@@ -130,8 +139,8 @@ class FullSWESolver:
         for name in ("fd", "multiplier", "theta"):
             self._allocate(name=name, values=np.ones(shape))
         if self.surface_evaporation:
-            from floodwarp.fv1_evaporation import evaporate
-            self._evaporation_kernel = evaporate
+            from floodwarp.fv1_evaporation import evaporate_with_remainder
+            self._evaporation_kernel = evaporate_with_remainder
             for name in ('evaporation', 'evaporation_sum'):
                 self._allocate(name=name, values=np.zeros(shape))
         self.q = wp.zeros(self.nx * self.ny, dtype=wp.vec3d, device=self.device)
@@ -167,6 +176,22 @@ class FullSWESolver:
 
     def _assign(self, *, name, values):
         self._fields[name].assign(np.asarray(values).ravel())
+
+    def enable_compensated_water(self):
+        """Start low-part accumulation from the current FP64 water state and recorded fluxes.
+
+        Existing totals and time are preserved. A newly enabled solver has no
+        information about incremental roundoff before this physical checkpoint.
+        """
+        if self.compensated_water:
+            return
+        if getattr(self, '_culverts', None) is not None:
+            raise ValueError('compensated water requires ordinary FV1 faces without culverts')
+        width = max(self.ny*(self.nx+1), (self.ny+1)*self.nx)
+        self._water_remainder = wp.zeros(shape=(8, width), dtype=wp.float64, device=self.device)
+        self._fields['water_remainder'] = self._water_remainder
+        self.compensated_water = True
+        self._graph = None
 
     def set_water_depth(self, *, depth):
         if self.steps:
@@ -328,10 +353,10 @@ class FullSWESolver:
             self._sparse_execution.enqueue_sources(solver=self)
         else:
             wp.launch(kernels.apply_sources, dim=self.nx * self.ny,
-                inputs=[self.q, f["active"], f["rain"], f["multiplier"], f["infil"], f["f0"], f["fd"], f["conductivity"], f["soil"], f["rain_sum"], self.ctrl], device=self.device)
+                inputs=[self.q, f["active"], f["rain"], f["multiplier"], f["infil"], f["f0"], f["fd"], f["conductivity"], f["soil"], f["rain_sum"], self.ctrl, self._water_remainder], device=self.device)
         if self.surface_evaporation:
             wp.launch(kernel=self._evaporation_kernel, dim=self.nx*self.ny,
-                inputs=[self.q, f['active'], f['evaporation'], f['evaporation_sum'], self.ctrl], device=self.device)
+                inputs=[self.q, f['active'], f['evaporation'], f['evaporation_sum'], self.ctrl, self._water_remainder], device=self.device)
 
     def _enqueue_hydraulics(self):
         if self._sparse_execution is not None:
@@ -346,9 +371,9 @@ class FullSWESolver:
             inputs=[self.q, f["flux_x"], f["flux_y"], f["theta"], self.ctrl, self.nx, self.dx, self.dy], device=self.device)
         for axis, index, width in (("x", 0, self.dy), ("y", 1, self.dx)):
             wp.launch(kernels.limit_faces, dim=f["flux_" + axis].size,
-                inputs=[f["flux_" + axis], f["theta"], f["active"], f["volume_" + axis], self.ctrl, *common, index, width], device=self.device)
+                inputs=[f["flux_" + axis], f["theta"], f["active"], f["volume_" + axis], self.ctrl, *common, index, width, self._water_remainder], device=self.device)
         wp.launch(kernels.update, dim=self.nx * self.ny,
-            inputs=[self.q, f["flux_x"], f["flux_y"], f["pressure_x"], f["pressure_y"], f["active"], f["manning"], f["maximum"], f["inflow"], f["outflow"], self.ctrl, *common, self.dx, self.dy, self.gravity, self.dry_depth,self._linear_bed], device=self.device)
+            inputs=[self.q, f["flux_x"], f["flux_y"], f["pressure_x"], f["pressure_y"], f["active"], f["manning"], f["maximum"], f["inflow"], f["outflow"], self.ctrl, *common, self.dx, self.dy, self.gravity, self.dry_depth,self._linear_bed, self._water_remainder], device=self.device)
 
     def _enqueue_step(self):
         if self._culverts is not None:
@@ -539,6 +564,8 @@ class FullSWESolver:
             configuration['culverts'] = dict(version='fv1_disjoint_circular_v1', sha256=self._culverts.identity,
                 momentum='proportional_withdrawal_zero_jet_mixing', splitting='after_surface',
                 accepted_maximum='composed_step')
+        if self.compensated_water:
+            configuration['compensated_water'] = True
         if self.align_step_clock:
             configuration['align_step_clock'] = True
         if self.surface_evaporation:

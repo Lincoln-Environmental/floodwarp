@@ -40,7 +40,7 @@ class SparseFV1Execution:
         self.flags.zero_()
         wp.launch(kernels.sources_and_activity, dim=solver.nx * solver.ny,
             inputs=[solver.q, f['active'], f['rain'], f['multiplier'], f['infil'],
-                    f['f0'], f['fd'], f['conductivity'], f['soil'], f['rain_sum'], solver.ctrl,
+                    f['f0'], f['fd'], f['conductivity'], f['soil'], f['rain_sum'], solver.ctrl, solver._water_remainder,
                     f['bed'], f['types_x'], f['types_y'], f['stages_x'], f['stages_y'],
                     self.flags, solver.nx, self.tile_size, self.tiles_x], device=solver.device)
 
@@ -79,11 +79,11 @@ class SparseFV1Execution:
         for axis, index, width in (('x', 0, solver.dy), ('y', 1, solver.dx)):
             wp.launch(kernels.sparse_limit_faces, dim=self.stride,
                 inputs=[f['flux_' + axis], f['theta'], f['active'], f['volume_' + axis],
-                        solver.ctrl, *common, index, width, *tail], device=solver.device)
+                        solver.ctrl, *common, index, width, solver._water_remainder, *tail], device=solver.device)
         wp.launch(kernels.sparse_update, dim=self.stride,
             inputs=[solver.q, f['flux_x'], f['flux_y'], f['pressure_x'], f['pressure_y'],
                     f['active'], f['manning'], f['maximum'], f['inflow'], f['outflow'], solver.ctrl,
-                    *common, solver.dx, solver.dy, solver.gravity, solver.dry_depth, solver._linear_bed, *tail], device=solver.device)
+                    *common, solver.dx, solver.dy, solver.gravity, solver.dry_depth, solver._linear_bed, solver._water_remainder, *tail], device=solver.device)
 
     def diagnostics(self, *, solver):
         """Explicit, optional host readback; never called by the step loop."""
