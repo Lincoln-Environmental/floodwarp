@@ -28,8 +28,11 @@ class FullSWESolver:
                  flux_scheme=DEFAULT_FULL_SWE_FLUX, execution_mode='sparse', tile_size=8,
                  dense_fraction=.65, structures=(), bed_reconstruction="constant",
                  cfl_depth_bound=None, cfl_trace_revision=None,
-                 thin_film_flux_revision=THIN_FILM_FLUX_REVISION, surface_evaporation=False):
+                 thin_film_flux_revision=THIN_FILM_FLUX_REVISION, surface_evaporation=False, align_step_clock=False):
         """Prescribed stages use an explicitly selected ghost momentum closure.
+
+        :param align_step_clock: Apply sources and fluxes over the representable
+            clock increment bounded by the CFL estimate, useful for long runs.
 
         Finite-velocity extrapolation is the default. Historical discharge
         extrapolation remains explicit; velocity mode keeps both components finite as exterior depth
@@ -109,6 +112,9 @@ class FullSWESolver:
             raise ValueError('surface_evaporation must be an explicit boolean')
         if surface_evaporation and (flux_scheme != 'contact_hll' or stage_boundary_momentum != 'velocity_extrapolation'):
             raise ValueError('surface evaporation currently qualifies contact_hll with velocity_extrapolation only')
+        if not isinstance(align_step_clock, bool):
+            raise ValueError('align_step_clock must be an explicit boolean')
+        self.align_step_clock = align_step_clock
         self.surface_evaporation = surface_evaporation
         shape = (self.ny, self.nx)
         self._shape = shape
@@ -316,6 +322,8 @@ class FullSWESolver:
                 inputs=[self.q, f['active'], f['rain'], f['multiplier'], f['infil'], f['f0'], f['fd'],
                     f['conductivity'], f['soil'], f['bed'], f['types_x'], f['types_y'], f['stages_x'],
                     f['stages_y'], self.nx, self.ctrl, self.gravity, self.dry_depth], device=self.device)
+        if self.align_step_clock:
+            wp.launch(kernel=kernels.align_source_clock, dim=1, inputs=[self.ctrl], device=self.device)
         if self._sparse_execution is not None and getattr(self._sparse_execution, '_fuse_activity', False):
             self._sparse_execution.enqueue_sources(solver=self)
         else:
@@ -531,6 +539,8 @@ class FullSWESolver:
             configuration['culverts'] = dict(version='fv1_disjoint_circular_v1', sha256=self._culverts.identity,
                 momentum='proportional_withdrawal_zero_jet_mixing', splitting='after_surface',
                 accepted_maximum='composed_step')
+        if self.align_step_clock:
+            configuration['align_step_clock'] = True
         if self.surface_evaporation:
             configuration['surface_evaporation'] = dict(version=1, source_order='rain_infiltration_evaporation',
                 momentum='proportional_withdrawal')

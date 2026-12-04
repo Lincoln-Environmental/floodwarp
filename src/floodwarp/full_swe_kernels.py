@@ -254,6 +254,23 @@ def research_flux(left: wp.vec3d, right: wp.vec3d, g: wp.float64, dry: wp.float6
 
 
 @wp.kernel
+def align_source_clock(ctrl: wp.array(dtype=wp.float64)):
+    """Use the realized clock increment for both sources and hydraulics.
+
+    :param ctrl: FV1 control after all CFL restrictions have been applied.
+    """
+    start = ctrl[0]
+    limit = ctrl[2]
+    endpoint = start+limit
+    if endpoint-start > limit:
+        # Nonnegative IEEE-754 times sort in unsigned-bit order. Step down
+        # one representable endpoint whenever nearest rounding exceeds CFL.
+        bits = wp.cast(endpoint, wp.uint64)
+        endpoint = wp.cast(bits-wp.uint64(1), wp.float64)
+    ctrl[2] = endpoint-start
+
+
+@wp.kernel
 def begin_step(ctrl: wp.array(dtype=wp.float64), times: wp.array(dtype=wp.float64),
                rates: wp.array(dtype=wp.float64), count: int):
     # A hyetograph has finite support.  The final node terminates the storm,

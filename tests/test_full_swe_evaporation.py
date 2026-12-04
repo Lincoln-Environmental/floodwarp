@@ -9,14 +9,14 @@ from floodwarp.full_swe_solver import FullSWESolver
 from floodwarp.fv1_evaporation import evaporate
 
 
-def surface(*, device, execution, enabled=True, shape=(3, 4)):
+def surface(*, device, execution, enabled=True, shape=(3, 4), align_step_clock=False):
     if device.startswith('cuda'):
         if os.environ.get('OVERLANDER_TEST_FULL_SWE_CUDA') != '1' or not wp.get_cuda_devices():
             pytest.skip('explicit CUDA qualification disabled or unavailable')
     return FullSWESolver(ny=shape[0], nx=shape[1], dx=100., dy=100.,
         bed_elevation=np.zeros(shape=shape), manning_n=0.,
         active_mask=np.ones(shape=shape, dtype=bool), maximum_dt=.01,
-        device=device, execution_mode=execution, surface_evaporation=enabled)
+        device=device, execution_mode=execution, surface_evaporation=enabled, align_step_clock=align_step_clock)
 
 
 @pytest.mark.parametrize('device', ['cpu', 'cuda:0'])
@@ -154,3 +154,20 @@ def test_disk_restart_preserves_evaporation_and_rejects_negative_ledger(tmp_path
     with pytest.raises(ValueError, match='evaporation'):
         restarted.restore_state(state=bad)
     np.testing.assert_array_equal(actual=restarted.q.numpy(), desired=actual['arrays']['q'])
+
+
+@pytest.mark.parametrize('device', ['cpu', 'cuda:0'])
+def test_late_absolute_clock_integrates_exact_elapsed_evaporation(device):
+    model = surface(device=device, execution='dense', align_step_clock=True)
+    model.time = 33.*86400.
+    model.maximum_dt = .037123
+    model.set_water_depth(depth=.01)
+    rate = 1.e-6
+    duration = 10.
+    model.set_evaporation_rate(rate_m_s=rate)
+    report = model.run_device_loop(duration=duration)
+    expected = duration*rate
+    # The sum of positive per-step increments accumulates at most n roundoffs.
+    bound = (report['steps']+2)*np.finfo(float).eps*expected
+    np.testing.assert_allclose(actual=model.cumulative_evaporation_m(), desired=expected, rtol=0., atol=bound)
+    assert model.time == 33.*86400.+duration
