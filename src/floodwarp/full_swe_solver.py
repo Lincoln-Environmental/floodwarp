@@ -588,6 +588,53 @@ class FullSWESolver:
             predictor_precision=getattr(self, "predictor_precision", "fp64"),
         )
 
+    @property
+    def rainfall_event_times_s(self):
+        """Return a host copy of the current hyetograph knots in seconds."""
+        return self._times.copy()
+
+    def capture_interval_state(self, *, workspace=None):
+        """Save mutable routing arrays on the device for same-forcing replays.
+
+        :param workspace: Optional buffer table returned by a previous call on this solver.
+        :returns: Reusable device checkpoint and the host inputs for the interval rain audit.
+        """
+        mutable = ('q', 'maximum', 'soil', 'rain_sum', 'inflow', 'outflow', 'rain', 'infil',
+            'dt_histogram', 'volume_x', 'volume_y', 'flux_x', 'flux_y', 'pressure_x', 'pressure_y',
+            'water_remainder', 'evaporation', 'evaporation_sum')
+        fields = {name: self._fields[name] for name in mutable if name in self._fields}
+        if self._culverts is not None:
+            raise ValueError('interval replay requires ordinary FV1 faces without culverts')
+        if (workspace is None or workspace['owner'] is not self
+                or workspace['arrays'].keys() != fields.keys()):
+            workspace = dict(owner=self, arrays={name: wp.empty_like(src=array) for name, array in fields.items()},
+                control=wp.empty_like(src=self.ctrl))
+        for name, field in fields.items():
+            wp.copy(dest=workspace['arrays'][name], src=field)
+        wp.copy(dest=workspace['control'], src=self.ctrl)
+        workspace.update(time=self.time, steps=self.steps, initial_volume=self.initial_volume, rainfall=self._times)
+        names = ['rain', 'soil', 'multiplier']
+        if self.surface_evaporation:
+            names.append('evaporation_sum')
+        inputs = {name: self._fields[name].numpy().copy() for name in names}
+        inputs['active'] = self._active.ravel().copy()
+        return workspace, dict(time=self.time, rain_times=self._times.copy(), rain_rates=self._rates.copy(), arrays=inputs)
+
+    def restore_interval_state(self, *, workspace):
+        """Restore a device checkpoint under the same routing model and hyetograph.
+
+        :param workspace: Current device checkpoint from :meth:`capture_interval_state`.
+        """
+        if workspace['owner'] is not self or workspace['rainfall'] is not self._times:
+            raise ValueError('interval checkpoint requires its original solver and rainfall')
+        for name, array in workspace['arrays'].items():
+            wp.copy(dest=self._fields[name], src=array)
+        wp.copy(dest=self.ctrl, src=workspace['control'])
+        self.time, self.steps, self.initial_volume = workspace['time'], workspace['steps'], workspace['initial_volume']
+        self.last_cuda_graph = None
+        if self._sparse_execution is not None:
+            self._sparse_execution.invalidate()
+
     def capture_state(self):
         state = dict(configuration=self._configuration(), time=self.time, steps=self.steps,
                     initial_volume=self.initial_volume, arrays={key: value.numpy().copy() for key, value in self._fields.items()},

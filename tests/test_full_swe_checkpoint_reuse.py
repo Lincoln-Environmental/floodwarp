@@ -84,3 +84,20 @@ def test_physical_identity_guard_remains_mandatory(device):
     checkpoint['arrays']['bed'][0] += 1.
     with pytest.raises(ValueError, match='physical input mismatch'):
         solver.restore_state(state=checkpoint, reuse_graph_if_compatible=True)
+
+
+def test_interval_replay_restores_device_arrays_and_keeps_hyetograph():
+    solver = configured_surface(device='cpu', execution='dense')
+    solver.enable_compensated_water()
+    solver.run_device_loop(duration=.01)
+    checkpoint = solver.capture_state()
+    workspace, forcing = solver.capture_interval_state()
+    np.testing.assert_array_equal(forcing['rain_times'], solver.rainfall_event_times_s)
+    solver.set_source_rates(rain=.002, infil=.0001)
+    solver.run_device_loop(duration=.05)
+    trial = solver.capture_state()
+    solver.restore_interval_state(workspace=workspace)
+    assert_same_snapshot(actual=solver.capture_state(), expected=checkpoint)
+    solver.set_source_rates(rain=.002, infil=.0001)
+    solver.run_device_loop(duration=.05)
+    assert_same_snapshot(actual=solver.capture_state(), expected=trial)
