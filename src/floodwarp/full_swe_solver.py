@@ -601,7 +601,7 @@ class FullSWESolver:
         """
         mutable = ('q', 'maximum', 'soil', 'rain_sum', 'inflow', 'outflow', 'rain', 'infil',
             'dt_histogram', 'volume_x', 'volume_y', 'flux_x', 'flux_y', 'pressure_x', 'pressure_y',
-            'water_remainder', 'evaporation', 'evaporation_sum')
+            'water_remainder', 'evaporation', 'evaporation_sum', 'fv2_cfl_predictor')
         fields = {name: self._fields[name] for name in mutable if name in self._fields}
         if self._culverts is not None:
             raise ValueError('interval replay requires ordinary FV1 faces without culverts')

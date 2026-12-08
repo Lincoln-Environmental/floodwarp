@@ -60,6 +60,8 @@ class FV2Solver(FullSWESolver):
         ):
             raise ValueError(f"{self.method_name} does not support {flux_scheme!r}. "
                              "Use contact_hll or explicitly select FV1 for its alternative fluxes.")
+        if options.get('compensated_water') and self.method_name != 'fv1_hancock':
+            raise ValueError('Compensated MUSCL water accounting requires Hancock')
         self.limiter = limiter
         if free_boundary_reconstruction is None:
             free_boundary_reconstruction = "constant" if self.method_name == "fv1_muscl_euler" else "one_sided"
@@ -210,12 +212,18 @@ class FV2Solver(FullSWESolver):
             configuration["predictor_precision"] = self.predictor_precision
         return configuration
 
-    def restore_state(self, *, state):
+    def restore_state(self, *, state, reuse_graph_if_compatible=False):
         if state["configuration"].get("reconstruction") == "muscl_eta_bed_velocity_v1":
             raise ValueError(
                 "Checkpoint configuration uses superseded FV2 bed traces that can reverse a slope"
             )
-        super().restore_state(state=state)
+        super().restore_state(state=state, reuse_graph_if_compatible=reuse_graph_if_compatible)
+        if self._tiles is not None:
+            self._tiles.previous.fill_(1)
+
+    def restore_interval_state(self, *, workspace):
+        """Refresh the tile schedule from restored hydraulics on the next trial."""
+        super().restore_interval_state(workspace=workspace)
         if self._tiles is not None:
             self._tiles.previous.fill_(1)
 
@@ -248,6 +256,8 @@ class FV2Solver(FullSWESolver):
         for axis, sample in zip(("x", "y"), self._samples, strict=True):
             if self._stage_identity[axis] is not None:
                 self._launch(k.forcing_time, 1, [*self._stage_series[axis], sample, ctrl, 0])
+        if self.align_step_clock:
+            self._launch(fv1.align_source_clock, 1, [ctrl])
         if self._tiles is not None:
             self._tiles.enqueue(
                 solver=self,
@@ -275,6 +285,8 @@ class FV2Solver(FullSWESolver):
             self.gravity,
             self.dry_depth,
             self._mixed_manning,
+            self._water_remainder, *self._flux[0], f["inflow"], f["outflow"],
+            self.nx, self.ny, self.dx, self.dy,
         ]
         self._launch_grid(k.split_sources, n, [*source_args, 0], layout=0)
         stages = (
@@ -474,7 +486,7 @@ class FV2Solver(FullSWESolver):
                     self.nx,
                     self.ny,
                     axis,
-                    width,
+                    width, self._water_remainder,
                 ],
                 layout=axis + 1,
             )

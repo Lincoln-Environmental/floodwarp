@@ -4,6 +4,7 @@ from typing import Any
 
 import warp as wp
 
+from floodwarp.fv1_accumulation import DEPTH, FACE_X, INFILTRATION, INFLOW, OUTFLOW, RAIN, add_water, withdraw_depth
 from floodwarp.hancock_tiles import scheduled_index, scheduled_kernel
 from floodwarp.full_swe_kernels import endpoint_hll_speeds, hll_speeds, stage_boundary_state, low_froude_pressure
 
@@ -233,6 +234,46 @@ def wet_inverse(h: wp.float64, dry: wp.float64):
     return wp.float64(0.0)
 
 
+@wp.func
+def commit_hancock_water(k: int, initial: wp.float64, first: wp.vec2d, last: wp.vec4d,
+                         soil: wp.array(dtype=wp.float64), rain_sum: wp.array(dtype=wp.float64),
+                         remainder: wp.array2d(dtype=wp.float64), fx: wp.array(dtype=wp.vec3d),
+                         fy: wp.array(dtype=wp.vec3d), inflow: wp.array(dtype=wp.float64),
+                         outflow: wp.array(dtype=wp.float64), active: wp.array(dtype=wp.int32),
+                         nx: int, ny: int, dx: wp.float64, dy: wp.float64, dt: wp.float64):
+    """Accumulate both accepted half sources and the limited Hancock face transfers."""
+    x = k % nx
+    y = k / nx
+    west = k + y
+    h = add_water(initial, first[0], remainder, DEPTH, k)
+    a = withdraw_depth(h, wp.min(h, first[1]), soil[k], remainder, INFILTRATION, k)
+    h = add_water(a[0], (dt/dx)*(fx[west][0]-fx[west+1][0]), remainder, DEPTH, k)
+    h = add_water(h, (dt/dy)*(fy[k][0]-fy[k+nx][0]), remainder, DEPTH, k)
+    h = add_water(h, last[2], remainder, DEPTH, k)
+    b = withdraw_depth(wp.max(h, wp.float64(0.0)), wp.min(wp.max(h,wp.float64(0.0)), last[3]),
+                       a[1], remainder, INFILTRATION, k)
+    soil[k] = b[1]
+    rain_sum[k] = add_water(add_water(rain_sum[k], first[0], remainder, RAIN, k), last[2], remainder, RAIN, k)
+    # Gather the boundary transfers once per cell, including corners.
+    amounts = wp.vec4d(wp.float64(0.0))
+    if x == 0 or active[k-1] == 0:
+        amounts[0] = -fx[west][0]*dy*dt
+    if x+1 == nx or active[k+1] == 0:
+        amounts[1] = fx[west+1][0]*dy*dt
+    if y == 0 or active[k-nx] == 0:
+        amounts[2] = -fy[k][0]*dx*dt
+    if y+1 == ny or active[k+nx] == 0:
+        amounts[3] = fy[k+nx][0]*dx*dt
+    incoming = wp.float64(0.0)
+    outgoing = wp.float64(0.0)
+    for side in range(4):
+        incoming -= wp.min(amounts[side], wp.float64(0.0))
+        outgoing += wp.max(amounts[side], wp.float64(0.0))
+    inflow[k] = add_water(inflow[k], incoming, remainder, INFLOW, k)
+    outflow[k] = add_water(outflow[k], outgoing, remainder, OUTFLOW, k)
+    return b[0]
+
+
 @scheduled_kernel
 def split_sources(
     q: wp.array(dtype=wp.vec3d),
@@ -256,6 +297,10 @@ def split_sources(
     g: wp.float64,
     dry: wp.float64,
     mixed_manning: int,
+    remainder: wp.array2d(dtype=wp.float64),
+    fx: wp.array(dtype=wp.vec3d), fy: wp.array(dtype=wp.vec3d),
+    inflow: wp.array(dtype=wp.float64), outflow: wp.array(dtype=wp.float64),
+    nx: int, ny: int, dx: wp.float64, dy: wp.float64,
     stage: int,
     work: Any,
 ):
@@ -285,12 +330,16 @@ def split_sources(
             flags[k] = 0
         amounts[k] = wp.vec2d(change[2], change[3])
     else:
+        if stage == 2 and remainder.shape[0] > 0:
+            state[0] = commit_hancock_water(k, q[k][0], amounts[k], change, soil, rain_sum, remainder,
+                                           fx, fy, inflow, outflow, active, nx, ny, dx, dy, ctrl[2])
+        else:
+            soil[k] += amounts[k][1] + change[3]
+            rain_sum[k] += amounts[k][0] + change[2]
         if state[0] <= dry:
             state[1] = wp.float64(0.0)
             state[2] = wp.float64(0.0)
         q[k] = state
-        soil[k] += amounts[k][1] + change[3]
-        rain_sum[k] += amounts[k][0] + change[2]
         maximum[k] = wp.max(maximum[k], state[0])
 
 
@@ -937,6 +986,7 @@ def accept_faces(
     ny: int,
     axis: int,
     width: wp.float64,
+    remainder: wp.array2d(dtype=wp.float64),
     work: Any,
 ):
     if ctrl[2] <= ctrl[17] and ctrl[7] == wp.float64(0.0):
@@ -946,6 +996,9 @@ def accept_faces(
         mean = wp.float64(0.5) * (first[k] + second[k])
         flux[k] = mean
         if first[k][0] == wp.float64(0.0) and second[k][0] == wp.float64(0.0):
+            return
+        if remainder.shape[0] > 0:
+            volume[k] = add_water(volume[k], ctrl[2]*width*mean[0], remainder, FACE_X+axis, k)
             return
         volume[k] += ctrl[2] * width * mean[0]
         pair = indices(k, axis, nx, ny)
