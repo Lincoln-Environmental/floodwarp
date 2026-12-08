@@ -51,3 +51,16 @@ def test_hancock_replay_preserves_cell_water_and_cfl(device, tmp_path):
     np.testing.assert_allclose(changes*100.+np.diff(volumes['qx'],axis=1)+np.diff(volumes['qy'],axis=0),0.,atol=2.e-13)
     assert fields['outflow'].sum() > 0.
     assert np.any(fields['water_remainder'])
+
+
+def test_hancock_accumulates_sub_ulp_half_sources():
+    """The two Hancock source half steps must recover water below one stored depth ulp."""
+    shape = (4,4)
+    rate = float(2.**-54)
+    model = create_overland_solver(ny=shape[0], nx=shape[1], dx=10., dy=10.,
+        bed_elevation=0., manning_n=.03, active_mask=np.ones(shape,dtype=bool), device="cpu",
+        explicit_minimum_dt=0., explicit_maximum_dt=1., compensated_water=True)
+    model.set_water_depth(depth=1.)
+    model.set_source_rates(rain=rate)
+    model.run_device_loop(duration=16.)
+    np.testing.assert_array_equal(model.get_water_depth(), 1.+16.*rate)
