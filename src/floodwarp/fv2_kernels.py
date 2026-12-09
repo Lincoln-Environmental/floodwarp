@@ -228,6 +228,16 @@ def water_exchange(
 
 
 @wp.func
+def routed_sink_rate(rate: wp.float64, duration: wp.float64, first_taken: wp.float64,
+                     f0: wp.float64, cond: wp.float64, carry: int):
+    # Incoming face water can fund contact demand that the first source
+    # half-step could not take. Keep the full-step request and positivity.
+    if carry != 0 and f0 == wp.float64(0.0) and cond == wp.float64(0.0):
+        return rate + wp.max(rate - first_taken/duration, wp.float64(0.0))
+    return rate
+
+
+@wp.func
 def wet_inverse(h: wp.float64, dry: wp.float64):
     if h > dry:
         return wp.float64(1.0) / h
@@ -302,6 +312,7 @@ def split_sources(
     inflow: wp.array(dtype=wp.float64), outflow: wp.array(dtype=wp.float64),
     nx: int, ny: int, dx: wp.float64, dy: wp.float64,
     stage: int,
+    carry_contact_sink: int,
     work: Any,
 ):
     k = scheduled_index(wp.tid(), work)
@@ -321,7 +332,10 @@ def split_sources(
             state = wp.float64(0.5) * (start[k] + end[k])
         state = drag(state, n[k], dt, g, dry, mixed_manning)
         history += amounts[k][1]
-    change = water_exchange(state, history, rate, dt, infil[k], f0[k], fd[k], cond[k])
+    sink = infil[k]
+    if stage == 2:
+        sink = routed_sink_rate(sink, dt, amounts[k][1], f0[k], cond[k], carry_contact_sink)
+    change = water_exchange(state, history, rate, dt, sink, f0[k], fd[k], cond[k])
     state = wp.vec3d(change[0], state[1] * change[1], state[2] * change[1])
     if stage == 0:
         start[k] = drag(state, n[k], dt, g, dry, mixed_manning)
@@ -452,6 +466,19 @@ def limited_velocity32(a: wp.float32, b: wp.float32, mc: int):
 
 
 @wp.func
+def reconstruction_weight(h: wp.float64, dry: wp.float64):
+    """Use the hydraulic dry depth as a reserve for a continuous wet-stencil transition."""
+    return wp.clamp((h - dry) / dry, wp.float64(0.0), wp.float64(1.0))
+
+
+@wp.func
+def positive_trace_scale(depth: wp.float64, excursion: wp.float64, dry: wp.float64):
+    if excursion > wp.float64(0.0):
+        return wp.clamp((depth - dry) / excursion, wp.float64(0.0), wp.float64(1.0))
+    return wp.float64(1.0)
+
+
+@wp.func
 def slope(
     k: int,
     axis: int,
@@ -467,6 +494,7 @@ def slope(
     mc: int,
     free_slope: int,
     mixed_predictor: int = 0,
+    continuous: int = 0,
 ):
     a = neighbor(k, axis, -1, nx, ny)
     b = neighbor(k, axis, 1, nx, ny)
@@ -497,9 +525,18 @@ def slope(
             rule = mc
             if mc == 2:
                 rule = wp.where((flags[k] & (1 << axis)) != 0, 0, 1)
-            geometry = surface_bed_slopes(
+            limited_geometry = surface_bed_slopes(
                 dz, wp.float64(side) * (bed[near] - bed[far]),
                 dh, wp.float64(side) * (q[near][0] - q[far][0]), rule,
+            )
+            if continuous != 0:
+                geometry += reconstruction_weight(q[far][0], dry) * (limited_geometry - geometry)
+            else:
+                geometry = limited_geometry
+        if continuous != 0:
+            reserve = positive_trace_scale(q[k][0], wp.float64(0.5) * wp.abs(geometry[0] - geometry[1]), dry)
+            return wp.vec4d(geometry[0], geometry[1], zero, zero) * (
+                reserve * reconstruction_weight(wp.min(q[k][0], q[near][0]), dry)
             )
         if wp.abs(geometry[0] - geometry[1]) >= wp.float64(2.0) * q[k][0]:
             return wp.vec4d(zero)
@@ -517,7 +554,11 @@ def slope(
     geometry = surface_bed_slopes(da, db, h - q[a][0], q[b][0] - h, rule)
     se = geometry[0]
     sz = geometry[1]
-    if wp.abs(se - sz) >= wp.float64(2.0) * h:
+    weight = wp.float64(1.0)
+    if continuous != 0:
+        weight = reconstruction_weight(wp.min(h, wp.min(q[a][0], q[b][0])), dry)
+        weight = wp.min(weight, positive_trace_scale(h, wp.float64(0.5) * wp.abs(se - sz), dry))
+    elif wp.abs(se - sz) >= wp.float64(2.0) * h:
         return wp.vec4d(zero)
     if mixed_predictor != 0:
         centre = wp.vec2f(wp.float32(q[k][1]), wp.float32(q[k][2])) * wp.float32(inverse[k])
@@ -532,7 +573,7 @@ def slope(
                 se, sz,
                 wp.float64(limited_velocity32(backward[0], forward[0], rule)),
                 wp.float64(limited_velocity32(backward[1], forward[1], rule)),
-            )
+            ) * weight
     velocities = wp.vec2d(q[k][1], q[k][2]) * inverse[k]
     va = wp.vec2d(q[a][1], q[a][2]) * inverse[a]
     vb = wp.vec2d(q[b][1], q[b][2]) * inverse[b]
@@ -542,7 +583,7 @@ def slope(
         limited(velocities[0] - va[0], vb[0] - velocities[0], rule),
         limited(velocities[1] - va[1], vb[1] - velocities[1], rule),
     )
-    return s
+    return s * weight
 
 
 @scheduled_kernel
@@ -562,17 +603,18 @@ def slopes(
     types_y: wp.array(dtype=wp.int32),
     free_slope: int,
     mixed_predictor: int,
+    continuous: int,
     work: Any,
 ):
     k = scheduled_index(wp.tid(), work)
     if k < 0:
         return
-    sx[k] = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope, mixed_predictor)
-    sy[k] = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope, mixed_predictor)
+    sx[k] = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope, mixed_predictor, continuous)
+    sy[k] = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope, mixed_predictor, continuous)
 
 
 @wp.func
-def trace(q: wp.vec3d, s: wp.vec4d, side: wp.float64, dry: wp.float64, axis: int):
+def trace(q: wp.vec3d, s: wp.vec4d, side: wp.float64, dry: wp.float64, axis: int, continuous: int = 0):
     half = wp.float64(0.5) * side
     delta = half * (s[0] - s[1])
     h = q[0] + delta
@@ -584,6 +626,8 @@ def trace(q: wp.vec3d, s: wp.vec4d, side: wp.float64, dry: wp.float64, axis: int
         or s[3] != wp.float64(0.0)
     ):
         v = (wp.vec2d(q[1], q[2]) + half * (q[0] - delta) * wp.vec2d(s[2], s[3])) / q[0]
+    if continuous != 0:
+        v *= reconstruction_weight(q[0], dry)
     if axis == 1:
         v = wp.vec2d(v[1], v[0])
     return wp.vec3d(h, h * v[0], h * v[1])
@@ -598,6 +642,7 @@ def cut_trace(
     rise: wp.float64,
     axis: int,
     dry: wp.float64,
+    continuous: int = 0,
 ):
     # Return the hydrostatic depth and the two velocities that multiply it.
     # A trace already below the dry threshold carries no post-cut momentum.
@@ -606,15 +651,38 @@ def cut_trace(
     original = q[0] + delta
     depth = wp.max(wp.float64(0.0), original - wp.max(rise, wp.float64(0.0)))
     velocity = wp.vec2d(wp.float64(0.0))
-    if original > dry and q[0] > dry:
+    if q[0] > dry and (continuous != 0 or original > dry):
         velocity = (wp.vec2d(q[1], q[2]) + half * (q[0] - delta) * wp.vec2d(s[2], s[3])) * inverse
+    if continuous != 0:
+        velocity *= reconstruction_weight(q[0], dry)
     if axis == 1:
         velocity = wp.vec2d(velocity[1], velocity[0])
     return wp.vec3d(depth, velocity[0], velocity[1])
 
 
 @wp.func
-def primitive_contact(left: wp.vec3d, right: wp.vec3d, g: wp.float64, dry: wp.float64, flux_mode: int = 1):
+def continuous_contact_speeds(hl: wp.float64, hr: wp.float64, ul: wp.float64, ur: wp.float64,
+                              cl: wp.float64, cr: wp.float64, dry: wp.float64):
+    """Retain both wet endpoints and extend to the dry-bed fan continuously.
+
+    Outward extensions preserve the endpoint bounds used in the HLL depth
+    update. At zero opposing depth the extension is the vacuum wave bound.
+    """
+    one = wp.float64(1.0)
+    two = wp.float64(2.0)
+    dry_l = one - wp.min(one, hl / dry)
+    dry_r = one - wp.min(one, hr / dry)
+    sl = wp.min(ul - cl, ur - cr)
+    sr = wp.max(ul + cl, ur + cr)
+    return wp.vec2d(
+        sl + dry_l * wp.min(wp.float64(0.0), ur - two * cr - sl),
+        sr + dry_r * wp.max(wp.float64(0.0), ul + two * cl - sr),
+    )
+
+
+@wp.func
+def primitive_contact(left: wp.vec3d, right: wp.vec3d, g: wp.float64, dry: wp.float64,
+                      flux_mode: int = 1, continuous: int = 0):
     zero = wp.float64(0.0)
     l = wp.vec3d(left[0], left[0] * left[1], left[0] * left[2])
     r = wp.vec3d(right[0], right[0] * right[1], right[0] * right[2])
@@ -622,15 +690,30 @@ def primitive_contact(left: wp.vec3d, right: wp.vec3d, g: wp.float64, dry: wp.fl
     ur = right[1]
     vl = left[2]
     vr = right[2]
-    if l[0] <= dry:
+    if continuous != 0:
+        wl = wp.min(left[0]/dry, wp.float64(1.0))
+        wr = wp.min(right[0]/dry, wp.float64(1.0))
+        ul *= wl
+        vl *= wl
+        ur *= wr
+        vr *= wr
+        l = wp.vec3d(left[0], left[0]*ul, left[0]*vl)
+        r = wp.vec3d(right[0], right[0]*ur, right[0]*vr)
+    if continuous == 0 and l[0] <= dry:
         ul = zero
         vl = zero
-    if r[0] <= dry:
+    if continuous == 0 and r[0] <= dry:
         ur = zero
         vr = zero
     cl = wp.sqrt(g * l[0])
     cr = wp.sqrt(g * r[0])
-    speeds = endpoint_hll_speeds(l[0], r[0], ul, ur, cl, cr, dry)
+    if continuous != 0 and l[0] == zero and r[0] == zero:
+        return wp.vec4d(zero)
+    speeds = wp.vec2d(zero)
+    if continuous != 0:
+        speeds = continuous_contact_speeds(l[0], r[0], ul, ur, cl, cr, dry)
+    else:
+        speeds = endpoint_hll_speeds(l[0], r[0], ul, ur, cl, cr, dry)
     sl, sr = speeds[0], speeds[1]
     fl = wp.vec3d(l[1], l[1] * ul + wp.float64(0.5) * g * l[0] * l[0], l[1] * vl)
     fr = wp.vec3d(r[1], r[1] * ur + wp.float64(0.5) * g * r[0] * r[0], r[1] * vr)
@@ -775,6 +858,7 @@ def faces(
     flux_mode: int,
     sparse: int,
     mixed_flux: int,
+    continuous: int,
     tiles: wp.array(dtype=wp.int32),
     work: Any,
 ):
@@ -809,20 +893,20 @@ def faces(
     f = wp.vec3d(zero)
     if al and ar:
         rise = (bed[b] - bed[a]) - wp.float64(0.5) * (s[a][1] + s[b][1])
-        l = cut_trace(q[a], inverse[a], s[a], wp.float64(1.0), rise, axis, dry)
-        r = cut_trace(q[b], inverse[b], s[b], wp.float64(-1.0), -rise, axis, dry)
+        l = cut_trace(q[a], inverse[a], s[a], wp.float64(1.0), rise, axis, dry, continuous)
+        r = cut_trace(q[b], inverse[b], s[b], wp.float64(-1.0), -rise, axis, dry, continuous)
         result = wp.vec4d(zero)
-        if mixed_flux != 0:
+        if mixed_flux != 0 and (continuous == 0 or wp.min(l[0],r[0]) > dry):
             result = primitive_contact32(l, r, g, dry)
         else:
-            result = primitive_contact(l, r, g, dry, flux_mode)
+            result = primitive_contact(l, r, g, dry, flux_mode, continuous)
         f = wp.vec3d(result[0], result[1], result[2])
         speed = result[3]
     else:
         if al:
-            l = trace(q[a], s[a], wp.float64(1.0), dry, axis)
+            l = trace(q[a], s[a], wp.float64(1.0), dry, axis, continuous)
         if ar:
-            r = trace(q[b], s[b], wp.float64(-1.0), dry, axis)
+            r = trace(q[b], s[b], wp.float64(-1.0), dry, axis, continuous)
         inside = r
         cell = b
         outward = wp.float64(-1.0)
@@ -838,7 +922,12 @@ def faces(
             if stage_series[0] > zero:
                 level = stage_series[1]
             hg = wp.max(zero, (level - bed[cell]) - outward * wp.float64(0.5) * s[cell][1])
-            ghost = stage_boundary_state(inside, hg, dry, mode, g, outward)
+            stage_dry = wp.where(continuous != 0, zero, dry)
+            ghost = stage_boundary_state(inside, hg, stage_dry, mode, g, outward)
+            if continuous != 0 and mode == 0:
+                scale = wp.min(wp.float64(1.0), hg / dry)
+                ghost[1] *= scale
+                ghost[2] *= scale
             if ghost[0] < zero:
                 flux[k] = wp.vec3d(zero)
                 pressure[k] = wp.vec2d(zero)
@@ -848,9 +937,20 @@ def faces(
             r = ghost
         else:
             l = ghost
-        speeds = hll_speeds(l, r, g, dry, 1)
-        f = hll_fv2_precomputed(l, r, g, dry, flux_mode, speeds)
-        speed = wp.max(wp.abs(speeds[0]), wp.abs(speeds[1]))
+        if continuous != 0:
+            left = l
+            right = r
+            if l[0] > zero:
+                left = wp.vec3d(l[0], l[1] / l[0], l[2] / l[0])
+            if r[0] > zero:
+                right = wp.vec3d(r[0], r[1] / r[0], r[2] / r[0])
+            result = primitive_contact(left, right, g, dry, flux_mode, continuous)
+            f = wp.vec3d(result[0], result[1], result[2])
+            speed = result[3]
+        else:
+            speeds = hll_speeds(l, r, g, dry, 1)
+            f = hll_fv2_precomputed(l, r, g, dry, flux_mode, speeds)
+            speed = wp.max(wp.abs(speeds[0]), wp.abs(speeds[1]))
     if speed > zero:
         if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
             cfl_atomic_max(ctrl, X_SIGNAL_RATE + axis, speed / spacing)

@@ -6,7 +6,7 @@ import warp as wp
 from floodwarp.hancock_tiles import scheduled_index, scheduled_kernel
 from floodwarp.fv2_kernels import (
     DIRECTIONAL_CONTROL_SIZE, X_SIGNAL_RATE, Y_SIGNAL_RATE,
-    cfl_atomic_max, cfl_atomic_min, slope, wet_inverse,
+    cfl_atomic_max, cfl_atomic_min, positive_trace_scale, slope, wet_inverse,
 )
 
 
@@ -30,6 +30,7 @@ def predict_cell(
     dry: wp.float64,
     cfl: wp.float64,
     mixed_predictor: int,
+    continuous: int,
 ):
     base = q[k]
     h = base[0]
@@ -65,12 +66,24 @@ def predict_cell(
     if mixed_predictor == 0:
         du = -dt * (u * x[2] / dx + v * y[2] / dy + g * x[0] / dx)
         dv = -dt * (u * x[3] / dx + v * y[3] / dy + g * y[0] / dy)
-    candidate = base + wp.vec3d(dh, u * dh + h * du, v * dh + h * dv)
+    increment = wp.vec3d(dh, u * dh + h * du, v * dh + h * dv)
+    if continuous != 0 and dh < zero:
+        increment *= wp.min(wp.float64(1.0), (h - dry) / -dh)
+    candidate = base + increment
     # Nonconservative midpoint is a trace predictor only. All accepted
     # transport is the single, shared conservative face flux.
     excursion = wp.float64(0.5) * wp.max(wp.abs(x[0] - x[1]), wp.abs(y[0] - y[1]))
     if not wp.isfinite(candidate):
         wp.atomic_min(ctrl, 7, wp.float64(-1.0))
+    elif continuous != 0:
+        candidate[0] = wp.max(candidate[0], dry)
+        scale = positive_trace_scale(candidate[0], excursion, dry)
+        if scale < wp.float64(1.0):
+            fallback[k] = wp.uint8(1)
+        sx[k] = x * scale
+        sy[k] = y * scale
+        out[k] = candidate
+        inverse_mid[k] = wet_inverse(candidate[0], dry)
     elif candidate[0] <= dry + excursion:
         fallback[k] = wp.uint8(1)
         sx[k] = wp.vec4d(zero)
@@ -105,13 +118,14 @@ def predict(
     dry: wp.float64,
     cfl: wp.float64,
     mixed_predictor: int,
+    continuous: int,
     work: Any,
 ):
     k = scheduled_index(wp.tid(), work)
     if k < 0:
         return
     predict_cell(
-        k, sx[k], sy[k], q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, dx, dy, g, dry, cfl, mixed_predictor
+        k, sx[k], sy[k], q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, dx, dy, g, dry, cfl, mixed_predictor, continuous
     )
 
 
@@ -140,11 +154,12 @@ def slopes_predict(
     types_x: wp.array(dtype=wp.int32),
     types_y: wp.array(dtype=wp.int32),
     free_slope: int,
+    continuous: int,
     work: Any,
 ):
     k = scheduled_index(wp.tid(), work)
     if k < 0:
         return
-    x = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope, mixed_predictor)
-    y = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope, mixed_predictor)
-    predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, dx, dy, g, dry, cfl, mixed_predictor)
+    x = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope, mixed_predictor, continuous)
+    y = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope, mixed_predictor, continuous)
+    predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, dx, dy, g, dry, cfl, mixed_predictor, continuous)

@@ -288,7 +288,7 @@ class FV2Solver(FullSWESolver):
             self._water_remainder, *self._flux[0], f["inflow"], f["outflow"],
             self.nx, self.ny, self.dx, self.dy,
         ]
-        self._launch_grid(k.split_sources, n, [*source_args, 0], layout=0)
+        self._launch_grid(k.split_sources, n, [*source_args, 0, 0], layout=0)
         stages = (
             ((self._start, self._stage), (self._stage, self._end))
             if self.method_name == "fv2"
@@ -322,6 +322,7 @@ class FV2Solver(FullSWESolver):
                         self._limiter_code,
                         f["types_x"], f["types_y"], int(self.free_boundary_reconstruction == "one_sided"),
                         self._mixed_predictor,
+                        int(getattr(self, "_continuous_wet_dry", False)),
                     ],
                     layout=0,
                 )
@@ -354,8 +355,10 @@ class FV2Solver(FullSWESolver):
                 if self._fuse_prediction:
                     arguments.extend([self._shock_flags, f["bed"], self.nx, self.ny, self._limiter_code])
                     arguments.extend([f["types_x"], f["types_y"], int(self.free_boundary_reconstruction == "one_sided")])
+                    arguments.append(int(self._continuous_wet_dry))
                     self._launch_grid(slopes_predict, n, arguments, layout=0)
                 else:
+                    arguments.append(int(self._continuous_wet_dry))
                     self._launch_grid(predict, n, arguments, layout=0)
                 if type(self)._stage_forcing is not FV2Solver._stage_forcing:
                     self._stage_forcing(dest=face_q, stage=-1)
@@ -419,6 +422,7 @@ class FV2Solver(FullSWESolver):
                         self._flux_mode,
                         self._omit_dry,
                         self._mixed_flux,
+                        int(getattr(self, "_continuous_wet_dry", False)),
                         tiles,
                         indices,
                     ],
@@ -468,7 +472,8 @@ class FV2Solver(FullSWESolver):
             self._diagnostics.enqueue(solver=self)
         if self._structures is not None:
             self._structures.snapshot(solver=self)
-        self._launch_grid(k.split_sources, n, [*source_args, 1 if self.method_name == "fv2" else 2], layout=0)
+        self._launch_grid(k.split_sources, n, [*source_args, 1 if self.method_name == "fv2" else 2,
+            int(getattr(self, "_routed_contact_infiltration", False))], layout=0)
         for axis, name, width in ((0, "x", self.dy), (1, "y", self.dx)):
             flux = f["flux_" + name]
             self._launch_grid(
@@ -537,10 +542,17 @@ class HancockSolver(FV2Solver):
     method_name = "fv1_hancock"
     integration = "unsplit_hancock_strang_drag"
 
-    def __init__(self, *, limiter=DEFAULT_HANCOCK_LIMITER, cfl_policy="legacy", structures=(), **options):
+    def __init__(self, *, limiter=DEFAULT_HANCOCK_LIMITER, cfl_policy="legacy", structures=(),
+                 wet_dry_formulation="historical", routed_contact_infiltration=False, **options):
         if cfl_policy not in ("legacy", "directional"):
             raise ValueError("Hancock CFL policy must be legacy or directional")
         self.cfl_policy = cfl_policy
+        if wet_dry_formulation not in ("historical", "continuous"):
+            raise ValueError("Hancock wet/dry formulation must be historical or continuous")
+        self._routed_contact_infiltration = bool(routed_contact_infiltration)
+        self._continuous_wet_dry = wet_dry_formulation == "continuous"
+        if self._continuous_wet_dry and options.get("flux_scheme", DEFAULT_FULL_SWE_FLUX) != "contact_hll":
+            raise ValueError("Continuous Hancock wetting requires contact-HLL")
         super().__init__(limiter=limiter, **options)
         if structures:
             from floodwarp.hancock_structures import HancockStructures
@@ -556,6 +568,10 @@ class HancockSolver(FV2Solver):
             configuration["structures"] = dict(version="hancock_post_surface_links_v1", sha256=self._structures.identity)
         if self.cfl_policy == "directional":
             configuration["cfl_policy"] = self.cfl_policy
+        if self._continuous_wet_dry:
+            configuration["wet_dry_formulation"] = "continuous"
+        if self._routed_contact_infiltration:
+            configuration["routed_contact_infiltration"] = True
         return configuration
 
     def predictor_fallback_cells(self):

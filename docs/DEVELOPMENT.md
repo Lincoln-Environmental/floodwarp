@@ -200,3 +200,18 @@ Use the manual study stages to reproduce analytical comparisons, six-hour synthe
 Adaptive Hancock and FV2 use a one-sided normal bed and surface slope at an explicitly open face with a wet interior stencil. The momentum predictor and hydrostatic face states use the same increments. Each axis reads its own face type, including at an active-mask edge. Fresh runs record `free_boundary_reconstruction="one_sided"` in the numerical configuration. To replay a pre-repair Hancock or RK2 checkpoint, construct the historical solver with `free_boundary_reconstruction="constant"`. Its checkpoint identity retains the original reconstruction configuration. A post-repair experiment starts at the physical initial state.
 
 The fixed-gauge sheet, short reach and complete storm stages are available through `scripts/run_floodwarp_paper.sh` as `free-plane`, `free-reach`, `outlet-storms` and `outlet-results`. The storm stage resumes matching four-hour checkpoints. `outlet-qualification --dry-run` inventories the incised and independent validation work. See [the measured outlet qualification](../research/floodwarp_methods_paper/fidelity/outlet_results/README.md).
+
+### Opt-in continuous Hancock wetting
+
+Hancock with contact-HLL supports `wet_dry_formulation="continuous"`.
+It retains positive hydrostatic trace depth, tapers trace velocity to zero
+as depth vanishes, and extends the wet HLL endpoints continuously to the
+dry-bed fan. Wet stencils and the Hancock predictor limit their increments
+using available depth. Centre momentum still uses the dry-depth constraint.
+The historical discretisation remains the default.
+
+`routed_contact_infiltration=True` carries unfunded constant infiltration
+demand from the first source half-step to the second. That demand can use
+water delivered by the conservative face update. This setting is independent
+of the face formulation and leaves Horton infiltration on its original
+integration.
