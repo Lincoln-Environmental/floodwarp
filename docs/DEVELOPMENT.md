@@ -203,7 +203,7 @@ The fixed-gauge sheet, short reach and complete storm stages are available throu
 
 ### Opt-in continuous Hancock wetting
 
-Hancock with contact-HLL supports `wet_dry_formulation="continuous"`.
+Hancock with FP64 contact-HLL supports `wet_dry_formulation="continuous"`.
 It retains positive hydrostatic trace depth, tapers trace velocity to zero
 as depth vanishes, and extends the wet HLL endpoints continuously to the
 dry-bed fan. Wet stencils and the Hancock predictor limit their increments

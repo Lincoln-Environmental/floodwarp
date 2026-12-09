@@ -553,6 +553,8 @@ class HancockSolver(FV2Solver):
         self._continuous_wet_dry = wet_dry_formulation == "continuous"
         if self._continuous_wet_dry and options.get("flux_scheme", DEFAULT_FULL_SWE_FLUX) != "contact_hll":
             raise ValueError("Continuous Hancock wetting requires contact-HLL")
+        if self._continuous_wet_dry and options.get("flux_precision", "fp64") != "fp64":
+            raise ValueError("Continuous Hancock wetting requires FP64 face arithmetic")
         super().__init__(limiter=limiter, **options)
         if structures:
             from floodwarp.hancock_structures import HancockStructures

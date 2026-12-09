@@ -896,7 +896,7 @@ def faces(
         l = cut_trace(q[a], inverse[a], s[a], wp.float64(1.0), rise, axis, dry, continuous)
         r = cut_trace(q[b], inverse[b], s[b], wp.float64(-1.0), -rise, axis, dry, continuous)
         result = wp.vec4d(zero)
-        if mixed_flux != 0 and (continuous == 0 or wp.min(l[0],r[0]) > dry):
+        if mixed_flux != 0:
             result = primitive_contact32(l, r, g, dry)
         else:
             result = primitive_contact(l, r, g, dry, flux_mode, continuous)

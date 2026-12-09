@@ -67,6 +67,11 @@ def test_lake_at_rest_across_shoreline_with_positive_films(device):
     solver = make_surface(bed=bed, depth=depth, device=device)
     receipt = solver.run_device_loop(duration=.2)
     assert receipt["steps"] > 1
+    if device.startswith("cuda"):
+        with wp.ScopedDevice(device=device):
+            if wp.is_conditional_graph_supported():
+                assert receipt["graph_capture_seconds"] > 0.
+                assert solver.last_cuda_graph
     np.testing.assert_allclose(solver.get_water_depth(), depth, atol=4e-17, rtol=0.)
     np.testing.assert_allclose(solver.get_conservative_state()[..., 1:], 0., atol=4e-17)
 
