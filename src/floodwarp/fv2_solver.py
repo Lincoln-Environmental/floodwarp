@@ -298,14 +298,15 @@ class FV2Solver(FullSWESolver):
             if stage and type(self)._stage_forcing is not FV2Solver._stage_forcing:
                 # A manufactured residual may change depth after the Euler kernel.
                 self._launch_grid(k.inverse_depth, n, [q, self._inverse, self.dry_depth], layout=0)
-            if self._shock_flags.size:
+            constant_traces = getattr(self, "spatial_order", 2) == 1
+            if self._shock_flags.size and not constant_traces:
                 self._launch_grid(
                     k.mark_compressive_stencils,
                     n,
                     [q, f["active"], self._shock_flags, self.nx, self.ny, self.dry_depth, self.gravity],
                     layout=0,
                 )
-            if self.method_name != "fv1_hancock" or not self._fuse_prediction:
+            if not constant_traces and (self.method_name != "fv1_hancock" or not self._fuse_prediction):
                 self._launch_grid(
                     k.slopes,
                     n,
@@ -352,7 +353,7 @@ class FV2Solver(FullSWESolver):
                     self.cfl,
                     self._mixed_predictor,
                 ]
-                if self._fuse_prediction:
+                if self._fuse_prediction and not constant_traces:
                     arguments.extend([self._shock_flags, f["bed"], self.nx, self.ny, self._limiter_code])
                     arguments.extend([f["types_x"], f["types_y"], int(self.free_boundary_reconstruction == "one_sided")])
                     arguments.append(int(self._continuous_wet_dry))
@@ -543,7 +544,10 @@ class HancockSolver(FV2Solver):
     integration = "unsplit_hancock_strang_drag"
 
     def __init__(self, *, limiter=DEFAULT_HANCOCK_LIMITER, cfl_policy="legacy", structures=(),
-                 wet_dry_formulation="historical", routed_contact_infiltration=False, **options):
+                 wet_dry_formulation="historical", routed_contact_infiltration=False, spatial_order=2, **options):
+        if spatial_order not in (1, 2):
+            raise ValueError("Hancock spatial order must be 1 or 2")
+        self.spatial_order = spatial_order
         if cfl_policy not in ("legacy", "directional"):
             raise ValueError("Hancock CFL policy must be legacy or directional")
         self.cfl_policy = cfl_policy
@@ -572,6 +576,8 @@ class HancockSolver(FV2Solver):
             configuration["cfl_policy"] = self.cfl_policy
         if self._continuous_wet_dry:
             configuration["wet_dry_formulation"] = "continuous"
+        if self.spatial_order != 2:
+            configuration["spatial_order"] = self.spatial_order
         if self._routed_contact_infiltration:
             configuration["routed_contact_infiltration"] = True
         return configuration

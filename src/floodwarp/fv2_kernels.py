@@ -149,6 +149,18 @@ def indices(face: int, axis: int, nx: int, ny: int):
 
 
 @wp.func
+def manning_power(h: wp.float64, mixed_manning: int):
+    power = wp.float64(0.0)
+    # This exponent range keeps both the argument and its 7/3 power normal
+    # in binary32. The bound concerns arithmetic range, independent of dry.
+    if mixed_manning != 0 and MANNING_POWER32_MIN_DEPTH <= h and h <= MANNING_POWER32_MAX_DEPTH:
+        power = wp.float64(wp.pow(wp.float32(h), wp.float32(7.0) / wp.float32(3.0)))
+    else:
+        power = wp.pow(h, wp.float64(7.0) / wp.float64(3.0))
+    return power
+
+
+@wp.func
 def drag(
     q: wp.vec3d, n: wp.float64, dt: wp.float64, g: wp.float64, dry: wp.float64,
     mixed_manning: int = 0,
@@ -158,13 +170,7 @@ def drag(
     if n == wp.float64(0.0) or (q[1] == wp.float64(0.0) and q[2] == wp.float64(0.0)):
         return q
     h = q[0]
-    power = wp.float64(0.0)
-    # This exponent range keeps both the argument and its 7/3 power normal
-    # in binary32. The bound concerns arithmetic range, independent of dry.
-    if mixed_manning != 0 and MANNING_POWER32_MIN_DEPTH <= h and h <= MANNING_POWER32_MAX_DEPTH:
-        power = wp.float64(wp.pow(wp.float32(h), wp.float32(7.0) / wp.float32(3.0)))
-    else:
-        power = wp.pow(h, wp.float64(7.0) / wp.float64(3.0))
+    power = manning_power(h, mixed_manning)
     beta = dt * g * n * n * wp.length(wp.vec2d(q[1], q[2])) / power
     return wp.vec3d(q[0], q[1] / (wp.float64(1.0) + beta), q[2] / (wp.float64(1.0) + beta))
 
@@ -1014,6 +1020,22 @@ def limit_faces(
         f[k] *= theta[donor]
 
 
+@wp.func
+def spatial_update(v: wp.vec3d, h: wp.float64, dt: wp.float64, dx: wp.float64, dy: wp.float64,
+                   g: wp.float64, slope_x: wp.float64, slope_y: wp.float64,
+                   west: wp.vec3d, east: wp.vec3d, south: wp.vec3d, north: wp.vec3d,
+                   pw: wp.float64, pe: wp.float64, ps: wp.float64, pn: wp.float64):
+    """One conservative spatial update, including the two hydrostatic pressure corrections."""
+    west[1] -= pw
+    east[1] -= pe
+    south[2] -= ps
+    north[2] -= pn
+    v += (dt / dx) * (west - east) + (dt / dy) * (south - north)
+    v[1] -= dt / dx * g * h * slope_x
+    v[2] -= dt / dy * g * h * slope_y
+    return v
+
+
 @scheduled_kernel
 def euler(
     q: wp.array(dtype=wp.vec3d),
@@ -1051,17 +1073,9 @@ def euler(
     h = source_state[k][0]
     dt = ctrl[2]
     v = q[k]
-    west = fx[w]
-    east = fx[w + 1]
-    south = fy[k]
-    north = fy[k + nx]
-    west[1] -= px[w][1]
-    east[1] -= px[w + 1][0]
-    south[2] -= py[k][1]
-    north[2] -= py[k + nx][0]
-    v += (dt / dx) * (west - east) + (dt / dy) * (south - north)
-    v[1] -= dt / dx * g * h * sx[k][0]
-    v[2] -= dt / dy * g * h * sy[k][0]
+    v = spatial_update(v, h, dt, dx, dy, g, sx[k][0], sy[k][0],
+                       fx[w], fx[w + 1], fy[k], fy[k + nx],
+                       px[w][1], px[w + 1][0], py[k][1], py[k + nx][0])
     if v[0] < wp.float64(0.0) or not wp.isfinite(v):
         wp.atomic_add(ctrl, 7, wp.float64(1.0))
     if v[0] <= dry:
