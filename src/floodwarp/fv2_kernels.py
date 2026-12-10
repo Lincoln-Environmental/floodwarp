@@ -291,6 +291,10 @@ def split_sources(
         q[k] = state
         soil[k] += amounts[k][1] + change[3]
         rain_sum[k] += amounts[k][0] + change[2]
+        # Optional receipt storage keeps the actual second source stage. The
+        # first half remains unchanged for the accepted infiltration history.
+        if amounts.shape[0] > q.shape[0]:
+            amounts[k + q.shape[0]] = wp.vec2d(change[2], change[3])
         maximum[k] = wp.max(maximum[k], state[0])
 
 
