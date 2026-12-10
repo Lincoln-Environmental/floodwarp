@@ -509,10 +509,47 @@ class FV2Solver(FullSWESolver):
     def _extra_loop_statistics(self, *, control):
         return dict(rejected_cfl_trials=int(control[16]))
 
+    def _validate_transport_receipts(self):
+        super()._validate_transport_receipts()
+        if type(self)._stage_forcing is not FV2Solver._stage_forcing:
+            raise ValueError("Additional stage forcing requires explicit accepted source receipts.")
+
+    def _enable_transport_receipts(self):
+        # Preserve the two native Euler states as well as both limited fluxes.
+        # Allocations change only outside graph capture; accepted fields stay put.
+        self._graph = None
+        if self._end is self._stage:
+            self._end = wp.empty_like(self._stage)
+        if self._amounts.size != 2 * self.q.size:
+            self._amounts = wp.zeros(2 * self.q.size, dtype=wp.vec2d, device=self.device)
+        self._transport_recording = True
+        self._transport_rejected_trials = 0
+
+    def _transport_stage_receipts(self, *, start_time, duration, before, after):
+        from floodwarp.transport_receipts import AcceptedHydraulicStage, AcceptedSourceStage
+
+        depths = [state.numpy().reshape(self.ny, self.nx, 3)[..., 0]
+                  for state in (self._start, self._stage, self._end)]
+        stages = []
+        for index, fluxes in enumerate(self._flux):
+            stages.append(AcceptedHydraulicStage(
+                index=index, evaluation_time=start_time + index * duration,
+                quadrature_weight=0.5, water_depth_start=depths[index],
+                water_depth_end=depths[index + 1],
+                qx_volume=0.5 * duration * self.dy * fluxes[0].numpy()[:, 0].reshape(self.ny, self.nx + 1),
+                qy_volume=0.5 * duration * self.dx * fluxes[1].numpy()[:, 0].reshape(self.ny + 1, self.nx)))
+        amounts = self._amounts.numpy().reshape(2, self.ny, self.nx, 2)
+        sources = tuple(AcceptedSourceStage(phase, 0.5 * duration,
+                                           amounts[index, ..., 0], amounts[index, ..., 1])
+                        for index, phase in enumerate(("before_fluxes", "after_fluxes")))
+        return tuple(stages), sources
+
     def step(self, *, remaining_time=None, fixed_dt=None):
         previous = self.steps
         while self.steps == previous:
             dt = super().step(remaining_time=remaining_time, fixed_dt=fixed_dt)
+            if self._transport_recording and self.steps == previous:
+                self._transport_rejected_trials += 1
         return dt
 
 
