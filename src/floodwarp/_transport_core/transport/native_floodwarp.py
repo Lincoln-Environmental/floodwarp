@@ -41,9 +41,9 @@ class NativeFloodWarpAdvance:
 def _validate_receipt(receipt: Any) -> None:
     if getattr(receipt, "api_version", None) != FLOODWARP_RECEIPT_API:
         raise ValueError("FloodWarp accepted-water receipt API version 1 is required.")
-    if receipt.method not in ("fv1", "fv2"):
+    if receipt.method not in ("fv1", "fv2", "fv1_hancock"):
         raise ValueError(
-            "Native FloodWarp transport supports coarse FV1 and FV2 receipts."
+            "Native FloodWarp transport supports coarse FV1, FV2 and Hancock receipts."
         )
 
 
@@ -87,8 +87,9 @@ def floodwarp_receipt_interval(
     validated before removal. ``injection_concentration`` describes the remaining
     external source; linked inflow takes its shared donor concentration instead.
 
-    FV2 means the native MUSCL/SSPRK2 method, not Hancock or MUSCL/Euler. Opposing
-    stage transfers beyond the declared water tolerance are rejected;
+    FV2 means the native MUSCL/SSPRK2 method. Hancock receipts contain one
+    accepted midpoint flux evaluation with unit weight and two source
+    half-steps. Opposing stage transfers beyond the declared water tolerance are rejected;
     use ``advance_floodwarp_step`` to restore and retry a shorter native step.
     Dry-throughout cells with hidden simultaneous injection/extraction are also
     rejected by the ordinary interval contract instead of losing their chronology.
@@ -229,7 +230,7 @@ def advance_floodwarp_step(
     target time, including any change in boundary or source direction. This
     routine does not operate the coupled surface/subsurface hydraulic scheduler.
 
-    :param hydraulics: Native FloodWarp ``FullSWESolver`` or ``FV2Solver``.
+    :param hydraulics: Native ``FullSWESolver``, ``FV2Solver`` or ``HancockSolver``.
     :param transport: Initialized transient solute solver on the matching grid.
     :param remaining_time: Maximum remaining duration to the coupled target.
     :param fixed_dt: Requested native timestep cap; native CFL still applies.

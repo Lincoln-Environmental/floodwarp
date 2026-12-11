@@ -489,8 +489,8 @@ class FullSWESolver(NativeTransportAPI):
         configuration = self.numerical_configuration()
         if configuration.get("spatial_discretisation") == "experimental_static_block_fv1":
             raise ValueError("Static-block hydraulics require separate accepted transport links.")
-        if configuration["solver_method"] not in ("fv1", "fv2"):
-            raise ValueError("Water receipt API version 1 supports FV1 and FV2 only.")
+        if configuration["solver_method"] not in ("fv1", "fv2", "fv1_hancock"):
+            raise ValueError("Water receipt API version 1 supports FV1, FV2 and Hancock only.")
         if self._culverts is not None or getattr(self, "_structures", None) is not None:
             raise ValueError("Structure exchanges need separate accepted transport links.")
         if self._transport_recording:

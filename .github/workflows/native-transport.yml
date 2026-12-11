@@ -31,6 +31,8 @@ jobs:
           cd "$RUNNER_TEMP"
           python -I -m pytest --import-mode=importlib -q \
             "$GITHUB_WORKSPACE/tests/test_transport_receipts.py" \
+            "$GITHUB_WORKSPACE/tests/test_native_hancock_transport.py" \
+            "$GITHUB_WORKSPACE/tests/test_native_transport_transaction.py" \
             "$GITHUB_WORKSPACE/tests/test_native_solute.py" \
             "$GITHUB_WORKSPACE/tests/test_native_sediment.py" \
             "$GITHUB_WORKSPACE/tests/test_native_sediment_analytical.py" \

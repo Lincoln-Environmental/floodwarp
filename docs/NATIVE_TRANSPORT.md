@@ -9,13 +9,13 @@ inside the wheel. FloodWarp's existing code remains AGPL-3.0-only.
 
 ## Supported hydraulic paths
 
-The live API supports coarse Cartesian **FullSWESolver/FV1**, including dense
-and sparse execution, and **FV2Solver/MUSCL-SSPRK2**. These classes provide
-accepted-water receipt API version 1. Select FV1 or FV2 explicitly: the current
-development factory/UI default is Hancock, whose accepted-transfer contract
-has not been qualified for this API.
+The live API supports coarse Cartesian **HancockSolver/MUSCL-Hancock**, the
+development factory/UI default, **FullSWESolver/FV1**, and
+**FV2Solver/MUSCL-SSPRK2**. These classes provide accepted-water receipt API
+version 1. Hancock dense/tiled execution, FV1 dense/sparse execution and FV2
+are covered by native Warp CPU receipt and transport tests.
 
-Local inertia, traditional/enhanced SGS, Hancock, MUSCL–Euler, experimental
+Local inertia, traditional/enhanced SGS, MUSCL–Euler, experimental
 static blocks, culverts and other hydraulic structures are outside the live
 receipt contract. Unsupported inherited methods reject before advancing flow.
 No geometry, missing structural flux or temporal quadrature is guessed.
@@ -30,13 +30,13 @@ Transport does not solve the water equations. Its physical inventory is
 
 ```python
 import numpy as np
-from floodwarp import FullSWESolver
+from floodwarp.solver_factory import create_overland_solver
 
-flow = FullSWESolver(
+flow = create_overland_solver(
     nx=20, ny=4, dx=2.0, dy=2.0,
     bed_elevation=0.0, manning_n=0.03,
     active_mask=np.ones((4, 20), dtype=bool),
-    maximum_dt=0.1, device="cpu",
+    explicit_maximum_dt=0.1, device="cpu",
 )
 flow.set_water_depth(depth=0.2)
 flow.set_source_rates(rain=0.002, infil=0.001)
@@ -118,9 +118,12 @@ No decay, sorption or chemical reaction is implied by the passive-solute API.
 
 `flow.step_with_receipt()` performs an actual native step and returns an owned,
 immutable `AcceptedHydraulicStep`. The receipt carries endpoint depths, actual
-source increments and integrated face water volumes in m³. FV2 retains both
-MUSCL/SSPRK2 stage contributions with their quadrature weights. Do not substitute
-final native discharge in m²/s for these accepted integrated volumes.
+source increments and integrated face water volumes in m³. Hancock retains its
+one accepted midpoint flux evaluation with quadrature weight **1**, bracketed
+by the actual source half-steps. Its predictor reconstruction is not an
+additional water transfer. FV2 retains both MUSCL/SSPRK2 stage contributions
+with their half weights. Do not substitute final native discharge in m²/s for
+these accepted integrated volumes.
 
 Receipt API version 1 defines compatibility. The `source_revision` field records
 provenance; consumers do not require one historical Git commit. A future schema
@@ -133,28 +136,72 @@ transfer. Other errors also restore both states, then propagate. Budgets,
 accepted counters, source ledgers, particle IDs and random-walk state participate
 in the rollback. Ordinary hydraulic `step()` calls retain their original path.
 
-Each `advance_transport`, `advance_particles`, `advance_random_walk` or
-`advance_sediment` call takes **one hydraulic step**. To drive multiple consumers
-from the same flow history, acquire one receipt and convert it for each consumer:
+### One hydraulic transaction for several consumers
+
+Construct each consumer at the same native clock, then bind the selected
+consumers with `flow.create_transport_transaction(...)`. One transaction
+`advance()` takes **one hydraulic step**, distributes that same accepted
+receipt, and commits every selected consumer together. A failure in the last
+consumer also restores the earlier consumers, native water and forcing,
+sediment bed stock, random-walk counters and IDs, and committed receipt history.
 
 ```python
-from floodwarp.transport import floodwarp_receipt_interval
-from floodwarp.particles import floodwarp_particle_interval
-
-receipt = flow.step_with_receipt(fixed_dt=0.05)
-solute_packet = floodwarp_receipt_interval(
-    solute.grid, receipt, injection_concentration=2.0, dispersion=0.01,
+markers = flow.create_particle_tracker(
+    [[5.0, 3.0], [9.0, 5.0]], backend="warp", sink_policy="pass",
 )
-path_packet = floodwarp_particle_interval(markers.grid, receipt)
-solute.advance(solute_packet)
-markers.advance(path_packet)
+walk = flow.create_random_walk(
+    [[5.0, 3.0], [9.0, 5.0]], [0.25, 0.75], backend="warp", seed=2026,
+)
+sediment = flow.create_sediment_transport(
+    0.05, bed_inventory=0.2, settling_velocity=0.001, backend="warp",
+)
+transaction = flow.create_transport_transaction(
+    solute=solute, particles=markers, random_walk=walk, sediment=sediment,
+)
+accepted = transaction.advance(
+    fixed_dt=0.05,
+    solute_options={"injection_concentration": 2.0, "dispersion": 0.01},
+    random_walk_options={"dispersion": 0.01},
+    sediment_options={
+        "bed_shear_stress": 0.0,
+        "infiltration_transmission": 0.0,
+        "dispersion": 0.01,
+    },
+)
+print(accepted.receipt.method, accepted.receipt.end_time)
+print(accepted.solute.budget, accepted.random_walk.budget, accepted.sediment.budget)
 ```
 
-For this explicit multi-consumer pattern, the caller must checkpoint all states
-before acquiring the receipt and restore all of them if any consumer fails.
-Saved accepted receipts also support offline histories. Model-level rainfall
-and boundary scheduling remains with `Model` or the caller; convenience methods
-are available on `model.solver` and do not run a separate forcing scheduler.
+At least one consumer is required; omitted consumers have `None` reports.
+Each participating consumer keeps its own inventory and numerical settings.
+The transaction does not exchange mass between solute, parcels and sediment.
+The provider and consumer bindings are read-only; construct another transaction
+at a common clock to change the participants. The equivalent module factory is
+`floodwarp.transport.create_transport_transaction(flow, ...)`.
+
+`solute_options` and `random_walk_options` accept dispersion, physical inflow
+concentrations, dispersion boundaries, injection concentration and mass loading.
+Solute also accepts `observation_cells`. Sediment accepts those fields plus
+`infiltration_transmission`, `observation_cells`, and either
+`bed_shear_stress` or `manning_n` with optional `water_density`. Ordinary marker
+policies are configured at construction. Each consumer's own water-balance
+tolerances remain in force, and the strictest participating FV2 reversal check
+controls hydraulic shortening.
+
+`transaction.receipts` contains committed receipts in chronological order;
+`transaction.last_report` and `transaction.current_time` describe the latest
+commit. `checkpoint()` and `restore(saved)` provide an explicit complete
+rollback point for that transaction. Each single-consumer `advance_transport`,
+`advance_particles`, `advance_random_walk` or `advance_sediment` helper still
+takes one hydraulic step of its own.
+
+Saved accepted receipts also support offline histories through
+`floodwarp_receipt_interval`, `floodwarp_particle_interval` and
+`floodwarp_sediment_interval`. If manually advancing several consumers from
+these packets, the caller owns their collective checkpoints and restoration.
+Model-level rainfall and boundary scheduling remains with `Model` or the caller;
+convenience methods are available on `model.solver` and do not run a separate
+forcing scheduler.
 The explicit receipt path transfers arrays to the host; it is not a claim of
 end-to-end GPU-resident hydraulic/transport coupling.
 
@@ -261,7 +308,8 @@ sediment store or filter-cake model is invented.
 Hydraulic bed elevation remains fixed. There is no bedload or Exner morphology,
 bed-armouring closure, multi-grain feedback, density feedback or turbidity-current
 physics in this sediment API. Separate named instances can represent independent
-grain classes; their joint hydraulic transaction belongs to the caller.
+grain classes. The convenience transaction accepts one sediment consumer;
+coordinating additional classes remains with the caller.
 
 ## Shared surface/subsurface solute exchange
 
@@ -309,14 +357,21 @@ python examples/run_native_transport.py
 ```
 
 The explicit `__main__` parameters select Warp CPU and ten native steps.
-It uses independent hydraulic instances for solute, ordinary paths, random
-walks and sediment and prints their physical budgets. The native test suite
-checks actual FV1 dense/sparse and FV2 flow state equality with ordinary
-stepping, actual source limits, stage reversal retries, dry/rewet behavior,
-uniform translation, source/export mass accounting, failure rollback and exact
-random replay. Closed-form settling and finite-bed exhaustion run on both NumPy
-and Warp CPU. Shared core tests cover Gaussian ADE, tensor covariance,
-source/transport accounting and cross-copy schema validation.
+It uses one default Hancock hydraulic instance and one transaction for solute,
+ordinary paths, random walks and sediment. Rain and infiltration affect the
+shared water history; uniform solute concentration, clock agreement, receipt
+count and physical mass budgets are checked. Ordinary markers use
+`sink_policy="pass"` so the demonstration retains their surface paths while
+mass-carrying consumers apply their own extraction rules.
+
+The native test suite checks exact Hancock dense/tiled, FV1 dense/sparse and
+FV2 flow state equality with ordinary stepping, accepted source limits,
+midpoint/RK quadrature, stage reversal retries, dry/rewet behaviour, uniform
+translation, source/export mass accounting, shared last-consumer failure
+rollback and exact random replay. Closed-form settling and finite-bed
+exhaustion run on both NumPy and Warp CPU. Shared core tests cover Gaussian
+ADE, tensor covariance, source/transport accounting and cross-copy schema
+validation.
 
 The `native-transport.yml` workflow builds the current development wheel,
 installs only that native package and its dependencies, and runs the example

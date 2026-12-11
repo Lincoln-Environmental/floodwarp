@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from floodwarp.full_swe_solver import FullSWESolver
-from floodwarp.fv2_solver import FV2Solver, HancockSolver
+from floodwarp.fv2_solver import FV2Solver, MUSCLEulerSolver
 
 
 def _solver(*, method, execution_mode="dense", nx=3, ny=2):
@@ -107,8 +107,8 @@ def test_receipt_failure_restores_native_fields_and_histories(monkeypatch):
         np.testing.assert_array_equal(before["arrays"][name], after["arrays"][name])
 
 
-def test_receipt_scope_rejects_hancock_before_mutation():
-    solver = HancockSolver(
+def test_receipt_scope_rejects_muscl_euler_before_mutation():
+    solver = MUSCLEulerSolver(
         nx=1,
         ny=1,
         dx=1.0,
@@ -119,7 +119,7 @@ def test_receipt_scope_rejects_hancock_before_mutation():
         device="cpu",
     )
     solver.set_water_depth(depth=0.1)
-    with pytest.raises(ValueError, match="FV1 and FV2 only"):
+    with pytest.raises(ValueError, match="FV1, FV2 and Hancock only"):
         solver.step_with_receipt(fixed_dt=0.01)
     assert solver.time == 0.0
     assert solver.steps == 0

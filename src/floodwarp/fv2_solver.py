@@ -515,11 +515,13 @@ class FV2Solver(FullSWESolver):
             raise ValueError("Additional stage forcing requires explicit accepted source receipts.")
 
     def _enable_transport_receipts(self):
-        # Preserve the two native Euler states as well as both limited fluxes.
+        # Preserve the final Euler state separately from the FV2 first stage
+        # or Hancock midpoint reconstruction. Neither changes the native update.
         # Allocations change only outside graph capture; accepted fields stay put.
         self._graph = None
         if self._end is self._stage:
-            self._end = wp.empty_like(self._stage)
+            # Masked and unscheduled dry cells must have defined receipt depths.
+            self._end = wp.zeros_like(self._stage)
         if self._amounts.size != 2 * self.q.size:
             self._amounts = wp.zeros(2 * self.q.size, dtype=wp.vec2d, device=self.device)
         self._transport_recording = True
@@ -528,16 +530,27 @@ class FV2Solver(FullSWESolver):
     def _transport_stage_receipts(self, *, start_time, duration, before, after):
         from floodwarp.transport_receipts import AcceptedHydraulicStage, AcceptedSourceStage
 
+        if self.method_name == "fv1_hancock":
+            # The predictor reconstructs a midpoint state; it is not an accepted
+            # water transfer. The limited midpoint flux advances _start to _end
+            # over the full step between the two native source half-steps.
+            states = (self._start, self._end)
+            weight = 1.0
+            evaluation_fractions = (0.5,)
+        else:
+            states = (self._start, self._stage, self._end)
+            weight = 0.5
+            evaluation_fractions = (0.0, 1.0)
         depths = [state.numpy().reshape(self.ny, self.nx, 3)[..., 0]
-                  for state in (self._start, self._stage, self._end)]
+                  for state in states]
         stages = []
         for index, fluxes in enumerate(self._flux):
             stages.append(AcceptedHydraulicStage(
-                index=index, evaluation_time=start_time + index * duration,
-                quadrature_weight=0.5, water_depth_start=depths[index],
+                index=index, evaluation_time=start_time + evaluation_fractions[index] * duration,
+                quadrature_weight=weight, water_depth_start=depths[index],
                 water_depth_end=depths[index + 1],
-                qx_volume=0.5 * duration * self.dy * fluxes[0].numpy()[:, 0].reshape(self.ny, self.nx + 1),
-                qy_volume=0.5 * duration * self.dx * fluxes[1].numpy()[:, 0].reshape(self.ny + 1, self.nx)))
+                qx_volume=weight * duration * self.dy * fluxes[0].numpy()[:, 0].reshape(self.ny, self.nx + 1),
+                qy_volume=weight * duration * self.dx * fluxes[1].numpy()[:, 0].reshape(self.ny + 1, self.nx)))
         amounts = self._amounts.numpy().reshape(2, self.ny, self.nx, 2)
         sources = tuple(AcceptedSourceStage(phase, 0.5 * duration,
                                            amounts[index, ..., 0], amounts[index, ..., 1])

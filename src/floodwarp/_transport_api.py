@@ -2,11 +2,28 @@
 
 
 class NativeTransportAPI:
-    """One hydraulic step per advance call, with joint consumer rollback.
+    """Native consumers and shared accepted-water transactions.
 
     Keep native forcing scheduling at the caller or Model level. Saved receipts
-    can drive several consumers without taking another hydraulic step.
+    can drive offline consumers. Use ``create_transport_transaction`` to advance
+    several live consumers from one water step with complete joint rollback.
     """
+
+    def create_transport_transaction(
+        self, *, solute=None, particles=None, random_walk=None, sediment=None
+    ):
+        """Bind explicit consumers to one native water-step transaction.
+
+        Consumers must be initialised at this solver's current clock. Each
+        transaction advance commits every selected consumer or restores all
+        their state, including random-walk counters and sediment bed stock.
+        """
+        from floodwarp.transport import create_transport_transaction
+
+        return create_transport_transaction(
+            self, solute=solute, particles=particles,
+            random_walk=random_walk, sediment=sediment,
+        )
 
     def create_solute_transport(self, initial_concentration=0.0, **options):
         """Initialise a matching solute state at the native clock.

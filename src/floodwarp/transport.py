@@ -30,6 +30,10 @@ from floodwarp._transport_core.transport import (
     pore_velocity,
 )
 from floodwarp._transport_setup import initial_water, transport_device, transport_grid
+from floodwarp._transport_core.transactions import (
+    FloodWarpTransactionAdvance,
+    FloodWarpTransportTransaction,
+)
 
 
 def create_solute_transport(
@@ -65,11 +69,28 @@ def create_solute_transport(
     return solver
 
 
+def create_transport_transaction(
+    hydraulics, *, solute=None, particles=None, random_walk=None, sediment=None
+):
+    """Bind selected native consumers to one atomic accepted-water transaction.
+
+    Construct consumers with the native factories first. One ``advance`` call
+    then advances water once and feeds that receipt to all present consumers.
+    Every consumer, native forcing and receipt history rolls back on failure.
+    """
+    return FloodWarpTransportTransaction(
+        hydraulics, solute=solute, particles=particles,
+        random_walk=random_walk, sediment=sediment,
+    )
+
+
 __all__ = [
     "CoupledAdvanceReport",
     "CoupledTransportSolver",
     "ExchangeLinks",
     "FlowInterval",
+    "FloodWarpTransactionAdvance",
+    "FloodWarpTransportTransaction",
     "NativeFloodWarpAdvance",
     "PrecisionPolicy",
     "StructuredGrid3D",
@@ -83,6 +104,7 @@ __all__ = [
     "TransportSolver",
     "advance_floodwarp_step",
     "create_solute_transport",
+    "create_transport_transaction",
     "floodwarp_interval",
     "floodwarp_receipt_interval",
     "hydrodynamic_dispersion",

@@ -9,6 +9,8 @@ the amounts actually accepted after availability and draining limiters.
 FV2 Runge--Kutta stages are quadrature evaluations, not consecutive physical
 time intervals. They remain separate below so a consumer can detect reversals
 instead of replacing two opposing transfers with their net volume.
+Hancock has one accepted midpoint evaluation with unit quadrature weight,
+bracketed by two source half-steps. Its predictor is not a water transfer.
 """
 
 from dataclasses import dataclass
@@ -80,7 +82,7 @@ class AcceptedHydraulicStep:
     existing paths. Capture/restore remains available through the solver's
     public methods, including all cumulative hydraulic histories.
 
-    :param method: Native numerical method, currently ``fv1`` or ``fv2``.
+    :param method: Native numerical method: ``fv1``, ``fv2`` or ``fv1_hancock``.
     :param start_time: Accepted starting clock, seconds.
     :param end_time: Accepted ending clock, seconds.
     :param step_index: Accepted native step index after this update.
@@ -88,7 +90,7 @@ class AcceptedHydraulicStep:
     :param water_depth_end: Actual accepted final water depth in metres.
     :param stages: Ordered accepted flux quadrature evaluations.
     :param sources: Ordered actual native source receipts.
-    :param native_rejected_trials: Native FV2 CFL trials discarded before acceptance.
+    :param native_rejected_trials: Native FV2/Hancock CFL trials discarded before acceptance.
     :param api_version: Public receipt contract version.
     :param source_revision: Native source baseline for this receipt contract.
     """

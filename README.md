@@ -80,18 +80,26 @@ particle paths, mass-carrying random walks and finite-bed suspended sediment.
 Import `floodwarp.transport`, `floodwarp.particles`, `floodwarp.random_walk` or
 `floodwarp.sediment`; no universal solver checkout or installation is required.
 
-Live coupling currently uses explicit **FV1 or FV2 SSP-RK2** native solvers.
-Select one of these methods when creating a transport model; the development
-Hancock default does not yet expose this validated receipt contract. Actual
-limited face/source volumes drive transport, and failures restore hydraulics
-and transport together. FV1 dense/sparse execution and FV2 are tested;
-local inertia, SGS, static blocks, Hancock and structure links are outside
-this live transport API.
+Live coupling supports the development **Hancock default**, **FV1** and
+**FV2 SSP-RK2** native solvers. Actual limited face/source volumes drive
+transport. Hancock retains one full-weight midpoint flux evaluation and its
+native source half-steps; FV2 retains both RK contributions and reversal
+checks. Hancock dense/tiled, FV1 dense/sparse and FV2 paths are tested on Warp
+CPU. Local inertia, SGS, MUSCL–Euler, static blocks and structure links remain
+outside this live transport API.
+
+Use `flow.create_transport_transaction(solute=..., particles=...,
+random_walk=..., sediment=...)` to advance selected consumers from **one
+accepted hydraulic step**. Its `advance()` accepts separate options for each
+consumer and restores water, all participating consumers, source/bed ledgers,
+random state and receipt history if any part fails. The existing individual
+advance helpers each take one water step of their own.
 
 See the [native transport guide](docs/NATIVE_TRANSPORT.md) for direct solver
 methods, physical units, coupled surface/subsurface packets and supported
 numerical scope. The standalone [native example](examples/run_native_transport.py)
-exercises all four APIs using only the installed FloodWarp package.
+advances all four consumers in one default Hancock transaction using only the
+installed FloodWarp package.
 
 ## Launch the local interface
 
