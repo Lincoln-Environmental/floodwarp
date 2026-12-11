@@ -24,6 +24,18 @@ _FIELDS = {
         "z_faces",
         "active",
     ),
+    "terrain_grid3d": (
+        "nx",
+        "ny",
+        "nz",
+        "x_faces",
+        "y_faces",
+        "z_faces",
+        "active",
+        "surface_elevation",
+        "side_height",
+        "elevation_datum",
+    ),
     "flow_interval": (
         "start_time",
         "end_time",
@@ -122,10 +134,20 @@ def import_transport_grid(value: Any) -> Any:
     :param value: Local grid, compatible native grid, or explicit versioned payload.
     """
     from .mesh.structured3d import StructuredGrid3D
+    from .mesh.terrain import TerrainGrid3D
 
     if isinstance(value, StructuredGrid3D):
         return value
-    return StructuredGrid3D(**_read(value, "structured_grid3d"))
+    if isinstance(value, Mapping):
+        payload = value
+    else:
+        exporter = getattr(value, "transport_payload", None)
+        if not callable(exporter):
+            raise TypeError("Expected a native grid or an explicit transport payload.")
+        payload = exporter()
+    if isinstance(payload, Mapping) and payload.get("kind") == "terrain_grid3d":
+        return TerrainGrid3D(**_read(payload, "terrain_grid3d"))
+    return StructuredGrid3D(**_read(payload, "structured_grid3d"))
 
 
 def import_flow_interval(value: Any) -> Any:

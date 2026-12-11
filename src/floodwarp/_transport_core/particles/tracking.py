@@ -8,10 +8,16 @@ from typing import Any
 import numpy as np
 
 from ..mesh.structured3d import StructuredGrid3D
+from ..mesh.terrain import TerrainGrid3D
 from ..transport.flow import FlowInterval, PreparedFlowInterval, _PreparedFlowWindow
 from .cpu_backend import NumpyParticleBackend
 from .flow import ParticleFlowInterval, _PreparedParticleFlowInterval
-from .geometry import LayeredParticleGrid, copy_particle_grid, particle_geometry
+from .geometry import (
+    LayeredParticleGrid,
+    copy_particle_grid,
+    particle_geometry,
+    physical_to_trace,
+)
 from .model import (
     ParticleAdvanceReport,
     ParticleResult,
@@ -51,7 +57,7 @@ def _packet(
 
 
 class ParticleTracker:
-    """Passive advective markers on a physical orthogonal structured grid.
+    """Passive advective markers on structured, layered or mapped terrain grids.
 
     Paths solve the packet's reconstructed constant face discharges and affine
     physical water volume exactly within each cell. They do not reconstruct an
@@ -63,6 +69,8 @@ class ParticleTracker:
     or inward reversal. ``stop`` terminates at distributed extraction forward
     and injection backward; ``pass`` ignores such capture. Neither policy
     estimates captured mass fractions. Evaporation alone is not a solute sink.
+    Terrain uses logical face traversal and a continuous terrain shear for
+    physical release/output coordinates relative to the grid's elevation datum.
 
     :param grid: Physical Cartesian or layer-following geometry, copied on construction.
     :param backend: NumPy reference or Warp implementation.
@@ -202,7 +210,7 @@ class ParticleTracker:
                 "Particle weights must be finite positive values of shape (n,)."
             )
         state = {
-            "positions": points,
+            "positions": physical_to_trace(self.grid, points, cells),
             "cells": cells,
             "status": np.full(count, int(ParticleStatus.ACTIVE), dtype=np.int32),
             "times": np.full(count, clock, dtype=np.float64),
@@ -226,6 +234,8 @@ class ParticleTracker:
         self._geometry_reference = None
 
     def _release_cells(self, points, cell_indices):
+        physical = points
+        points = physical_to_trace(self.grid, points)
         if cell_indices is not None:
             cells = np.asarray(cell_indices)
             if (
@@ -238,6 +248,7 @@ class ParticleTracker:
                     "cell_indices must contain one valid integer cell ID per particle."
                 )
             cells = cells.astype(np.int32)
+            points = physical_to_trace(self.grid, physical, cells)
             if np.any(points < self._lower[cells]) or np.any(
                 points > self._lower[cells] + self._width[cells]
             ):
@@ -302,6 +313,8 @@ class ParticleTracker:
                 if isinstance(self.grid, LayeredParticleGrid)
                 else ("z_faces",)
             )
+            if isinstance(self.grid, TerrainGrid3D):
+                names += ("surface_elevation", "side_height", "elevation_datum")
             for name in names:
                 if not np.array_equal(
                     getattr(source_grid, name), getattr(self.grid, name)
@@ -407,7 +420,10 @@ class ParticleTracker:
             raise RuntimeError(
                 "Release particles with reset() before requesting state."
             )
-        return ParticleSnapshot(time=self.time, **self._backend.snapshot())
+        state = self._backend.snapshot()
+        if isinstance(self.grid, TerrainGrid3D):
+            state["positions"] = self.grid.logical_to_physical(state["positions"])
+        return ParticleSnapshot(time=self.time, **state)
 
     def checkpoint(self) -> dict[str, Any]:
         """Copy all accepted state for restoration on this same tracker instance."""
@@ -631,6 +647,10 @@ class ParticleTracker:
             )
         elif isinstance(self.grid, LayeredParticleGrid):
             reconstruction += "; layer-following cell coordinates"
+        elif isinstance(self.grid, TerrainGrid3D):
+            reconstruction += (
+                "; logical traversal with continuous terrain-coordinate mapping"
+            )
         return ParticleResult(
             times=readonly(
                 np.array([snapshot.time for snapshot in snapshots], dtype=np.float64)

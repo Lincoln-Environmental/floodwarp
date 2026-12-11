@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from ..mesh.structured3d import StructuredGrid3D, _axis_faces
+from ..mesh.terrain import TerrainGrid3D
 from .model import readonly
 
 
@@ -57,6 +58,10 @@ class ParticleCellGeometry:
 
         :param grid: Structured or layered particle grid owning these cells.
         """
+        if isinstance(grid, TerrainGrid3D):
+            raise ValueError(
+                "Terrain water content changes capacity, not the fixed soil-cell geometry."
+            )
         bottom = _cell_field(self.cell_bottom, grid.shape, "cell_bottom")
         top = _cell_field(self.cell_top, grid.shape, "cell_top")
         if np.any((top < bottom) & grid.active):
@@ -189,6 +194,19 @@ class LayeredParticleGrid:
 
 def copy_particle_grid(grid):
     """Copy supported geometry without sharing mutable caller arrays."""
+    if isinstance(grid, TerrainGrid3D):
+        return TerrainGrid3D(
+            grid.nx,
+            grid.ny,
+            grid.nz,
+            x_faces=grid.x_faces,
+            y_faces=grid.y_faces,
+            z_faces=grid.z_faces,
+            active=grid.active,
+            surface_elevation=grid.surface_elevation,
+            side_height=grid.side_height,
+            elevation_datum=grid.elevation_datum,
+        )
     if isinstance(grid, LayeredParticleGrid):
         return LayeredParticleGrid(
             grid.nx,
@@ -217,6 +235,60 @@ def copy_particle_grid(grid):
     for name in ("x_faces", "y_faces", "z_faces", "active"):
         getattr(copied, name).flags.writeable = False
     return copied
+
+
+def physical_to_trace(grid, points, cells=None):
+    """Convert terrain releases to owned logical coordinates, preserving faces.
+
+    Small boundary clipping and internal depth-face snapping restore a face
+    lost to roundoff when adding and then subtracting the terrain elevation.
+    A physical release outside the representable closed domain is rejected.
+
+    :param grid: Owned particle grid.
+    :param points: Physical relative-datum positions, shape (n,3).
+    :param cells: Optional validated explicit cell IDs for face ownership.
+    """
+    if not isinstance(grid, TerrainGrid3D):
+        return np.asarray(points, dtype=np.float64).copy()
+    values = np.asarray(points, dtype=np.float64)
+    result = grid.physical_to_logical(values)
+    if cells is None:
+        lower = np.array([grid.x_faces[0], grid.y_faces[0], grid.z_faces[0]])
+        upper = np.array([grid.x_faces[-1], grid.y_faces[-1], grid.z_faces[-1]])
+    else:
+        cell_lower, cell_width, _ = particle_geometry(grid)
+        lower = cell_lower[cells]
+        upper = lower + cell_width[cells]
+    scale = np.maximum(1.0, np.maximum(np.abs(values), np.abs(result)))
+    scale = np.maximum(scale, np.maximum(np.abs(lower), np.abs(upper)))
+    tolerance = 128.0 * np.finfo(float).eps * scale
+    if np.any(result < lower - tolerance) or np.any(result > upper + tolerance):
+        raise ValueError(
+            "Terrain release position lies outside its logical cell bounds."
+        )
+    result = np.minimum(np.maximum(result, lower), upper)
+    if cells is None:
+        # Subtracting the terrain height can move an exactly mapped internal
+        # depth face by one ulp. Restore that face before searchsorted assigns
+        # the documented higher-coordinate owner. x/y are unchanged by the
+        # shear, and explicit ownership follows the chosen cell bounds above.
+        faces = grid.z_faces
+        indices = np.searchsorted(faces, result[:, 2], side="left")
+        below = faces[np.maximum(indices - 1, 0)]
+        above = faces[np.minimum(indices, len(faces) - 1)]
+        nearest = np.where(
+            np.abs(result[:, 2] - below) <= np.abs(result[:, 2] - above),
+            below,
+            above,
+        )
+        face_scale = np.maximum(
+            1.0, np.maximum(np.abs(values[:, 2]), np.abs(result[:, 2]))
+        )
+        on_face = np.abs(result[:, 2] - nearest) <= (
+            4.0 * np.finfo(float).eps * face_scale
+        )
+        result[on_face, 2] = nearest[on_face]
+    return result
 
 
 def particle_geometry(grid):

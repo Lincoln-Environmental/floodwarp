@@ -6,7 +6,7 @@ hydraulics and solute in one rollback transaction.
 """
 
 from floodwarp._transport_core.backend import PrecisionPolicy
-from floodwarp._transport_core.mesh import StructuredGrid3D
+from floodwarp._transport_core.mesh import StructuredGrid3D, TerrainGrid3D
 from floodwarp._transport_core.transport import (
     CoupledAdvanceReport,
     CoupledTransportSolver,
@@ -73,6 +73,7 @@ __all__ = [
     "NativeFloodWarpAdvance",
     "PrecisionPolicy",
     "StructuredGrid3D",
+    "TerrainGrid3D",
     "TransientAdvanceReport",
     "TransientTransportResult",
     "TransientTransportSolver",

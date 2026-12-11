@@ -71,6 +71,9 @@ class TransportProblem:
     signs. Concentration is mass per water volume; cell storage is ``W * c``.
     Dispersive flux uses ``K = (W / cell_volume) * D``. Full symmetric tensors
     retain cross terms; their centred discretisation is not universally monotone.
+    On a native terrain grid, ``D`` is a physical Cartesian tensor and the
+    dispersion operator uses native face centres and integrated area normals.
+    Accepted water discharges and logical advective reconstruction are unchanged.
 
     Boundary concentration mappings use xmin/xmax/ymin/ymax/zmin/zmax keys.
     Side-shaped arrays use the remaining grid axes in z, y, x order. Advective
@@ -82,7 +85,7 @@ class TransportProblem:
     or boundary data change. Changing storage and dry cells require the transient
     transport solver; the legacy solver accepts fixed, positive storage only.
 
-    :param grid: Three-dimensional orthogonal grid, coordinates in metres.
+    :param grid: Three-dimensional orthogonal or native terrain grid, in metres.
     :param water_volume: Stage water volumes in m3, positive unless allow_dry is true.
     :param qx: Signed x-face water discharge, shape ``(nz, ny, nx+1)``, m3/s.
     :param qy: Signed y-face water discharge, shape ``(nz, ny+1, nx)``, m3/s.
@@ -448,6 +451,20 @@ class TransportProblem:
     def _prepare_dispersion(
         self, conductivity: np.ndarray, boundary_data: dict[str, np.ndarray]
     ) -> None:
+        from ..mesh.terrain import TerrainGrid3D
+
+        if isinstance(self.grid, TerrainGrid3D) and np.any(
+            self.grid.side_height[np.any(self.grid.active, axis=0)] != 0.0
+        ):
+            from .terrain_dispersion import prepare_terrain_dispersion
+
+            (
+                self.dispersion_indptr,
+                self.dispersion_indices,
+                self.dispersion_data,
+                self.dispersion_offset,
+            ) = prepare_terrain_dispersion(self, conductivity)
+            return
         has_cross = any(
             np.any(conductivity[:, first, second] != 0.0)
             for first, second in ((0, 1), (0, 2), (1, 2))

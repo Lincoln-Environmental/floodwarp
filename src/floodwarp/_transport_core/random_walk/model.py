@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from enum import IntEnum
-import json
 from pathlib import Path
 
 import numpy as np
@@ -72,6 +72,7 @@ class RandomWalkSnapshot:
     positions contains physical xyz metres, including frozen exported points.
     logical_positions retains the fixed tracing coordinates and therefore the
     fractional height of dry parcels. Layered grids use unit logical layers;
+    terrain uses upward logical depth and physical z relative to its datum;
     ordinary structured grids retain their original coordinate axes.
     """
 

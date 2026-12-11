@@ -286,6 +286,13 @@ flow and link payloads through `transport_payload()` and
 so either native package can own the joint solute solve without sharing Python
 class identity or depending on a universal package.
 
+The explicit `terrain_grid3d` payload preserves RichardsWarp's default terrain
+slab, including its relative elevations, native face moments and elevation
+datum. The joint Eulerian solve evaluates physical dispersion on those faces;
+accepted shared water volumes are never multiplied by another slope factor.
+This extension requires the corresponding RichardsWarp terrain receipt API 2.
+FloodWarp's own surface grid and hydraulic methods retain their existing paths.
+
 Accepted hydraulic coupling, interval scheduling and restoration of both water
 models remain the caller's responsibility. All domains must describe the same
 chronological interval, and gross-volume receipts must expose hidden reversals.

@@ -31,6 +31,7 @@ from typing import Any
 import numpy as np
 
 from ..mesh.structured3d import StructuredGrid3D
+from ..mesh.terrain import TerrainGrid3D
 from .flow import FlowInterval
 from .model import _dispersion_tensor, _field
 
@@ -316,14 +317,15 @@ def richardswarp_interval(
     water_balance_atol: float = 1.0e-12,
     water_balance_rtol: float = 1.0e-10,
 ) -> FlowInterval:
-    """Convert dense orthogonal RichardsWarp water data into physical ordering.
+    """Convert dense logical RichardsWarp water data into ascending ordering.
 
     Supply retention theta, not the hydraulic storage-potential diagnostic.
     Specific storage must be zero in this first mobile-water bridge. All face
     inputs are actual accepted integrated m3, including BDF2 history if that
     native time scheme was used. Final rates multiplied by the requested duration
-    are not an equivalent substitute. Terrain/compact/exception grids and live
-    surface exchange require a different geometry/transaction adapter.
+    are not an equivalent substitute. Native terrain requires an explicit
+    TerrainGrid3D with the actual physical face moments. Compact/exception
+    topology and live surface exchange require their native transaction adapter.
 
     With native_top_down, all cell and x/y face arrays are reversed in k; z-face
     arrays are reversed and negated because native positive z goes downward.
@@ -332,7 +334,7 @@ def richardswarp_interval(
     Boundary concentration mappings are always supplied in the TARGET physical
     orientation (xmin/xmax/ymin/ymax/zmin/zmax), including their layer ordering.
 
-    :param grid: Dense physical orthogonal target grid with increasing z faces.
+    :param grid: Orthogonal or explicit terrain target grid with increasing logical z faces.
     :param start_time: Accepted interval start, seconds.
     :param end_time: Accepted interval end, seconds.
     :param theta_start: Initial aqueous volumetric water content in native cell order.
@@ -352,14 +354,21 @@ def richardswarp_interval(
     :param inflow_concentrations: Advective data on target physical sides.
     :param dispersion_boundaries: Independent dispersive data on target physical sides.
     :param absolute_face_volumes: Optional native x/y/z absolute interval water volumes.
-    :param grid_geometry: Must be 'orthogonal'; terrain and compact topology are unsupported.
+    :param grid_geometry: 'orthogonal', or 'terrain' for an explicit TerrainGrid3D.
     :param label: Optional diagnostic name.
     :param water_balance_atol: Permitted absolute water-balance rate defect, m3/s.
     :param water_balance_rtol: Relative water-balance rate tolerance.
     """
     _grid(grid)
-    if grid_geometry != "orthogonal":
-        raise ValueError("Only dense orthogonal RichardsWarp arrays are supported.")
+    if grid_geometry == "terrain":
+        if not isinstance(grid, TerrainGrid3D):
+            raise ValueError(
+                "Terrain RichardsWarp arrays require an explicit TerrainGrid3D."
+            )
+    elif grid_geometry != "orthogonal" or isinstance(grid, TerrainGrid3D):
+        raise ValueError(
+            "grid_geometry must match the orthogonal or terrain transport grid."
+        )
     if not isinstance(native_top_down, (bool, np.bool_)):
         raise TypeError("native_top_down must be boolean.")
     storage = _dense_field(specific_storage, grid.shape, "specific_storage")

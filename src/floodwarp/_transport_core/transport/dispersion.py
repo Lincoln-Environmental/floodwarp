@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 
 from ..mesh.structured3d import StructuredGrid3D
+from ..mesh.terrain import TerrainGrid3D
 
 
 def _nonnegative_array(values: Any, shape: tuple[int, ...], name: str) -> np.ndarray:
@@ -76,7 +77,7 @@ def pore_velocity(
     This helper is for constructing dispersion tensors. Advective transport
     continues to use the original shared face discharges.
 
-    :param grid: Three-dimensional orthogonal grid with physical coordinates.
+    :param grid: Orthogonal or native terrain grid. Output velocity is Cartesian.
     :param water_volume: Fixed cell water volumes, m3; positive in active cells.
     :param qx: Face discharges in increasing x, shape ``(nz, ny, nx + 1)``, m3/s.
     :param qy: Face discharges in increasing y, shape ``(nz, ny + 1, nx)``, m3/s.
@@ -113,4 +114,6 @@ def pore_velocity(
     for axis in range(3):
         np.divide(result[..., axis], water, out=result[..., axis], where=grid.active)
     result[~grid.active] = 0.0
+    if isinstance(grid, TerrainGrid3D):
+        result = grid.physical_velocity(result)
     return result

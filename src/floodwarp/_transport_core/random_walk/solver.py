@@ -8,10 +8,12 @@ from dataclasses import replace
 import numpy as np
 
 from ..mesh.structured3d import StructuredGrid3D
+from ..mesh.terrain import TerrainGrid3D
 from ..particles.geometry import (
     LayeredParticleGrid,
     ParticleCellGeometry,
     particle_geometry,
+    physical_to_trace,
 )
 from ..particles.tracking import ParticleTracker
 from ..transport.flow import FlowInterval
@@ -52,7 +54,16 @@ class RandomWalkTransportSolver:
     aqueous concentration in expectation even at discontinuous soil layers.
     Dynamics have finite-step error; timestep refinement remains necessary.
 
-    :param grid: Physical structured or layer-following particle geometry, copied on construction.
+    Terrain releases and snapshots use physical Cartesian coordinates relative
+    to the grid's elevation datum. Internal paths use upward logical depth.
+    Physical dispersion is transformed by the full inverse native cell tangent
+    shear, whose determinant is one. The resulting cellwise metric is exact on
+    affine terrain with complete native support; the continuous position map
+    and frozen cell tangents require spatial convergence on varying terrain.
+    All nonzero tensors must still share a logical diffusion rank and subspace.
+    Unsaturated water content changes capacity without moving soil-cell bounds.
+
+    :param grid: Structured, terrain or layer-following geometry, copied on construction.
     :param backend: ``numpy`` or ``warp``.
     :param device: Warp device; NumPy requires ``cpu``.
     :param maximum_time_step: Positive finite upper stochastic timestep, seconds.
@@ -193,6 +204,10 @@ class RandomWalkTransportSolver:
         return cells
 
     def _mapping(self, geometry):
+        if isinstance(self.grid, TerrainGrid3D) and geometry is not None:
+            raise ValueError(
+                "Terrain water content changes capacity, not the fixed soil-cell geometry."
+            )
         if geometry is None:
             return self._geometry._lower.copy(), self._geometry._width.copy()
         if not isinstance(geometry, ParticleCellGeometry):
@@ -200,6 +215,8 @@ class RandomWalkTransportSolver:
         return geometry.prepare(self.grid)
 
     def _to_logical(self, points, cells, lower, width):
+        if isinstance(self.grid, TerrainGrid3D):
+            return physical_to_trace(self.grid, points, cells)
         if np.any(points < lower[cells]) or np.any(
             points > lower[cells] + width[cells]
         ):
@@ -217,6 +234,8 @@ class RandomWalkTransportSolver:
         return self._logical_lower[cells] + self._logical_width[cells] * fractions
 
     def _to_physical(self, points, cells, lower, width):
+        if isinstance(self.grid, TerrainGrid3D):
+            return self.grid.logical_to_physical(points)
         if np.array_equal(lower, self._logical_lower) and np.array_equal(
             width, self._logical_width
         ):
@@ -248,7 +267,11 @@ class RandomWalkTransportSolver:
                 dtype=dtype,
             )
         state.update(
-            positions=positions.copy(),
+            positions=(
+                logical_positions.copy()
+                if isinstance(self.grid, TerrainGrid3D)
+                else positions.copy()
+            ),
             logical_positions=logical_positions.copy(),
             masses=masses.copy(),
             cells=cells.copy(),
@@ -282,7 +305,7 @@ class RandomWalkTransportSolver:
         :param start_time: Finite release time, seconds.
         :param source_ids: Optional integer source labels, shape (n,).
         :param retained_mass: Additional kg per initially dry cell.
-        :param geometry: Actual saturated bounds at release; defaults to full cell bounds.
+        :param geometry: Layered saturated bounds at release; terrain always uses fixed full cells.
         :param cell_indices: Optional explicit flat cell ownership at faces or overlapping layers.
         """
         if not np.isfinite(start_time):
@@ -322,6 +345,8 @@ class RandomWalkTransportSolver:
         dry_cells = np.flatnonzero(residue > 0)
         if len(dry_cells):
             extra_points = physical_lower[dry_cells] + 0.5 * physical_width[dry_cells]
+            if isinstance(self.grid, TerrainGrid3D):
+                extra_points = self.grid.logical_to_physical(extra_points)
             points = np.concatenate((points, extra_points))
             cells = np.concatenate((cells, dry_cells.astype(np.int32)))
             amounts = np.concatenate((amounts, residue[dry_cells]))
@@ -385,7 +410,7 @@ class RandomWalkTransportSolver:
         :param particles_per_cell: Equal-weight parcels in each populated cell.
         :param start_time: Initial time, seconds.
         :param retained_mass: Additional kg per initially dry active cell.
-        :param geometry: Physical saturated bounds used for concentration seeding.
+        :param geometry: Layered saturated bounds; terrain is seeded in fixed full cells.
         """
         number = _integer(particles_per_cell, "particles_per_cell")
         water = _field(water_volume, self.grid.shape, "water_volume").reshape(-1)
@@ -408,6 +433,8 @@ class RandomWalkTransportSolver:
             masses[index] = amounts[cell] / number
             if index % number == number - 1:
                 masses[index] = amounts[cell] - (number - 1) * (amounts[cell] / number)
+        if isinstance(self.grid, TerrainGrid3D):
+            points = self.grid.logical_to_physical(points)
         self.reset(
             points,
             masses,
@@ -423,6 +450,10 @@ class RandomWalkTransportSolver:
         """Copy accepted particles and reconstruct C from mobile mass / physical W."""
         self._require_state()
         state = self._backend.snapshot()
+        if isinstance(self.grid, TerrainGrid3D):
+            state["positions"] = self.grid.logical_to_physical(
+                state["logical_positions"]
+            )
         fields = {}
         for name, status in (("mobile_mass", 0), ("retained_mass", 2)):
             selected = state["status"] == status
@@ -687,7 +718,24 @@ class RandomWalkTransportSolver:
             and np.array_equal(width, self._logical_width)
         )
         tensor = prepared.dispersion.reshape(-1, 3, 3).copy()
-        if logical_map:
+        if isinstance(self.grid, TerrainGrid3D):
+            # Native cell tangents define a piecewise-constant metric. The
+            # independent continuous map defines releases and physical outputs.
+            # This is exact for affine terrain with complete native support;
+            # varying slopes require spatial convergence. Keep the existing
+            # common logical subspace/rank gate.
+            slopes = np.broadcast_to(
+                self.grid.cell_slopes()[None, ...], self.grid.shape + (2,)
+            ).reshape(-1, 2)
+            inverse_shear = np.broadcast_to(np.eye(3), (self.grid.size, 3, 3)).copy()
+            inverse_shear[:, 2, :2] = -slopes
+            with np.errstate(over="ignore", invalid="ignore"):
+                tensor = inverse_shear @ tensor @ np.swapaxes(inverse_shear, 1, 2)
+            if np.any(~np.isfinite(tensor)):
+                raise ValueError(
+                    "Terrain logical dispersion is not representable in FP64."
+                )
+        elif logical_map:
             scale = np.ones((self.grid.size, 3), dtype=np.float64)
             np.divide(
                 self._logical_width[:, 2],
