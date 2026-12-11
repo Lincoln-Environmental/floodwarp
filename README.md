@@ -73,6 +73,26 @@ executable is required. See [development guidance](docs/DEVELOPMENT.md).
 
 The opt-in research solver `solver_method='fv2'` uses MUSCL reconstruction and SSP-RK2 with contact-HLL. Its analytical tests, GPU costs and Orton Bradley storm comparisons are documented in the [FV2 investigation](validation/fv2_review/REPORT.md).
 
+## Native transport on dev
+
+The development package owns conservative transient solute transport, ordinary
+particle paths, mass-carrying random walks and finite-bed suspended sediment.
+Import `floodwarp.transport`, `floodwarp.particles`, `floodwarp.random_walk` or
+`floodwarp.sediment`; no universal solver checkout or installation is required.
+
+Live coupling currently uses explicit **FV1 or FV2 SSP-RK2** native solvers.
+Select one of these methods when creating a transport model; the development
+Hancock default does not yet expose this validated receipt contract. Actual
+limited face/source volumes drive transport, and failures restore hydraulics
+and transport together. FV1 dense/sparse execution and FV2 are tested;
+local inertia, SGS, static blocks, Hancock and structure links are outside
+this live transport API.
+
+See the [native transport guide](docs/NATIVE_TRANSPORT.md) for direct solver
+methods, physical units, coupled surface/subsurface packets and supported
+numerical scope. The standalone [native example](examples/run_native_transport.py)
+exercises all four APIs using only the installed FloodWarp package.
+
 ## Launch the local interface
 
 ```bash

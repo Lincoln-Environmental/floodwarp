@@ -120,3 +120,21 @@ and analytical solution literature. The investigation reuses FloodWarp's
 contact-HLL flux and existing verification inputs. The Orton Bradley elevation
 outputs retain the attribution and data licence in
 [the Orton Bradley data notice](examples/orton_bradley/DATA_LICENSE.md).
+
+
+## Native transport and particle components
+
+The native conservative transport, ordinary particles, random walks and
+suspended-sediment implementation lives in `src/floodwarp/_transport_core/`.
+It is adapted from the owner's universal transport development repository at
+`f24af278a8cb1e77d95db9c2ccedc9e9a6564b65`; that repository is not a runtime or
+build dependency. See the packaged `_transport_core/PROVENANCE.md` and
+`_transport_core/licenses/` for retained authorship and component grants.
+
+FloodWarp's existing source remains **AGPL-3.0-only**. Adapted Warp operator
+components retain their FloodWarp AGPL-3.0-only provenance; adapted FGMRES
+components retain their DarcyWarp AGPL-3.0-or-later grant. Their licence texts
+are included in wheels and source distributions. Receipt recording uses the
+native accepted FV1/FV2 source and face transfers without changing their
+physical update. Native receipt compatibility follows API version 1, while
+source revisions remain provenance metadata.

@@ -1,0 +1,319 @@
+# Native solute, particles and sediment
+
+FloodWarp owns and ships its solute, particle and suspended-sediment solvers.
+They are imported from `floodwarp.transport`, `floodwarp.particles`,
+`floodwarp.random_walk` and `floodwarp.sediment`. Installing the native package
+installs the implementation; a universal solver checkout, package or path is
+not needed. Its adapted-source notices and component licence texts are shipped
+inside the wheel. FloodWarp's existing code remains AGPL-3.0-only.
+
+## Supported hydraulic paths
+
+The live API supports coarse Cartesian **FullSWESolver/FV1**, including dense
+and sparse execution, and **FV2Solver/MUSCL-SSPRK2**. These classes provide
+accepted-water receipt API version 1. Select FV1 or FV2 explicitly: the current
+development factory/UI default is Hancock, whose accepted-transfer contract
+has not been qualified for this API.
+
+Local inertia, traditional/enhanced SGS, Hancock, MUSCL–Euler, experimental
+static blocks, culverts and other hydraulic structures are outside the live
+receipt contract. Unsupported inherited methods reject before advancing flow.
+No geometry, missing structural flux or temporal quadrature is guessed.
+
+The hydrodynamic equations, boundary conditions, wet/dry rules, accepted time
+step and native stability controls remain those of the chosen water solver.
+Transport does not solve the water equations. Its physical inventory is
+`mass = concentration * water_volume`, with native water volume equal to
+`depth * dx * dy`. Solute conservation remains distinct from hydraulic storage.
+
+## A live transient solute calculation
+
+```python
+import numpy as np
+from floodwarp import FullSWESolver
+
+flow = FullSWESolver(
+    nx=20, ny=4, dx=2.0, dy=2.0,
+    bed_elevation=0.0, manning_n=0.03,
+    active_mask=np.ones((4, 20), dtype=bool),
+    maximum_dt=0.1, device="cpu",
+)
+flow.set_water_depth(depth=0.2)
+flow.set_source_rates(rain=0.002, infil=0.001)
+
+solute = flow.create_solute_transport(
+    initial_concentration=2.0,
+    backend="warp",
+    method="ssprk2",
+    advection="muscl",
+)
+while flow.time < 1.0:
+    accepted = flow.advance_transport(
+        solute,
+        remaining_time=1.0 - flow.time,
+        injection_concentration=2.0,
+        dispersion=0.01,
+    )
+
+print(solute.snapshot()["concentration"])
+print(accepted.transport.budget)
+```
+
+The constructor derives the active mask, horizontal grid, actual initial water
+volume and current clock directly from the native solver. Set the initial flow
+state before constructing transport. `backend="numpy"` uses the reference
+transport implementation on CPU; `backend="warp"` defaults to the native
+hydraulic device. Explicit `device=` overrides remain available.
+
+Native source rates are water rates. `injection_concentration` supplies the
+concentration of water actually added during the accepted step, including rain.
+`mass_loading_rate` is additional nonnegative solute mass per cell per second.
+Infiltration removes local concentration using the **actual availability-limited
+water extraction**, which can be less than the requested infiltration.
+Advective inflow requires explicit concentrations on the physical sides that
+receive water, for example `inflow_concentrations={"xmin": 1.0}`.
+`dispersion_boundaries` is a separate diffusive concentration boundary mapping.
+
+### Numerical and physical conventions
+
+Arrays use `(nz, ny, nx)`, with increasing x east and increasing y north. The
+native factories use local horizontal coordinates starting at `(0, 0)`; convert
+map coordinates to this origin before releasing particles. Surface grids have
+one layer and a bookkeeping z interval `[0, 1]`. This z interval is
+not water depth and never supplies physical water inventory. Array factories
+accept surface or three-dimensional fields where documented by each API.
+
+Transport supports explicit SSP-RK2 with MUSCL or upwind advection and implicit
+backward Euler, with conservative source, sink and dry-event accounting.
+The default is SSP-RK2/MUSCL. NumPy and Warp implementations share the physical
+operator and acceptance tolerances; the implicit Warp path uses native FGMRES.
+
+For live surface receipts, scalar dispersion `D` means `diag(D, D, 0)` in m²/s.
+Explicit diagonal coefficients and full symmetric horizontal tensors preserve
+the x–y cross term. Set every vertical component to zero, for example:
+
+```python
+dispersion = np.array([
+    [0.02, 0.005, 0.0],
+    [0.005, 0.01, 0.0],
+    [0.0, 0.0, 0.0],
+])
+```
+
+Explicit nonzero vertical components reject rather than introducing vertical
+surface motion. A constant `(3, 3)` array denotes a tensor; use full
+`(1, ny, nx)` shape for an isotropic cell field when its two-dimensional shape
+would be ambiguous. The generic `TransportProblem` API also supports genuine
+three-dimensional grids and full three-dimensional tensors.
+
+Pure water removal concentrates solute. Drying retains non-extracted solute
+as residue; subsequent wetting can redissolve that residue. Hydraulic dry-depth
+thresholds do not delete physical water or mass from the transport inventory.
+Complete extraction can export the remaining dissolved mass. Hidden
+dry-throughout injection/extraction cannot be represented by a single affine
+water interval and is rejected; provide chronological resolved water intervals.
+No decay, sorption or chemical reaction is implied by the passive-solute API.
+
+## Accepted receipts and rollback
+
+`flow.step_with_receipt()` performs an actual native step and returns an owned,
+immutable `AcceptedHydraulicStep`. The receipt carries endpoint depths, actual
+source increments and integrated face water volumes in m³. FV2 retains both
+MUSCL/SSPRK2 stage contributions with their quadrature weights. Do not substitute
+final native discharge in m²/s for these accepted integrated volumes.
+
+Receipt API version 1 defines compatibility. The `source_revision` field records
+provenance; consumers do not require one historical Git commit. A future schema
+version must be handled explicitly.
+
+When opposing FV2 stage fluxes would hide a within-step direction reversal,
+the live helpers restore the entire hydraulic and transport states and retry
+a shorter native step. A reversal is never silently cancelled into one net
+transfer. Other errors also restore both states, then propagate. Budgets,
+accepted counters, source ledgers, particle IDs and random-walk state participate
+in the rollback. Ordinary hydraulic `step()` calls retain their original path.
+
+Each `advance_transport`, `advance_particles`, `advance_random_walk` or
+`advance_sediment` call takes **one hydraulic step**. To drive multiple consumers
+from the same flow history, acquire one receipt and convert it for each consumer:
+
+```python
+from floodwarp.transport import floodwarp_receipt_interval
+from floodwarp.particles import floodwarp_particle_interval
+
+receipt = flow.step_with_receipt(fixed_dt=0.05)
+solute_packet = floodwarp_receipt_interval(
+    solute.grid, receipt, injection_concentration=2.0, dispersion=0.01,
+)
+path_packet = floodwarp_particle_interval(markers.grid, receipt)
+solute.advance(solute_packet)
+markers.advance(path_packet)
+```
+
+For this explicit multi-consumer pattern, the caller must checkpoint all states
+before acquiring the receipt and restore all of them if any consumer fails.
+Saved accepted receipts also support offline histories. Model-level rainfall
+and boundary scheduling remains with `Model` or the caller; convenience methods
+are available on `model.solver` and do not run a separate forcing scheduler.
+The explicit receipt path transfers arrays to the host; it is not a claim of
+end-to-end GPU-resident hydraulic/transport coupling.
+
+## Ordinary particle paths
+
+```python
+markers = flow.create_particle_tracker(
+    [[5.0, 3.0], [9.0, 5.0]],
+    backend="warp", sink_policy="stop",
+)
+accepted = flow.advance_particles(markers, fixed_dt=0.05)
+print(markers.snapshot().positions)
+```
+
+Two-column xy release coordinates receive bookkeeping z=0.5. Three-column xyz
+coordinates are also accepted. Ordinary paths use the accepted face water
+transfers and changing water volumes. They represent passive advective markers,
+without dispersion or a concentration budget. Optional `weights` are statistical
+marker weights. The default sink policy terminates markers in distributed
+extraction cells; `sink_policy="pass"` ignores that interception. Neither policy
+estimates fractional captured solute mass or a subsurface particle trajectory.
+
+Live stepping requires `direction="forward"`. Backward paths use a
+`ParticleTracker(direction="backward")` and saved chronological receipts in
+reverse order; the live hydraulic solver is never integrated backward. Markers
+also carry status, cell ownership, source identifiers, release times and face
+crossing counts.
+
+## Mass-carrying random walks
+
+```python
+walk = flow.create_random_walk(
+    [[5.0, 3.0], [9.0, 5.0]], [0.25, 0.75],
+    backend="warp", seed=2026, particles_per_source=16,
+)
+accepted = flow.advance_random_walk(
+    walk, fixed_dt=0.05, dispersion=0.01,
+    injection_concentration=0.1,
+)
+print(accepted.transport.budget)
+```
+
+These are forward solute parcels with explicit masses, source births,
+infiltration extraction, boundary export and dry-cell residue. Concentration is
+reconstructed from mobile parcel mass divided by physical cell water volume.
+Reflection and absorption are explicit diffusion-boundary choices. The
+counter-based seeded sequence and particle identifiers are restored on failure,
+so retrying the same accepted history is reproducible on the same backend.
+Statistical sampling error remains distinct from exact mass accounting.
+
+The live converter keeps surface scalar/tensor dispersion horizontal, leaving
+existing parcel bookkeeping z unchanged. Source parcels may have distinct
+bookkeeping z values without representing resolved vertical water structure.
+The underlying random-walk operator supports symmetric positive semidefinite
+tensor dispersion and checks unsupported coefficient/boundary combinations.
+Use a sufficient parcel count and time/space refinement for a concentration
+prediction; ordinary marker path tests do not establish random-walk convergence.
+
+For a concentration-based initial release, construct `RandomWalkTransportSolver`
+with `transport_grid(flow)` and use its `reset_concentration` method with
+`water_volume=flow.get_water_depth()[None, ...] * flow.dx * flow.dy` and
+`start_time=flow.time`.
+
+## Suspended sediment and finite bed stock
+
+```python
+sediment = flow.create_sediment_transport(
+    initial_concentration=0.05,
+    bed_inventory=0.2,
+    settling_velocity=0.001,
+    erosion_coefficient=0.0001,
+    critical_shear_stress=0.1,
+    backend="warp",
+)
+accepted = flow.advance_sediment(
+    sediment, fixed_dt=0.05,
+    manning_n=0.03,
+    infiltration_transmission=0.0,
+    dispersion=0.01,
+)
+```
+
+Concentration is kg/m³; `bed_inventory` is kg/m² of horizontal area; settling
+velocity is m/s; the erosion coefficient is kg/m²/s; critical shear is Pa.
+Settling and excess-shear erosion exchange mass conservatively with a finite
+available bed inventory. The erosion law is
+`E = M * max(tau / tau_critical - 1, 0)`, bounded by that stock. It is a cohesive
+excess-shear closure, not a universal sediment-transport law.
+
+Supply either explicit `bed_shear_stress` or explicit `manning_n`. The Manning
+option estimates shear from the arithmetic average of the native starting and
+ending public states. This is an endpoint approximation; refine hydraulic time
+steps when flow changes quickly. It is not claimed to be FV2 stage quadrature.
+
+`infiltration_transmission=0` keeps suspended particles in the surface domain
+while water infiltrates; `1` exports local suspended concentration; an
+intermediate fraction transmits that proportion. The generic packet calls the
+non-transmitting removal channel `evaporation_volume`, meaning water-only
+removal here, not physical evaporation. Retained sediment can settle, and
+complete drying deposits remaining suspended mass into the bed. Rewetting alone
+does not resuspend it: explicit erosion is required. No receiving subsurface
+sediment store or filter-cake model is invented.
+
+Hydraulic bed elevation remains fixed. There is no bedload or Exner morphology,
+bed-armouring closure, multi-grain feedback, density feedback or turbidity-current
+physics in this sediment API. Separate named instances can represent independent
+grain classes; their joint hydraulic transaction belongs to the caller.
+
+## Shared surface/subsurface solute exchange
+
+`CoupledTransportSolver` and `ExchangeLinks` implement one conservative joint
+solute system over named domains. A shared hydraulic link has one signed water
+volume and one donor concentration, producing equal and opposite mass changes.
+An infiltration link is not also counted as an external surface extraction and
+external subsurface injection.
+
+Use `floodwarp_receipt_interval(..., linked_extraction_volume=...)` to reserve
+the linked subset of actual native infiltration. It cannot exceed the accepted
+extraction. A corresponding subsurface adapter reserves the receiving injection.
+The complete native water receipt is validated before removing the subset;
+each external-only packet closes only with its joint links. Pass the actual
+signed exchange volumes once to `ExchangeLinks` and then
+`coupled.advance(packets, exchanges=[links], record_exchange=True)`.
+
+The native FloodWarp and RichardsWarp copies exchange explicit versioned grid,
+flow and link payloads through `transport_payload()` and
+`import_transport_grid`, `import_flow_interval`, `import_exchange_links`.
+`CoupledTransportSolver` normalises these payloads before physical validation,
+so either native package can own the joint solute solve without sharing Python
+class identity or depending on a universal package.
+
+Accepted hydraulic coupling, interval scheduling and restoration of both water
+models remain the caller's responsibility. All domains must describe the same
+chronological interval, and gross-volume receipts must expose hidden reversals.
+The joint solute solver checkpoints all its domains together. This API does not
+create a new surface/subsurface flow scheduler or infer exchange volumes from
+head differences.
+
+## Verification and execution
+
+Run the installed example:
+
+```bash
+python examples/run_native_transport.py
+```
+
+The explicit `__main__` parameters select Warp CPU and ten native steps.
+It uses independent hydraulic instances for solute, ordinary paths, random
+walks and sediment and prints their physical budgets. The native test suite
+checks actual FV1 dense/sparse and FV2 flow state equality with ordinary
+stepping, actual source limits, stage reversal retries, dry/rewet behavior,
+uniform translation, source/export mass accounting, failure rollback and exact
+random replay. Closed-form settling and finite-bed exhaustion run on both NumPy
+and Warp CPU. Shared core tests cover Gaussian ADE, tensor covariance,
+source/transport accounting and cross-copy schema validation.
+
+The `native-transport.yml` workflow builds the current development wheel,
+installs only that native package and its dependencies, and runs the example
+and tests outside the source checkout with isolated Python imports. Separate
+CUDA tests are conditional on actual device availability. CPU results are not
+CUDA verification or performance measurements. The repository's Python 3.14
+dependency requirements remain unchanged by this integration.

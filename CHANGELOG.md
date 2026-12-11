@@ -2,6 +2,15 @@
 
 ## 0.2.0.dev0 — development only
 
+- Integrate conservative transient solute, ordinary particles, mass-carrying
+  random walks and finite-bed suspended sediment as native FloodWarp APIs.
+  FV1 dense/sparse and FV2 accepted source/face receipts preserve native flow
+  updates and support joint rollback with shorter trials for opposing FV2
+  stage fluxes. Shared exchange packets use explicit versioned data so native
+  packages can couple without a common external solver dependency.
+  Add analytical, dry/rewet, random-replay and installed-wheel gates; see
+  [native transport](docs/NATIVE_TRANSPORT.md).
+
 - New Python and UI full-SWE models use adaptive MUSCL–Hancock, FP64 and contact-HLL. CUDA graphs activate on supported devices. Select `solver_method="fv1"` for first-order hydraulics and culverts. Historical saved UI requests, the matched Orton preset and explicit FV1/FV2 checkpoints retain their solver identity. See the [development qualification and migration notes](validation/hancock_default_review/REPORT.md).
 
 - Clarify LISFLOOD-FP's scientific influence, independent implementation and

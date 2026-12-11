@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "floodwarp"
 version = "0.2.0.dev0"
-description = "Standalone Warp hydraulic solvers: local inertia and finite-volume shallow water"
+description = "Native Warp surface hydraulics, conservative solute transport, sediment and particle tracking"
 readme = "README.md"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE", "COPYRIGHT", "THIRD_PARTY_NOTICES.md", "DISCLAIMER.md"]
@@ -32,7 +32,7 @@ Issues = "https://github.com/Lincoln-Environmental/floodwarp/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-floodwarp = ["ui_assets/*", "ui_assets/example/*", "ui_assets/viewer/*", "ui_assets/viewer/vendor/*", "_build_info.json", "solver_advisor/model.json", "solver_advisor/execution_policy.json", "solver_advisor/fidelity_evidence.json"]
+floodwarp = ["ui_assets/*", "ui_assets/example/*", "ui_assets/viewer/*", "ui_assets/viewer/vendor/*", "_build_info.json", "solver_advisor/model.json", "solver_advisor/execution_policy.json", "solver_advisor/fidelity_evidence.json", "_transport_core/PROVENANCE.md", "_transport_core/licenses/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
