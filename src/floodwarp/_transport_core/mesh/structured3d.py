@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -52,6 +52,7 @@ class StructuredGrid3D:
     y_faces: np.ndarray
     z_faces: np.ndarray
     active: np.ndarray
+    _resident_transport_geometry: dict = field(init=False, repr=False, compare=False)
 
     def __init__(
         self,
@@ -90,6 +91,7 @@ class StructuredGrid3D:
         object.__setattr__(self, "y_faces", _axis_faces(ny_i, y_faces, "y_faces"))
         object.__setattr__(self, "z_faces", _axis_faces(nz_i, z_faces, "z_faces"))
         object.__setattr__(self, "active", active_array.copy())
+        object.__setattr__(self, "_resident_transport_geometry", {})
         with np.errstate(over="ignore", under="ignore", invalid="ignore"):
             volumes = self.cell_volumes
         if not np.all(np.isfinite(volumes)) or np.any(volumes <= 0.0):

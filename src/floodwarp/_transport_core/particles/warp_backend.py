@@ -503,6 +503,8 @@ class WarpParticleBackend:
         self._integer_parameters = wp.zeros(3, dtype=wp.int32, device=self.device)
         self._failure = wp.zeros(1, dtype=wp.int32, device=self.device)
         self._statistics = wp.zeros(6, dtype=wp.int64, device=self.device)
+        self._last_statistics = None
+        self._checkpoint_slots = {}
 
     def reset(self, state: dict[str, np.ndarray]) -> None:
         """Replace accepted particle state, preserving buffers when shapes match.
@@ -532,6 +534,7 @@ class WarpParticleBackend:
         for name, values in state.items():
             if name not in self._state_names:
                 self._metadata[name] = np.asarray(values).copy()
+        self._last_statistics = None
 
     def snapshot(self) -> dict[str, np.ndarray]:
         """Return independent host copies of accepted arrays and metadata."""
@@ -542,11 +545,17 @@ class WarpParticleBackend:
             result[name] = values.copy()
         return result
 
-    def checkpoint(self) -> dict[str, Any]:
+    def checkpoint(self, *, slot=None) -> dict[str, Any]:
         """Return independent device copies without downloading particle arrays."""
-        state = {}
+        cached = None if slot is None else self._checkpoint_slots.get(slot)
+        state = {} if cached is None else cached
         for name in self._state_names:
-            state[name] = wp.clone(self._accepted[name])
+            target = state.get(name)
+            if target is None or target.shape != self._accepted[name].shape:
+                state[name] = wp.empty_like(self._accepted[name])
+            wp.copy(state[name], self._accepted[name])
+        if slot is not None:
+            self._checkpoint_slots[slot] = state
         metadata = {}
         for name, values in self._metadata.items():
             metadata[name] = values.copy()
@@ -581,9 +590,12 @@ class WarpParticleBackend:
         self._metadata = {}
         for name, values in checkpoint["metadata"].items():
             self._metadata[name] = values.copy()
+        self._last_statistics = None
 
     def statistics(self) -> np.ndarray:
         """Return five status counts and total crossings as six exact integers."""
+        if self._last_statistics is not None:
+            return self._last_statistics.copy()
         self._statistics.zero_()
         if self._count:
             wp.launch(
@@ -596,7 +608,8 @@ class WarpParticleBackend:
                 ],
                 device=self.device,
             )
-        return self._statistics.numpy().copy()
+        self._last_statistics = self._statistics.numpy().copy()
+        return self._last_statistics.copy()
 
     def remap_geometry(
         self,
@@ -674,6 +687,7 @@ class WarpParticleBackend:
             )
         for name in ("positions", "status", "times"):
             wp.copy(self._accepted[name], self._trial[name])
+        self._last_statistics = None
 
     def _prepare(self, segment: Any) -> None:
         if segment is self._prepared_segment:
@@ -683,6 +697,19 @@ class WarpParticleBackend:
         for name in self._segment_names:
             current = self._segment.get(name)
             source = getattr(segment, name)
+            if isinstance(source, wp.array):
+                if source.device != self.device:
+                    raise ValueError("Particle forcing and particle state devices differ.")
+                if name in geometry_names and self._uploaded_geometry.get(name) is source:
+                    continue
+                if current is None or current.shape != source.shape:
+                    self._graph = None
+                    current = wp.empty_like(source)
+                    self._segment[name] = current
+                wp.copy(current, source)
+                if name in geometry_names:
+                    self._uploaded_geometry[name] = source
+                continue
             if current is not None and name in geometry_names:
                 uploaded = self._uploaded_geometry.get(name)
                 if uploaded is source or np.array_equal(uploaded, source):
@@ -804,3 +831,4 @@ class WarpParticleBackend:
             raise RuntimeError(descriptions[failure])
         for name in self._state_names:
             wp.copy(self._accepted[name], self._trial[name])
+        self._last_statistics = None

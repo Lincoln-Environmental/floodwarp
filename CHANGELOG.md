@@ -1,5 +1,11 @@
 # Changelog
 
+- Keep live native transport fields resident in Warp: accepted water receipts,
+  tensor ADE assembly, ordinary/random-walk particles, sediment exchange,
+  coupled-domain CSR assembly and reusable rollback/preparation buffers.
+  Preserve an explicit host reference mode; verify parity and transfer guards
+  on Warp CPU, including terrain, wet/dry events and deterministic replay.
+
 ## 0.2.0.dev0 — development only
 
 - Integrate conservative transient solute, ordinary particles, mass-carrying

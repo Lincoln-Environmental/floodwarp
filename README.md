@@ -75,6 +75,12 @@ The opt-in research solver `solver_method='fv2'` uses MUSCL reconstruction and S
 
 ## Native transport on dev
 
+Live Warp transport now keeps accepted water receipts, coefficient assembly,
+solute and particle state, sediment exchange and rollback buffers on the
+hydraulic device. Shared transactions select this path automatically for Warp
+consumers; `device_resident=False` retains the host reference path. See the
+[resident execution guide](docs/NATIVE_TRANSPORT.md#resident-warp-execution).
+
 The development package owns conservative transient solute transport, ordinary
 particle paths, mass-carrying random walks and finite-bed suspended sediment.
 Import `floodwarp.transport`, `floodwarp.particles`, `floodwarp.random_walk` or

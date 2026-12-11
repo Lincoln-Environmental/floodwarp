@@ -3,8 +3,9 @@
 
 The device Krylov workspace and deterministic reductions reuse the transport
 components adapted from DarcyWarp and FloodWarp; see ``THIRD_PARTY_NOTICES.md``.
-Hydraulic receipt assembly is an explicit host preparation boundary. Accepted
-solute and water inventories stay in FP64 device buffers, and a trial downloads
+Fixed geometry and connectivity are prepared once; resident receipt assembly
+updates coefficients on the device. Accepted solute and water inventories stay
+in FP64 device buffers, and a trial downloads
 only scalar diagnostics unless particular exchange fluxes are requested.
 """
 
@@ -244,6 +245,8 @@ class WarpCoupledBackend:
         )
         self._unit_time = wp.array(np.ones(1), dtype=wp.float64, device=self._device)
         self._arrays: dict[str, Any] = {}
+        self._host_arrays: dict[str, Any] = {}
+        self._checkpoint_slots: dict[Any, dict[str, Any]] = {}
         self._operator_graphs: dict[tuple[int, int], Any] = {}
         self.use_cuda_graphs = bool(use_cuda_graphs)
         self.graphs_enabled = self.use_cuda_graphs and bool(self._device.is_cuda)
@@ -261,17 +264,23 @@ class WarpCoupledBackend:
 
     def _assign(self, name: str, values: Any, *, integer: bool = False) -> None:
         host = np.ascontiguousarray(values, dtype=np.int32 if integer else np.float64)
-        array = self._arrays.get(name)
+        array = self._host_arrays.get(name)
         if array is None or tuple(array.shape) != host.shape:
-            self._operator_graphs.clear()
-            self._arrays[name] = wp.array(
+            array = wp.array(
                 host, dtype=wp.int32 if integer else wp.float64, device=self._device
             )
+            self._host_arrays[name] = array
         else:
             array.assign(host)
+        previous = self._arrays.get(name)
+        if previous is None or previous.ptr != array.ptr:
+            self._operator_graphs.clear()
+        self._arrays[name] = array
 
     def _prepare(self, step: Any) -> None:
-        if step.size != self.size or not np.array_equal(step.active, self._active_host):
+        resident = bool(getattr(step, "device_resident", False))
+        active_matches = step.active is self.active if resident else np.array_equal(step.active, self._active_host)
+        if step.size != self.size or not active_matches:
             raise ValueError(
                 "A coupled trial cannot change its geometry or active mask."
             )
@@ -310,10 +319,21 @@ class WarpCoupledBackend:
             "exchange_faces",
             "exchange_signs",
         ):
-            self._assign(name, getattr(step, name), integer=name in integer_names)
-        self.candidate_water.assign(
-            np.ascontiguousarray(step.water_end, dtype=np.float64)
-        )
+            values = getattr(step, name)
+            if resident:
+                expected_dtype = wp.int32 if name in integer_names else wp.float64
+                if not isinstance(values, wp.array) or values.device != self._device or values.dtype != expected_dtype:
+                    raise ValueError("Resident coupled arrays must match the backend device and dtype.")
+                previous = self._arrays.get(name)
+                if previous is None or previous.ptr != values.ptr:
+                    self._operator_graphs.clear()
+                self._arrays[name] = values
+            else:
+                self._assign(name, values, integer=name in integer_names)
+        if resident:
+            wp.copy(self.candidate_water, step.water_end)
+        else:
+            self.candidate_water.assign(np.ascontiguousarray(step.water_end, dtype=np.float64))
         face_count = len(step.left)
         if self.flux is None or self._face_count != face_count:
             self._operator_graphs.clear()
@@ -624,14 +644,18 @@ class WarpCoupledBackend:
         wp.copy(self.mass, self.candidate_mass)
         self._has_trial = False
 
-    def checkpoint(self) -> dict[str, Any]:
-        """Copy accepted device state without a full host field download."""
-        return dict(
-            owner=self,
-            concentration=wp.clone(self.accepted),
-            water_volume=wp.clone(self.water),
-            solute_mass=wp.clone(self.mass),
-        )
+    def checkpoint(self, *, slot=None) -> dict[str, Any]:
+        """Copy accepted state; named internal slots reuse their device buffers."""
+        saved = self._checkpoint_slots.get(slot) if slot is not None else None
+        if saved is None:
+            saved = dict(owner=self, concentration=wp.empty_like(self.accepted),
+                water_volume=wp.empty_like(self.water), solute_mass=wp.empty_like(self.mass))
+            if slot is not None:
+                self._checkpoint_slots[slot] = saved
+        wp.copy(saved["concentration"], self.accepted)
+        wp.copy(saved["water_volume"], self.water)
+        wp.copy(saved["solute_mass"], self.mass)
+        return saved
 
     def restore(self, checkpoint: dict[str, Any]) -> None:
         """Restore this backend's accepted buffers and discard any trial.

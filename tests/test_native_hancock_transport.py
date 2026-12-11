@@ -40,6 +40,8 @@ def _assert_native_states_equal(first, second):
 
 
 def _assert_water_balance(solver, receipt):
+    if getattr(receipt, "device_resident", False):
+        receipt = receipt.to_host()
     area = solver.dx * solver.dy
     residual = area * (receipt.water_depth_end - receipt.water_depth_start)
     residual += np.diff(receipt.qx_volume, axis=1)
@@ -134,16 +136,18 @@ def test_hancock_uniform_tracer_sources_and_availability_limited_drain():
         solute, fixed_dt=0.1, injection_concentration=2.0,
     )
     _assert_water_balance(hydraulics, accepted.receipt)
-    np.testing.assert_allclose(accepted.receipt.injection_depth, 0.0002, rtol=0.0, atol=1.0e-18)
-    np.testing.assert_allclose(accepted.receipt.extraction_depth, 0.0001, rtol=0.0, atol=1.0e-18)
+    exported = accepted.receipt.to_host()
+    np.testing.assert_allclose(exported.injection_depth, 0.0002, rtol=0.0, atol=1.0e-18)
+    np.testing.assert_allclose(exported.extraction_depth, 0.0001, rtol=0.0, atol=1.0e-18)
     np.testing.assert_allclose(solute.snapshot()["concentration"], 2.0, atol=1.0e-12)
     assert abs(accepted.transport.budget.mass_error) < 1.0e-14
 
     available = hydraulics.get_water_depth()
     hydraulics.set_source_rates(rain=0.0, infil=100.0)
     drained = hydraulics.advance_transport(solute, fixed_dt=0.01)
-    np.testing.assert_array_equal(drained.receipt.extraction_depth, available)
-    np.testing.assert_array_equal(drained.receipt.water_depth_end, 0.0)
+    exported = drained.receipt.to_host()
+    np.testing.assert_array_equal(exported.extraction_depth, available)
+    np.testing.assert_array_equal(exported.water_depth_end, 0.0)
     np.testing.assert_array_equal(solute.snapshot()["solute_mass"], 0.0)
     assert drained.transport.dry_event_steps == 1
     assert abs(drained.transport.budget.mass_error) < 1.0e-14
@@ -171,7 +175,7 @@ def test_hancock_boundary_reversal_keeps_receipts_in_physical_order():
                 solute, fixed_dt=0.02,
                 inflow_concentrations={"xmin": 1.0, "xmax": 0.5},
             )
-            receipts.append(accepted.receipt)
+            receipts.append(accepted.receipt.to_host())
             assert abs(accepted.transport.budget.mass_error) < 1.0e-12
     assert receipts[0].qx_volume[0, 0] > 0.0
     assert receipts[-1].qx_volume[0, -1] < 0.0

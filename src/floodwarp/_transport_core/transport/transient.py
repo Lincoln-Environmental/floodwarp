@@ -223,10 +223,13 @@ class TransientTransportSolver:
         self.dry_event_steps = 0
         self.linear_iterations = 0
         self.limited_faces = 0
+        self._resident_prepared = None
 
     @property
     def water_volume(self) -> np.ndarray:
         """Return a copy of the prescribed, accepted physical water volume."""
+        if self._water is None:
+            return self.backend.water.numpy().copy().reshape(self.grid.shape)
         return self._water.reshape(self.grid.shape).copy()
 
     def reset(
@@ -305,6 +308,7 @@ class TransientTransportSolver:
         self.dry_event_steps = 0
         self.linear_iterations = 0
         self.limited_faces = 0
+        self._resident_prepared = None
 
     def _require_state(self) -> None:
         if self.backend is None:
@@ -315,14 +319,14 @@ class TransientTransportSolver:
         self._require_state()
         return self.backend.snapshot()
 
-    def checkpoint(self) -> dict[str, Any]:
+    def checkpoint(self, *, slot=None) -> dict[str, Any]:
         """Capture a same-session coupled rollback point, without host field transfer."""
         self._require_state()
         return {
             "owner": id(self),
             "backend_owner": id(self.backend),
-            "backend": self.backend.checkpoint(),
-            "water": self._water.copy(),
+            "backend": self.backend.checkpoint(slot=slot) if self.backend_name == "warp" else self.backend.checkpoint(),
+            "water": None if self._water is None else self._water.copy(),
             "time": self.current_time,
             "budget": self.last_budget,
             "scale": self._concentration_scale,
@@ -350,7 +354,7 @@ class TransientTransportSolver:
         ):
             raise ValueError("Checkpoint belongs to a different transport session.")
         self.backend.restore(checkpoint["backend"])
-        self._water = checkpoint["water"].copy()
+        self._water = None if checkpoint["water"] is None else checkpoint["water"].copy()
         self.current_time = checkpoint["time"]
         self.last_budget = checkpoint["budget"]
         self._concentration_scale = checkpoint["scale"]
@@ -384,6 +388,13 @@ class TransientTransportSolver:
         return indices
 
     def _prepare_interval(self, interval: FlowInterval) -> Any:
+        if getattr(interval, "device_resident", False):
+            if self.backend_name != "warp":
+                raise TypeError("Resident flow packets require the Warp backend.")
+            self._resident_prepared = interval.prepare(self.grid, precision_policy=self.precision_policy,
+                water_balance_atol=self.water_balance_atol, water_balance_rtol=self.water_balance_rtol,
+                workspace=self._resident_prepared, cache=False)
+            return self._resident_prepared
         if not isinstance(interval, FlowInterval):
             raise TypeError("Transient forcing must be supplied as a FlowInterval.")
         return interval.prepare(
@@ -413,7 +424,8 @@ class TransientTransportSolver:
         scale_c = max(self._concentration_scale, abs(float(metrics["maximum"])))
         if metrics["minimum"] < -64.0 * epsilon * scale_c:
             return f"negative concentration {metrics['minimum']:.6g}"
-        scale_m = max(scale_c * float(np.max(end_water)), np.finfo(float).tiny)
+        maximum_water = float(end_water) if np.isscalar(end_water) else float(np.max(end_water))
+        scale_m = max(scale_c * maximum_water, np.finfo(float).tiny)
         if metrics["minimum_mass"] < -64.0 * epsilon * scale_m:
             return f"negative solute inventory {metrics['minimum_mass']:.6g}"
         transfers = {
@@ -464,12 +476,14 @@ class TransientTransportSolver:
         # defect when a small transient sits on a large existing inventory.
         if prepared.start_time != self.current_time:
             raise ValueError("Flow interval must start at the accepted transport time.")
-        if not np.array_equal(prepared.water_start, self._water):
+        resident = getattr(prepared, "device_resident", False)
+        matches = prepared.water_matches(self.backend.water) if resident else np.array_equal(prepared.water_start, self.water_volume.reshape(-1))
+        if not matches:
             raise ValueError(
                 "Flow interval start water differs from the accepted water volume."
             )
         observations = self._observations(observation_cells)
-        saved = self.checkpoint()
+        saved = self.checkpoint(slot=("interval", id(self)))
         counts_before = (self.accepted_steps, self.rejected_steps, self.dry_event_steps)
         times = [self.current_time]
         masses = [self.last_budget.final_mass]
@@ -479,7 +493,7 @@ class TransientTransportSolver:
             while self.current_time < prepared.end_time:
                 remaining = prepared.end_time - self.current_time
                 dt = min(next_step, self.maximum_time_step, remaining)
-                start_problem = prepared.problem_at(self.current_time)
+                start_problem = prepared.problem_at(self.current_time, role="start") if resident else prepared.problem_at(self.current_time)
                 while True:
                     end_time = (
                         prepared.end_time if dt >= remaining else self.current_time + dt
@@ -489,8 +503,8 @@ class TransientTransportSolver:
                             "Transport timestep cannot advance the floating-point clock."
                         )
                     dt = end_time - self.current_time
-                    end_problem = prepared.problem_at(end_time)
-                    dry_event = bool(
+                    end_problem = prepared.problem_at(end_time, role="end") if resident else prepared.problem_at(end_time)
+                    dry_event = prepared.changes_dry_status(start_problem.water_volume, end_problem.water_volume) if resident else bool(
                         np.any(
                             (
                                 (start_problem.water_volume == 0.0)
@@ -503,7 +517,7 @@ class TransientTransportSolver:
                     effective_advection = "upwind" if dry_event else self.advection
                     if effective_method != "ssprk2":
                         break
-                    rate = max(
+                    rate = max(start_problem.maximum_explicit_rate, end_problem.maximum_explicit_rate) if resident else max(
                         float(np.max(start_problem.explicit_rate)),
                         float(np.max(end_problem.explicit_rate)),
                     )
@@ -524,11 +538,11 @@ class TransientTransportSolver:
                             "The CFL timestep is below floating-point time resolution."
                         )
                     dt = shortened
-                self._concentration_scale = max(
-                    self._concentration_scale,
-                    float(np.max(start_problem.inflow)),
-                    float(np.max(start_problem.injection_concentration)),
-                )
+                if resident:
+                    self._concentration_scale = max(self._concentration_scale, prepared.maximum_inflow_concentration)
+                else:
+                    self._concentration_scale = max(self._concentration_scale,
+                        float(np.max(start_problem.inflow)), float(np.max(start_problem.injection_concentration)))
                 self.backend.prepare_step(start_problem, end_problem)
                 metrics = self.backend.trial_step(
                     dt,
@@ -536,7 +550,7 @@ class TransientTransportSolver:
                     advection=effective_advection,
                     **self.linear_options,
                 )
-                reason = self._trial_reason(metrics, end_problem.water_volume)
+                reason = self._trial_reason(metrics, end_problem.maximum_water if resident else end_problem.water_volume)
                 if reason:
                     self.rejected_steps += 1
                     retry = 0.5 * dt
@@ -551,7 +565,7 @@ class TransientTransportSolver:
                     next_step = retry
                     continue
                 self.backend.accept()
-                self._water = end_problem.water_volume.copy()
+                self._water = None if resident else end_problem.water_volume.copy()
                 self.current_time = end_time
                 for key, accumulator in self._ledger.items():
                     accumulator.add(float(metrics[key]))
@@ -572,7 +586,7 @@ class TransientTransportSolver:
                 observed.append(self.backend.sample(observations))
                 next_step = min(self.maximum_time_step, 2.0 * dt)
                 remaining = prepared.end_time - self.current_time
-                terminal_event = np.any(
+                terminal_event = prepared.changes_dry_status(self.backend.water, prepared.water_end) if resident else np.any(
                     ((self._water == 0.0) != (prepared.water_end == 0.0))
                     & start_problem.active
                 )
@@ -626,9 +640,13 @@ class TransientTransportSolver:
             raise ValueError("Requested output lies outside the flow sequence.")
         requested = np.unique(np.concatenate(([beginning], supplied, [finish])))
         observations = self._observations(observation_cells)
+        initial_water = first.water_start
+        if getattr(first, "device_resident", False):
+            # Offline run explicitly retains its initial full-field output.
+            initial_water = initial_water.numpy()
         self.reset(
             initial_concentration,
-            water_volume=first.water_start.reshape(self.grid.shape),
+            water_volume=initial_water.reshape(self.grid.shape),
             start_time=beginning,
             retained_mass=retained_mass,
         )

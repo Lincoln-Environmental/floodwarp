@@ -17,6 +17,7 @@ from ..mesh.structured3d import StructuredGrid3D
 from ..transport.flow import FlowInterval
 from ..transport.native_floodwarp import (
     _stage_reversal,
+    _resident_transport,
     _validate_native_geometry,
     _validate_receipt,
     floodwarp_receipt_interval,
@@ -80,8 +81,12 @@ def _advance_native_particle(
     mass_loading_rate,
     maximum_retries,
     minimum_time_step,
+    device_resident,
 ):
     _validate_native_geometry(hydraulics, consumer)
+    resident = _resident_transport((consumer,), device_resident, hydraulics.device)
+    if resident and not callable(getattr(hydraulics, "step_with_device_receipt", None)):
+        raise ValueError("Resident native particles require device water receipts.")
     if int(maximum_retries) != maximum_retries or maximum_retries < 0:
         raise ValueError("maximum_retries must be a nonnegative integer.")
     minimum = 1.0e-12 if minimum_time_step is None else minimum_time_step
@@ -93,16 +98,29 @@ def _advance_native_particle(
             if not np.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be finite and positive.")
             cap = min(cap, float(value))
-    hydraulic_checkpoint = hydraulics.capture_state()
-    particle_checkpoint = consumer.checkpoint()
+    hydraulic_checkpoint = (hydraulics.capture_device_state(slot=("native_particles", id(consumer)))
+        if resident else hydraulics.capture_state())
+    particle_checkpoint = (consumer.checkpoint(slot=("native_particles", id(hydraulics)))
+        if resident else consumer.checkpoint())
+
+    def restore_hydraulics():
+        if resident:
+            hydraulics.restore_device_state(state=hydraulic_checkpoint)
+        else:
+            hydraulics.restore_state(state=hydraulic_checkpoint)
+
     try:
         for attempt in range(int(maximum_retries) + 1):
-            receipt = hydraulics.step_with_receipt(remaining_time=cap, fixed_dt=cap)
+            if resident:
+                receipt = hydraulics.step_with_device_receipt(
+                    remaining_time=cap, fixed_dt=cap, checkpoint=hydraulic_checkpoint)
+            else:
+                receipt = hydraulics.step_with_receipt(remaining_time=cap, fixed_dt=cap)
             _validate_receipt(receipt)
             if _stage_reversal(
                 receipt, consumer.water_balance_atol, consumer.water_balance_rtol
             ):
-                hydraulics.restore_state(state=hydraulic_checkpoint)
+                restore_hydraulics()
                 consumer.restore(particle_checkpoint)
                 cap = 0.5 * receipt.duration
                 if (
@@ -132,7 +150,7 @@ def _advance_native_particle(
         )
     except BaseException:
         try:
-            hydraulics.restore_state(state=hydraulic_checkpoint)
+            restore_hydraulics()
         finally:
             consumer.restore(particle_checkpoint)
         raise
@@ -146,6 +164,7 @@ def advance_floodwarp_particles(
     fixed_dt=None,
     maximum_retries=16,
     minimum_time_step=None,
+    device_resident=None,
 ):
     """Advance native flow and forward ordinary markers in one transaction.
 
@@ -160,6 +179,8 @@ def advance_floodwarp_particles(
     :param fixed_dt: Native timestep cap; native CFL still applies.
     :param maximum_retries: Maximum step reductions for internal stage reversal.
     :param minimum_time_step: Smallest permitted reversal retry, seconds.
+    :param device_resident: ``None`` selects resident receipts for Warp consumers;
+        ``False`` selects the explicit host reference path.
     """
     from .tracking import ParticleTracker
 
@@ -180,6 +201,7 @@ def advance_floodwarp_particles(
         mass_loading_rate=0.0,
         maximum_retries=maximum_retries,
         minimum_time_step=minimum_time_step,
+        device_resident=device_resident,
     )
 
 
@@ -195,6 +217,7 @@ def advance_floodwarp_random_walk(
     mass_loading_rate=0.0,
     maximum_retries=16,
     minimum_time_step=None,
+    device_resident=None,
 ):
     """Advance native flow and weighted random walks in one transaction.
 
@@ -213,6 +236,8 @@ def advance_floodwarp_random_walk(
     :param mass_loading_rate: Additional mass loading per cell, kg/s.
     :param maximum_retries: Maximum step reductions for internal stage reversal.
     :param minimum_time_step: Smallest permitted reversal retry, seconds.
+    :param device_resident: ``None`` selects resident receipts for Warp consumers;
+        ``False`` selects the explicit host reference path.
     """
     from ..random_walk import RandomWalkTransportSolver
 
@@ -229,4 +254,5 @@ def advance_floodwarp_random_walk(
         mass_loading_rate=mass_loading_rate,
         maximum_retries=maximum_retries,
         minimum_time_step=minimum_time_step,
+        device_resident=device_resident,
     )

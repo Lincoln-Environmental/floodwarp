@@ -11,6 +11,8 @@ from floodwarp._transport_core.transport import (
     CoupledAdvanceReport,
     CoupledTransportSolver,
     ExchangeLinks,
+    DeviceExchangeLinks,
+    DeviceFlowInterval,
     FlowInterval,
     NativeFloodWarpAdvance,
     TransientAdvanceReport,
@@ -70,17 +72,21 @@ def create_solute_transport(
 
 
 def create_transport_transaction(
-    hydraulics, *, solute=None, particles=None, random_walk=None, sediment=None
+    hydraulics, *, solute=None, particles=None, random_walk=None, sediment=None,
+    device_resident=None,
 ):
     """Bind selected native consumers to one atomic accepted-water transaction.
 
     Construct consumers with the native factories first. One ``advance`` call
     then advances water once and feeds that receipt to all present consumers.
     Every consumer, native forcing and receipt history rolls back on failure.
+    ``device_resident=None`` selects resident receipts when every consumer uses
+    Warp on the native device. ``False`` selects the host reference path.
     """
     return FloodWarpTransportTransaction(
         hydraulics, solute=solute, particles=particles,
         random_walk=random_walk, sediment=sediment,
+        device_resident=device_resident,
     )
 
 
@@ -89,6 +95,8 @@ __all__ = [
     "CoupledTransportSolver",
     "ExchangeLinks",
     "FlowInterval",
+    "DeviceFlowInterval",
+    "DeviceExchangeLinks",
     "FloodWarpTransactionAdvance",
     "FloodWarpTransportTransaction",
     "NativeFloodWarpAdvance",

@@ -5,6 +5,7 @@ discharge getters return the last accepted HLL mass flux (m²/s), rather than
 interpolated momentum. This solver has no SGS or local-inertial dependency.
 """
 
+import copy
 import hashlib
 import json
 import os
@@ -548,6 +549,104 @@ class FullSWESolver(NativeTransportAPI):
                 native_rejected_trials=self._transport_rejected_trials)
         except BaseException:
             self.restore_state(state=checkpoint)
+            raise
+        finally:
+            self._transport_recording = False
+            self._graph = None
+
+    def transport_state_device(self):
+        """Borrow current native arrays for same-device transport kernels.
+
+        These live references remain owned by the hydraulic solver. Use a
+        device receipt or checkpoint when values must survive another step.
+        """
+        self._validate_transport_receipts()
+        return dict(q=self.q, manning=self._fields["manning"], active=self._fields["active"],
+            shape=self._shape, dx=self.dx, dy=self.dy, gravity=self.gravity,
+            dry_depth=self.dry_depth, device=self.device)
+
+    def capture_device_state(self, *, slot=None):
+        """Capture a same-session rollback state without downloading fields.
+
+        Omitted ``slot`` creates an independent saved state. An internal owner
+        may supply a stable slot to reuse allocations; its next capture replaces
+        that slot's previous snapshot and must follow complete commit/rollback.
+        """
+        if not hasattr(self, "_device_checkpoint_slots"):
+            self._device_checkpoint_slots = {}
+        saved = None if slot is None else self._device_checkpoint_slots.get(slot)
+        if saved is None:
+            saved = dict(owner=id(self), arrays={})
+            if slot is not None:
+                self._device_checkpoint_slots[slot] = saved
+        saved.update(configuration=copy.deepcopy(self._configuration()), time=self.time,
+            steps=self.steps, initial_volume=self.initial_volume,
+            rain_times=self._times.copy(), rain_rates=self._rates.copy())
+        for name, value in self._fields.items():
+            target = saved["arrays"].get(name)
+            if target is None or target.shape != value.shape or target.dtype != value.dtype:
+                target = wp.empty_like(value)
+                saved["arrays"][name] = target
+            wp.copy(dest=target, src=value)
+        for name, value in (("control", self.ctrl), ("rain_times_device", self._rain_times),
+                ("rain_rates_device", self._rain_rates)):
+            target = saved.get(name)
+            if target is None or target.shape != value.shape:
+                target = wp.empty_like(value)
+                saved[name] = target
+            wp.copy(dest=target, src=value)
+        return saved
+
+    def restore_device_state(self, *, state):
+        """Restore an owned device checkpoint; host checkpoint import stays explicit."""
+        if state.get("owner") != id(self) or state.get("configuration") != self._configuration():
+            raise ValueError("Device checkpoint belongs to a different hydraulic configuration")
+        if set(state["arrays"]) != set(self._fields):
+            raise ValueError("Device checkpoint field set mismatch")
+        for name, saved in state["arrays"].items():
+            current = self._fields[name]
+            if (not isinstance(saved, wp.array) or saved.shape != current.shape
+                    or saved.dtype != current.dtype or saved.device != current.device):
+                raise ValueError("Device checkpoint field mismatch: " + name)
+        for name, saved in state["arrays"].items():
+            wp.copy(dest=self._fields[name], src=saved)
+        wp.copy(dest=self.ctrl, src=state["control"])
+        self._times, self._rates = state["rain_times"].copy(), state["rain_rates"].copy()
+        for name, key in (("_rain_times", "rain_times_device"), ("_rain_rates", "rain_rates_device")):
+            current, saved = getattr(self, name), state[key]
+            if current.shape != saved.shape:
+                current = wp.empty_like(saved)
+                setattr(self, name, current)
+            wp.copy(dest=current, src=saved)
+        self.time, self.steps, self.initial_volume = state["time"], state["steps"], state["initial_volume"]
+        self._graph = None
+        self.last_cuda_graph = None
+        if self._sparse_execution is not None:
+            self._sparse_execution.invalidate()
+        if getattr(self, "_tiles", None) is not None:
+            self._tiles.previous.fill_(1)
+
+    def step_with_device_receipt(self, *, remaining_time=None, fixed_dt=None, checkpoint=None):
+        """Advance one native step and retain owned Warp water/flux/source arrays.
+
+        Only the native small timestep/status control is read on the host.
+        Pass an entry checkpoint from the enclosing transport transaction to
+        share its rollback allocation. Call ``receipt.to_host()`` for export.
+        """
+        from floodwarp.transport_device import accepted_device_step
+
+        self._validate_transport_receipts()
+        saved = self.capture_device_state(slot="native_device_receipt") if checkpoint is None else checkpoint
+        if saved.get("owner") != id(self) or saved.get("time") != self.time or saved.get("steps") != self.steps:
+            raise ValueError("Device receipt requires the current hydraulic entry checkpoint")
+        start_time = self.time
+        self._enable_transport_receipts()
+        try:
+            duration = self.step(remaining_time=remaining_time, fixed_dt=fixed_dt)
+            return accepted_device_step(self, start_time=start_time, duration=duration,
+                entry_q=saved["arrays"]["q"])
+        except BaseException:
+            self.restore_device_state(state=saved)
             raise
         finally:
             self._transport_recording = False

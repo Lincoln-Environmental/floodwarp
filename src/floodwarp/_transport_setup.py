@@ -36,7 +36,11 @@ def transport_grid(hydraulics) -> StructuredGrid3D:
 
 
 def initial_water(hydraulics) -> np.ndarray:
-    return hydraulics.get_water_depth()[None, ...] * hydraulics.dx * hydraulics.dy
+    # Use exactly the same physical-cell area and multiplication ordering as
+    # accepted receipt conversion; the initial continuity check is exact.
+    grid = transport_grid(hydraulics)
+    area = grid.dy[None, :, None] * grid.dx[None, None, :]
+    return hydraulics.get_water_depth()[None, ...] * area
 
 
 def transport_device(hydraulics, backend, device):

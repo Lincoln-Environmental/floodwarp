@@ -153,7 +153,7 @@ def test_shared_options_and_clock_fail_before_native_mutation():
     transaction.particles.time = 1.0
     with pytest.raises(ValueError, match="same time"):
         _advance(transaction)
-    _assert_exact(saved["native"], hydraulics.capture_state())
+    _assert_exact(saved["native"], hydraulics.capture_device_state())
     transaction.restore(saved)
     _assert_exact(saved, transaction.checkpoint())
 

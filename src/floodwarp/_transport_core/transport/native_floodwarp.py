@@ -3,8 +3,8 @@
 Receipt API version 1 defines compatibility; source revisions are provenance,
 not runtime compatibility gates. This module consumes public native geometry
 and receipts without reconstructing discharge from depth or momentum. It consumes actual limited face/source volumes supplied
-by the native solver. Acquiring those explicit receipts currently uses host
-arrays; this is a correctness integration path, not a device-performance claim.
+by the native solver. Warp consumers use owned resident water receipts; host
+exports remain available for explicit reference and diagnostic workflows.
 """
 
 from __future__ import annotations
@@ -108,6 +108,20 @@ def floodwarp_receipt_interval(
     """
     _validate_receipt(receipt)
     grid = import_transport_grid(grid)
+    if getattr(receipt, "device_resident", False):
+        from .native_device import floodwarp_device_interval
+
+        return floodwarp_device_interval(
+            grid, receipt, dispersion=dispersion,
+            inflow_concentrations=inflow_concentrations,
+            dispersion_boundaries=dispersion_boundaries,
+            injection_concentration=injection_concentration,
+            mass_loading_rate=mass_loading_rate,
+            linked_injection_volume=linked_injection_volume,
+            linked_extraction_volume=linked_extraction_volume,
+            water_balance_atol=water_balance_atol,
+            water_balance_rtol=water_balance_rtol,
+        )
     packet = floodwarp_interval(
         grid,
         start_time=receipt.start_time,
@@ -156,7 +170,7 @@ def floodwarp_receipt_interval(
     return packet
 
 
-def _validate_native_geometry(hydraulics: Any, transport: Any) -> None:
+def _validate_native_geometry(hydraulics: Any, transport: Any, *, geometry=None) -> None:
     for name in (
         "transport_geometry",
         "step_with_receipt",
@@ -167,7 +181,16 @@ def _validate_native_geometry(hydraulics: Any, transport: Any) -> None:
             raise TypeError(
                 f"Native FloodWarp coupling requires the public {name} method."
             )
-    geometry = hydraulics.transport_geometry()
+    if geometry is None:
+        geometry = hydraulics.transport_geometry()
+    elif callable(getattr(hydraulics, "transport_state_device", None)):
+        # The native public resident accessor retains configuration/structure
+        # gates without copying the fixed active mask on every transaction.
+        current = hydraulics.transport_state_device()
+        if current["shape"] != (geometry["ny"], geometry["nx"]):
+            raise ValueError("Native hydraulic geometry changed after binding.")
+        if current["dx"] != geometry["dx"] or current["dy"] != geometry["dy"]:
+            raise ValueError("Native hydraulic cell widths changed after binding.")
     if geometry.get("api_version") != FLOODWARP_RECEIPT_API:
         raise ValueError("Native FloodWarp receipt API version 1 is required.")
     if (
@@ -198,6 +221,10 @@ def _validate_native_geometry(hydraulics: Any, transport: Any) -> None:
 
 
 def _stage_reversal(receipt: Any, atol: float, rtol: float) -> bool:
+    if getattr(receipt, "device_resident", False):
+        return receipt.has_stage_reversal(
+            absolute_rate_tolerance=atol, relative_tolerance=rtol
+        )
     for absolute, net in zip(
         receipt.absolute_face_volumes, (receipt.qx_volume, receipt.qy_volume)
     ):
@@ -205,6 +232,22 @@ def _stage_reversal(receipt: Any, atol: float, rtol: float) -> bool:
         if np.any(absolute > np.abs(net) + tolerance):
             return True
     return False
+
+
+def _resident_transport(consumers, requested, native_device):
+    """Choose one receipt representation for the complete native transaction."""
+    if requested is not None and not isinstance(requested, bool):
+        raise TypeError("device_resident must be bool or None.")
+    all_warp = all(
+        getattr(item, "backend_name", getattr(item, "backend", None)) == "warp"
+        for item in consumers
+    )
+    resident = all_warp if requested is None else requested
+    if resident and not all_warp:
+        raise ValueError("Resident native transactions require every consumer to use Warp.")
+    if resident and any(str(item.device) != str(native_device) for item in consumers):
+        raise ValueError("Resident native water and transport must share the same device.")
+    return resident
 
 
 def advance_floodwarp_step(
@@ -221,6 +264,7 @@ def advance_floodwarp_step(
     observation_cells: Any | None = None,
     maximum_retries: int = 16,
     minimum_time_step: float | None = None,
+    device_resident: bool | None = None,
 ) -> NativeFloodWarpAdvance:
     """Advance one real native hydraulic step and its solute transaction together.
 
@@ -242,10 +286,15 @@ def advance_floodwarp_step(
     :param observation_cells: Requested solute observation indices.
     :param maximum_retries: Maximum native step reductions for internal stage reversal.
     :param minimum_time_step: Minimum reversal retry, defaulting to transport's limit.
+    :param device_resident: ``None`` selects resident Warp receipts; ``False`` selects
+        the explicit host reference path.
     """
     if not isinstance(transport, TransientTransportSolver):
         raise TypeError("transport must be a TransientTransportSolver.")
     _validate_native_geometry(hydraulics, transport)
+    resident = _resident_transport((transport,), device_resident, hydraulics.device)
+    if resident and not callable(getattr(hydraulics, "step_with_device_receipt", None)):
+        raise ValueError("Resident native transport requires device water receipts.")
     if int(maximum_retries) != maximum_retries or maximum_retries < 0:
         raise ValueError("maximum_retries must be a nonnegative integer.")
     minimum = (
@@ -259,16 +308,29 @@ def advance_floodwarp_step(
             if not np.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be finite and positive.")
             cap = min(cap, float(value))
-    hydraulic_checkpoint = hydraulics.capture_state()
-    transport_checkpoint = transport.checkpoint()
+    hydraulic_checkpoint = (hydraulics.capture_device_state(slot=("native_solute", id(transport)))
+        if resident else hydraulics.capture_state())
+    transport_checkpoint = transport.checkpoint(slot=("native_solute", id(hydraulics))) if resident else transport.checkpoint()
+
+    def restore_hydraulics():
+        if resident:
+            hydraulics.restore_device_state(state=hydraulic_checkpoint)
+        else:
+            hydraulics.restore_state(state=hydraulic_checkpoint)
+
     try:
         for attempt in range(int(maximum_retries) + 1):
-            receipt = hydraulics.step_with_receipt(remaining_time=cap, fixed_dt=cap)
+            if resident:
+                receipt = hydraulics.step_with_device_receipt(
+                    remaining_time=cap, fixed_dt=cap, checkpoint=hydraulic_checkpoint
+                )
+            else:
+                receipt = hydraulics.step_with_receipt(remaining_time=cap, fixed_dt=cap)
             _validate_receipt(receipt)
             if _stage_reversal(
                 receipt, transport.water_balance_atol, transport.water_balance_rtol
             ):
-                hydraulics.restore_state(state=hydraulic_checkpoint)
+                restore_hydraulics()
                 transport.restore(transport_checkpoint)
                 cap = 0.5 * receipt.duration
                 if (
@@ -299,7 +361,7 @@ def advance_floodwarp_step(
         )
     except BaseException:
         try:
-            hydraulics.restore_state(state=hydraulic_checkpoint)
+            restore_hydraulics()
         finally:
             transport.restore(transport_checkpoint)
         raise

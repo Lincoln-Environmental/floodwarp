@@ -202,8 +202,65 @@ these packets, the caller owns their collective checkpoints and restoration.
 Model-level rainfall and boundary scheduling remains with `Model` or the caller;
 convenience methods are available on `model.solver` and do not run a separate
 forcing scheduler.
-The explicit receipt path transfers arrays to the host; it is not a claim of
-end-to-end GPU-resident hydraulic/transport coupling.
+`step_with_receipt()` remains an explicit host export. The live Warp helpers
+use the device receipt path described below.
+
+## Resident Warp execution
+
+Live solute, markers, random walks, sediment and shared transactions select
+resident receipts automatically when every participating consumer uses Warp
+on the hydraulic device. `device_resident=True` requires that configuration;
+`device_resident=False` selects the explicit host/reference path. For a shared
+transaction, set this option on `create_transport_transaction(...)`. The
+single-consumer `advance_*` helpers also accept it.
+
+`flow.step_with_device_receipt()` returns an owned `DeviceAcceptedHydraulicStep`.
+Its endpoint states, source increments and signed/gross face transfers stay
+on the device. `receipt.to_host()` explicitly exports the established host
+receipt for analysis. Native capture and restore also have device versions:
+`capture_device_state(slot=None)` and `restore_device_state(state=...)`.
+A named slot reuses its allocation and overwrites that slot's previous saved
+state. Omitting the slot produces an independent checkpoint.
+
+The resident numerical path includes:
+
+- Water-ledger checks, boundary/source conversion, affine water stages and
+  full-tensor ADE coefficient, diagonal and stability-rate assembly.
+- Conservative explicit and implicit transport updates and wet/dry inventories.
+- Ordinary trajectory integration, parcel source enumeration, stratified births,
+  tensor factors, random increments and deterministic replay state.
+- Manning shear, erosion, infiltration filtration, settling and finite bed stock.
+- Joint surface/subsurface exchange, fixed CSR assembly and signed donor changes.
+
+Geometry, masks and sparse structure are prepared once. Each live controller
+reuses its source, coefficient, trial and checkpoint buffers; random-walk
+capacity grows geometrically as new parcels are required. Retained receipts
+and requested reports own their historical arrays, so keeping a long receipt
+history still consumes device memory. Accepted history is never overwritten by
+scratch-buffer reuse.
+
+`DeviceFlowInterval` is the public device packet for direct integrations. Its
+water/source/face fields are FP64 Warp arrays on one device; cell order is
+`(nz, ny, nx)` flattened, and dynamic tensors have shape `(N, 3, 3)`.
+Scalar and fixed host configuration are uploaded during setup. Borrowed Warp
+fields must remain unchanged until the consuming transaction completes.
+`packet.to_host()` provides explicit interchange/output. `DeviceExchangeLinks`
+holds fixed host-declared connectivity and device water volumes;
+`links.with_volumes(...)` reuses the connectivity for subsequent intervals.
+The joint solver accepts resident packets from either native package and
+validates the imported geometry once.
+
+Python still schedules native steps and retries, handles user forcing callbacks,
+and reads compact acceptance, CFL and linear-solver diagnostics. Snapshot,
+observation and receipt exports transfer only the output requested by the
+caller. This is a resident field-data path, not a device-only Python controller.
+Initial host geometry/configuration and explicit output remain host operations.
+
+The resident tests run Warp CPU, block unexpected full-field downloads during
+advancement, compare against the existing host preparation, and exercise
+terrain tensors, wet/dry transitions, direction changes, late failure and exact
+replay. They verify numerical behaviour and transfer boundaries; they do not
+measure CUDA performance.
 
 ## Ordinary particle paths
 

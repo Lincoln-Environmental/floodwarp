@@ -46,6 +46,18 @@ def _integer(value, name, minimum=1):
     return int(value)
 
 
+def _released_members(start, duration, end, count):
+    """Count activated source strata with the reference clock rounding."""
+    number = min(count, max(0, math.floor(((end - start) / duration) * count - 0.5) + 1))
+    # Correct only clock-rounding at a stratum boundary. This avoids walking
+    # every new member on the host when a step activates many source parcels.
+    while number > 0 and start + (number - 0.5) * duration / count > end:
+        number -= 1
+    while number < count and start + (number + 0.5) * duration / count <= end:
+        number += 1
+    return number
+
+
 class RandomWalkTransportSolver:
     """Conservative advection plus Metropolised random-walk dispersion.
 
@@ -184,11 +196,20 @@ class RandomWalkTransportSolver:
         self.accepted_steps = 0
         self.last_budget = None
         self.last_report = None
+        self._resident_context = None
+        self._resident_water = None
+        self._resident_flow_workspace = None
+        self._resident_source_grids = {}
+        self._checkpoint_fields = {}
 
     @property
     def water_volume(self):
         """Copy the accepted physical water volume."""
         self._require_state()
+        if self.backend_name == "warp":
+            from ..particles.device import is_device_array
+            if is_device_array(self._water):
+                return self._water.numpy().reshape(self.grid.shape).copy()
         return self._water.reshape(self.grid.shape).copy()
 
     def _require_state(self):
@@ -473,15 +494,22 @@ class RandomWalkTransportSolver:
             **fields,
         )
 
-    def checkpoint(self):
+    def checkpoint(self, *, slot=None):
         """Capture same-session accepted state, IDs, clock, ledgers and random step."""
         self._require_state()
+        if self.backend_name == "warp":
+            from ..particles.device import checkpoint_field
+            backend = self._backend.checkpoint(slot=slot)
+        else:
+            copy_field = np.copy
+            backend = self._backend.checkpoint()
         return dict(
             owner=self._identity,
-            backend=self._backend.checkpoint(),
-            water=self._water.copy(),
-            physical_lower=self._physical_lower.copy(),
-            physical_width=self._physical_width.copy(),
+            backend=backend,
+            water=(checkpoint_field(self._water, self._checkpoint_fields, slot, "water")
+                if self.backend_name == "warp" else copy_field(self._water)),
+            physical_lower=self._physical_lower if slot is not None else self._physical_lower.copy(),
+            physical_width=self._physical_width if slot is not None else self._physical_width.copy(),
             time=self.current_time,
             next_id=self._next_id,
             initial_mass=self._initial_mass,
@@ -505,7 +533,11 @@ class RandomWalkTransportSolver:
         ):
             raise ValueError("Checkpoint belongs to another random-walk session.")
         self._backend.restore(checkpoint["backend"])
-        self._water = checkpoint["water"].copy()
+        if self.backend_name == "warp":
+            from ..particles.device import copy_field
+        else:
+            copy_field = np.copy
+        self._water = copy_field(checkpoint["water"])
         self._physical_lower = checkpoint["physical_lower"].copy()
         self._physical_width = checkpoint["physical_width"].copy()
         self.current_time, self._next_id = checkpoint["time"], checkpoint["next_id"]
@@ -660,6 +692,8 @@ class RandomWalkTransportSolver:
 
         :param interval: Strict FlowInterval or explicit RandomWalkFlowInterval mass forcing.
         """
+        if getattr(interval, "device_resident", False):
+            return self._advance_device(interval)
         self._require_state()
         if not isinstance(interval, (FlowInterval, RandomWalkFlowInterval)):
             raise TypeError(
@@ -689,7 +723,11 @@ class RandomWalkTransportSolver:
             water_balance_atol=self.water_balance_atol,
             water_balance_rtol=self.water_balance_rtol,
         )
-        if not np.array_equal(prepared.water_start, self._water):
+        equal_water = np.array_equal
+        if self.backend_name == "warp":
+            from ..particles.device import same_field
+            equal_water = same_field
+        if not equal_water(prepared.water_start, self._water):
             raise ValueError(
                 "Physical water storage is discontinuous between random-walk intervals."
             )
@@ -771,7 +809,7 @@ class RandomWalkTransportSolver:
             logical_map,
         )
         steps = self._step_count(prepared, packet, tensor)
-        checkpoint = self.checkpoint()
+        checkpoint = self.checkpoint(slot="random_walk_advance")
         try:
             sources, kinds = self._sources(prepared, packet)
             added = np.zeros(len(kinds), dtype=bool)
@@ -829,6 +867,93 @@ class RandomWalkTransportSolver:
             return self.last_report
         except BaseException:
             self.restore(checkpoint)
+            raise
+
+    def _advance_device(self, interval):
+        """Consume one native resident packet with device births and CFL bounds."""
+        self._require_state()
+        if self.backend_name != "warp":
+            raise TypeError("Resident random walks require the Warp backend.")
+        if isinstance(self.grid, LayeredParticleGrid):
+            raise TypeError("Resident native packets require fixed structured terrain geometry.")
+        if hasattr(interval, "_parent"):
+            raise TypeError("Random-walk advance requires a whole hydraulic interval, not a prepared subwindow.")
+        if interval.start_time != self.current_time:
+            raise ValueError("Random-walk hydraulic intervals must be contiguous and chronological.")
+        from ..particles.device import is_device_array, same_field, validate_device_grid
+        from .device import DeviceRandomWalkContext
+        from .warp_backend import wp
+        if self._resident_context is None:
+            self._resident_context = DeviceRandomWalkContext(self)
+            self._resident_water = wp.empty(self.grid.size, dtype=wp.float64, device=self._backend.device)
+        context = self._resident_context
+        modes = self.boundary_modes.copy()
+        raw = getattr(interval, "interval", interval)
+        validate_device_grid(raw.grid, self.grid, self._resident_source_grids)
+        for side, concentration in (raw.dispersion_boundaries or {}).items():
+            if side not in SIDES:
+                raise ValueError("Unknown dispersive boundary side.")
+            if is_device_array(concentration):
+                zero = wp.zeros_like(concentration)
+                if not same_field(concentration, zero, scratch=context.geometry.continuity):
+                    raise ValueError("Nonzero dispersive Dirichlet reservoirs are not supported by random walks.")
+            elif np.any(np.asarray(concentration) != 0.0):
+                raise ValueError("Nonzero dispersive Dirichlet reservoirs are not supported by random walks.")
+            modes[SIDES.index(side)] = 1
+        if raw.grid is not self.grid:
+            raw = replace(raw, grid=self.grid)
+        prepared = raw.prepare(self.grid,
+            water_balance_atol=self.water_balance_atol,
+            water_balance_rtol=self.water_balance_rtol,
+            workspace=self._resident_flow_workspace, cache=False, build_coefficients=False)
+        self._resident_flow_workspace = prepared
+        if not same_field(prepared.water_start, self._water, scratch=context.geometry.continuity):
+            raise ValueError("Physical water storage is discontinuous between random-walk intervals.")
+        if ((self._physical_lower is not self._logical_lower and
+                not np.array_equal(self._physical_lower, self._logical_lower)) or
+                (self._physical_width is not self._logical_width and
+                not np.array_equal(self._physical_width, self._logical_width))):
+            raise ValueError("Resident native random walks require fixed tracing geometry.")
+        packet, steps = context.prepare(prepared, modes)
+        saved = self.checkpoint(slot="random_walk_advance")
+        try:
+            groups, totals = context.prepare_sources(prepared)
+            first_id = self._next_id
+            self._next_id += groups * self.particles_per_source
+            # Reserve all accepted source births once. Only activated strata
+            # are appended at each substep, preserving reference order and IDs.
+            self._backend._ensure_capacity(self._backend.count + groups * self.particles_per_source)
+            members_added = 0
+            for step in range(steps):
+                start = prepared.start_time + prepared.duration * step / steps
+                end = prepared.end_time if step == steps - 1 else prepared.start_time + prepared.duration * (step + 1) / steps
+                if end <= start:
+                    raise RuntimeError("A stochastic timestep cannot advance the physical clock.")
+                members = _released_members(prepared.start_time, prepared.duration,
+                    end, self.particles_per_source)
+                context.append_sources(prepared, groups=groups, first_id=first_id,
+                    first_member=members_added, members=members - members_added)
+                members_added = members
+                self._backend.advance(packet, start, end, self.seed,
+                    self.accepted_steps, self.max_crossings)
+                self.accepted_steps += 1
+            for name, amount in zip(("injection", "loading", "boundary_in"), totals, strict=True):
+                self._external[name].add(float(amount))
+            wp.copy(self._resident_water, prepared.water_end)
+            self._water = self._resident_water
+            self._physical_lower = self._logical_lower
+            self._physical_width = self._logical_width
+            self.current_time = prepared.end_time
+            statistics = self._backend.statistics()
+            self.last_budget = self._budget(statistics)
+            self.last_report = RandomWalkAdvanceReport(
+                prepared.start_time, prepared.end_time, steps, self._backend.count,
+                statistics["mobile"], statistics["retained"], statistics["exited"],
+                statistics["diffusion_attempts"], statistics["diffusion_rejections"], self.last_budget,
+            )
+            return self.last_report
+        except BaseException:
+            self.restore(saved)
             raise
 
     def run(self, intervals, *, output_times=()):

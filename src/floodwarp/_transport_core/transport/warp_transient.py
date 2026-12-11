@@ -403,6 +403,9 @@ class WarpTransientTransportBackend(WarpTransportBackend):
         self._end_problem = problem
         self._prepared = False
         self._changes_dry_status = False
+        self._host_water_current = True
+        self._checkpoint_slots = {}
+        self._device_stage_geometry = {}
 
     def reset(self, initial: Any, retained_mass: Any = 0.0) -> None:
         """Set a fresh accepted inventory at the currently accepted water volume.
@@ -410,6 +413,10 @@ class WarpTransientTransportBackend(WarpTransportBackend):
         :param initial: Nonnegative initial concentration, scalar or grid-shaped.
         :param retained_mass: Nonnegative mass in initially dry active cells only.
         """
+        if not self._host_water_current:
+            # Reset is an explicit host-input operation, outside accepted stepping.
+            self._accepted_water_host[:] = self.water.numpy()
+            self._host_water_current = True
         values = np.asarray(initial, dtype=self.dtype)
         if values.ndim == 0:
             values = np.full(self.shape, values.item(), dtype=self.dtype)
@@ -467,11 +474,36 @@ class WarpTransientTransportBackend(WarpTransportBackend):
         problem: Any,
         structure: tuple[np.ndarray, np.ndarray],
     ) -> tuple[np.ndarray, np.ndarray]:
+        if getattr(problem, "device_resident", False):
+            values = {
+                "injection_mass": problem.injection_mass,
+                "extraction": problem.extraction_rate,
+                "loading": problem.mass_loading_rate,
+                "source": problem.source,
+                "water_flow": problem.face_flow,
+                "inflow": problem.inflow,
+                "indptr": problem.dispersion_indptr,
+                "indices": problem.dispersion_indices,
+                "coefficients": problem.dispersion_data,
+                "offset": problem.dispersion_offset,
+                "diagonal": problem.linear_diagonal,
+            }
+            same_geometry = self._device_stage_geometry.get(id(arrays)) is problem.geometry
+            for name, value in values.items():
+                if same_geometry and name in ("indptr", "indices"):
+                    continue
+                if arrays[name].shape != value.shape:
+                    self._graphs.clear()
+                    arrays[name] = wp.empty_like(value)
+                wp.copy(arrays[name], value)
+            self._device_stage_geometry[id(arrays)] = problem.geometry
+            return structure
         if not np.array_equal(
             structure[0], problem.dispersion_indptr
         ) or not np.array_equal(structure[1], problem.dispersion_indices):
             # Release captured graphs before any referenced allocation can go away.
             self._graphs.clear()
+        self._device_stage_geometry.pop(id(arrays), None)
         for name, values in self._stage_values(problem).items():
             integer = name in ("indptr", "indices")
             host = np.ascontiguousarray(
@@ -495,6 +527,10 @@ class WarpTransientTransportBackend(WarpTransportBackend):
             raise ValueError(
                 "Transient preparation cannot change concentration precision."
             )
+        if getattr(problem, "device_resident", False):
+            if problem.grid is not self.problem.grid or problem.geometry.device != self._device:
+                raise ValueError("Resident transport cannot change geometry or device.")
+            return
         for name in ("active", "centres", "cell_widths", "neighbours", "cell_faces"):
             if not np.array_equal(getattr(problem, name), getattr(self.problem, name)):
                 raise ValueError(
@@ -509,6 +545,39 @@ class WarpTransientTransportBackend(WarpTransportBackend):
         """
         self._validate_geometry(start_problem)
         self._validate_geometry(end_problem)
+        if getattr(start_problem, "device_resident", False):
+            from .device_flow_kernels import retained_rows
+            prepared = start_problem.prepared
+            prepared._flags.zero_()
+            from .device_flow_kernels import compare_water
+            wp.launch(compare_water, dim=self.size,
+                inputs=[start_problem.water_volume, self.water, self.active, prepared._flags], device=self._device)
+            if int(prepared._flags.numpy()[0]) & 1:
+                raise ValueError("Trial start water differs from the accepted water volume.")
+            self._has_trial = False
+            self._prepared = False
+            self._start_structure = self._update_stage(self._start_arrays, start_problem, self._start_structure)
+            self._end_structure = self._update_stage(self._end_arrays, end_problem, self._end_structure)
+            wp.copy(self.candidate_water, end_problem.water_volume)
+            wp.launch(retained_rows, dim=self.size,
+                inputs=[self.active, self.candidate_water, end_problem.linear_diagonal, self.retained_rows], device=self._device)
+            self._changes_dry_status = prepared.changes_dry_status(start_problem.water_volume, end_problem.water_volume)
+            self._host_water_current = False
+            self._start_problem, self._end_problem = start_problem, end_problem
+            self._bind_stage(self._end_arrays)
+            self._prepared = True
+            return
+        if not self._host_water_current:
+            # Explicit host/reference packets may follow resident execution.
+            # Validate their supplied start against device state using one flag.
+            from .device_flow_kernels import compare_water
+            supplied = self._upload(start_problem.water_volume, wp.float64)
+            flag = wp.zeros(1, dtype=wp.int32, device=self._device)
+            wp.launch(compare_water, dim=self.size, inputs=[supplied, self.water, self.active, flag], device=self._device)
+            if int(flag.numpy()[0]) & 1:
+                raise ValueError("Trial start water differs from the accepted water volume.")
+            self._accepted_water_host[:] = start_problem.water_volume
+            self._host_water_current = True
         if not np.array_equal(start_problem.water_volume, self._accepted_water_host):
             raise ValueError(
                 "Trial start water differs from the accepted water volume."
@@ -543,15 +612,20 @@ class WarpTransientTransportBackend(WarpTransportBackend):
         self._bind_stage(self._end_arrays)
         self._prepared = True
 
-    def checkpoint(self) -> dict[str, Any]:
+    def checkpoint(self, *, slot=None) -> dict[str, Any]:
         """Copy accepted device arrays for an external interval transaction."""
-        return {
-            "owner": self,
-            "concentration": wp.clone(self.accepted),
-            "water_volume": wp.clone(self.water),
-            "solute_mass": wp.clone(self.mass),
-            "water_host": self._accepted_water_host.copy(),
-        }
+        saved = None if slot is None else self._checkpoint_slots.get(slot)
+        if saved is None:
+            saved = {"owner": self, "concentration": wp.empty_like(self.accepted),
+                "water_volume": wp.empty_like(self.water), "solute_mass": wp.empty_like(self.mass)}
+            if slot is not None:
+                self._checkpoint_slots[slot] = saved
+        wp.copy(saved["concentration"], self.accepted)
+        wp.copy(saved["water_volume"], self.water)
+        wp.copy(saved["solute_mass"], self.mass)
+        saved["water_host"] = self._accepted_water_host.copy() if self._host_water_current else None
+        saved["host_water_current"] = self._host_water_current
+        return saved
 
     def restore(self, checkpoint: dict[str, Any]) -> None:
         """Restore accepted state in place and invalidate any prepared trial.
@@ -563,7 +637,9 @@ class WarpTransientTransportBackend(WarpTransportBackend):
         wp.copy(self.accepted, checkpoint["concentration"])
         wp.copy(self.water, checkpoint["water_volume"])
         wp.copy(self.mass, checkpoint["solute_mass"])
-        self._accepted_water_host[:] = checkpoint["water_host"]
+        self._host_water_current = checkpoint.get("host_water_current", True)
+        if checkpoint["water_host"] is not None:
+            self._accepted_water_host[:] = checkpoint["water_host"]
         self._prepared = False
         self._has_trial = False
 
@@ -585,7 +661,8 @@ class WarpTransientTransportBackend(WarpTransportBackend):
         wp.copy(self.accepted, self.candidate)
         wp.copy(self.mass, self.candidate_mass)
         wp.copy(self.water, self.candidate_water)
-        self._accepted_water_host[:] = self._candidate_water_host
+        if self._host_water_current:
+            self._accepted_water_host[:] = self._candidate_water_host
         self._has_trial = False
         self._prepared = False
 

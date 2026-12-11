@@ -13,11 +13,13 @@ from .particles.native import floodwarp_particle_interval
 from .random_walk import RandomWalkTransportSolver
 from .sediment import SedimentTransportSolver
 from .sediment.native import (
+    _native_device_shear,
     _native_shear,
     _surface_field,
     floodwarp_sediment_interval,
 )
 from .transport.native_floodwarp import (
+    _resident_transport,
     _stage_reversal,
     _validate_native_geometry,
     _validate_receipt,
@@ -70,7 +72,7 @@ class FloodWarpTransactionAdvance:
     random_walk: Any
     sediment: Any
     reversal_retries: int
-    bed_shear_stress: np.ndarray | None
+    bed_shear_stress: Any
 
 
 class FloodWarpTransportTransaction:
@@ -94,6 +96,7 @@ class FloodWarpTransportTransaction:
         particles=None,
         random_walk=None,
         sediment=None,
+        device_resident=None,
     ):
         if solute is not None and (
             not isinstance(solute, TransientTransportSolver)
@@ -122,6 +125,12 @@ class FloodWarpTransportTransaction:
             raise ValueError("Select at least one transport consumer.")
         if len({id(item) for item in self._consumers}) != len(self._consumers):
             raise ValueError("Each consumer must be a distinct solver.")
+        self._device_resident = _resident_transport(
+            self._consumers, device_resident, hydraulics.device
+        )
+        if self._device_resident and not callable(getattr(hydraulics, "step_with_device_receipt", None)):
+            raise ValueError("Resident native transactions require device water receipts.")
+        self._native_geometry = hydraulics.transport_geometry() if self._device_resident else None
         self.current_time = float(hydraulics.time)
         self.receipts: tuple[Any, ...] = ()
         self.last_report: FloodWarpTransactionAdvance | None = None
@@ -147,19 +156,27 @@ class FloodWarpTransportTransaction:
     def sediment(self):
         return self._sediment
 
+    @property
+    def device_resident(self):
+        return self._device_resident
+
     def _validate(self):
+        _resident_transport(self._consumers, self.device_resident, self.hydraulics.device)
         for consumer in self._consumers:
-            _validate_native_geometry(self.hydraulics, consumer)
+            _validate_native_geometry(self.hydraulics, consumer, geometry=self._native_geometry)
         if self.hydraulics.time != self.current_time:
             raise ValueError("Native water and transaction clocks must agree.")
 
-    def checkpoint(self):
+    def checkpoint(self, *, slot=None):
         """Capture independent water, forcing, consumer and chronology states."""
         self._validate()
         return {
             "owner": id(self),
-            "native": self.hydraulics.capture_state(),
-            "consumers": tuple(item.checkpoint() for item in self._consumers),
+            "device_resident": self.device_resident,
+            "native": (self.hydraulics.capture_device_state(slot=slot)
+                if self.device_resident else self.hydraulics.capture_state()),
+            "consumers": tuple(item.checkpoint(slot=slot) if self.device_resident
+                else item.checkpoint() for item in self._consumers),
             "time": self.current_time,
             "receipts": self.receipts,
             "last_report": self.last_report,
@@ -171,7 +188,10 @@ class FloodWarpTransportTransaction:
             raise ValueError("Checkpoint belongs to a different transport transaction.")
         errors = []
         try:
-            self.hydraulics.restore_state(state=checkpoint["native"])
+            if checkpoint.get("device_resident", False):
+                self.hydraulics.restore_device_state(state=checkpoint["native"])
+            else:
+                self.hydraulics.restore_state(state=checkpoint["native"])
         except BaseException as error:
             errors.append(error)
         for consumer, saved in zip(self._consumers, checkpoint["consumers"]):
@@ -236,11 +256,11 @@ class FloodWarpTransportTransaction:
         if self.sediment is not None:
             if (prescribed is None) == (roughness is None):
                 raise ValueError("Specify bed_shear_stress or manning_n for sediment.")
-            if prescribed is not None:
+            if prescribed is not None and not self.device_resident:
                 prescribed = _surface_field(
                     prescribed, self.sediment.grid, "bed_shear_stress"
                 )
-            else:
+            elif prescribed is None and not self.device_resident:
                 shear_start = _native_shear(self.hydraulics, roughness, density)
         if int(maximum_retries) != maximum_retries or maximum_retries < 0:
             raise ValueError("maximum_retries must be a nonnegative integer.")
@@ -258,12 +278,17 @@ class FloodWarpTransportTransaction:
                 if not np.isfinite(value) or value <= 0.0:
                     raise ValueError(f"{name} must be finite and positive.")
                 cap = min(cap, float(value))
-        saved = self.checkpoint()
+        saved = self.checkpoint(slot=("native_transaction", id(self)))
         try:
             for attempt in range(int(maximum_retries) + 1):
-                receipt = self.hydraulics.step_with_receipt(
-                    remaining_time=cap, fixed_dt=cap
-                )
+                if self.device_resident:
+                    receipt = self.hydraulics.step_with_device_receipt(
+                        remaining_time=cap, fixed_dt=cap, checkpoint=saved["native"]
+                    )
+                else:
+                    receipt = self.hydraulics.step_with_receipt(
+                        remaining_time=cap, fixed_dt=cap
+                    )
                 _validate_receipt(receipt)
                 if any(
                     _stage_reversal(
@@ -334,18 +359,23 @@ class FloodWarpTransportTransaction:
         if self.sediment is not None:
             sediment_packet = floodwarp_sediment_interval(
                 self.sediment.grid, receipt,
+                _device_workspace=self.sediment.backend if self.device_resident else None,
                 water_balance_atol=self.sediment.water_balance_atol,
                 water_balance_rtol=self.sediment.water_balance_rtol,
                 **sediment_options,
             )
             if prescribed is None:
-                shear_end = _native_shear(self.hydraulics, roughness, density)
-                shear = _surface_field(
-                    0.5 * (shear_start + shear_end), self.sediment.grid, "bed shear"
-                )
+                if self.device_resident:
+                    shear = _native_device_shear(self.hydraulics, self.sediment, receipt, roughness, density)
+                else:
+                    shear_end = _native_shear(self.hydraulics, roughness, density)
+                    shear = _surface_field(
+                        0.5 * (shear_start + shear_end), self.sediment.grid, "bed shear"
+                    )
             else:
-                shear = prescribed.copy()
-            shear.flags.writeable = False
+                shear = prescribed if self.device_resident else prescribed.copy()
+            if not self.device_resident:
+                shear.flags.writeable = False
         solute_report = particle_report = walk_report = sediment_report = None
         if self.solute is not None:
             solute_report = self.solute.advance(
@@ -360,6 +390,10 @@ class FloodWarpTransportTransaction:
                 sediment_packet, bed_shear_stress=shear,
                 observation_cells=sediment_observations,
             )
+            if self.device_resident:
+                import warp as wp
+
+                shear = wp.clone(self.sediment.backend.bed_shear).reshape(self.sediment.grid.shape)
         return solute_report, particle_report, walk_report, sediment_report, shear
 
 

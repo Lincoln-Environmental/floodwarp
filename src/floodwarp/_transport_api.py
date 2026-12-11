@@ -10,7 +10,8 @@ class NativeTransportAPI:
     """
 
     def create_transport_transaction(
-        self, *, solute=None, particles=None, random_walk=None, sediment=None
+        self, *, solute=None, particles=None, random_walk=None, sediment=None,
+        device_resident=None,
     ):
         """Bind explicit consumers to one native water-step transaction.
 
@@ -23,6 +24,7 @@ class NativeTransportAPI:
         return create_transport_transaction(
             self, solute=solute, particles=particles,
             random_walk=random_walk, sediment=sediment,
+            device_resident=device_resident,
         )
 
     def create_solute_transport(self, initial_concentration=0.0, **options):

@@ -5,6 +5,8 @@ from .dispersion import hydrodynamic_dispersion, pore_velocity
 from .adapters import floodwarp_interval
 
 from .flow import FlowInterval
+from .device_flow import DeviceFlowInterval
+from .device_coupled import DeviceExchangeLinks
 
 from .coupled import CoupledAdvanceReport, CoupledTransportSolver, ExchangeLinks
 
@@ -31,6 +33,8 @@ __all__ = [
     "pore_velocity",
     "floodwarp_interval",
     "FlowInterval",
+    "DeviceFlowInterval",
+    "DeviceExchangeLinks",
     "CoupledAdvanceReport",
     "CoupledTransportSolver",
     "ExchangeLinks",

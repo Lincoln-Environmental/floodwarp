@@ -8,6 +8,7 @@ directly from the stated local sediment mass equations.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -22,6 +23,165 @@ from ..transport.warp_transient import (
 
 _CHUNK = 256
 _COUNT = 10
+
+
+@wp.kernel
+def _split_infiltration(
+    extraction: wp.array(dtype=wp.float64),
+    evaporation: wp.array(dtype=wp.float64),
+    transmission: wp.array(dtype=wp.float64),
+    scalar_transmission: wp.float64,
+    use_scalar: int,
+    output_extraction: wp.array(dtype=wp.float64),
+    output_evaporation: wp.array(dtype=wp.float64),
+    invalid: wp.array(dtype=wp.int32),
+):
+    cell = wp.tid()
+    fraction = scalar_transmission
+    if use_scalar == 0:
+        fraction = transmission[cell]
+    if not wp.isfinite(fraction) or fraction < wp.float64(0.0) or fraction > wp.float64(1.0):
+        wp.atomic_or(invalid, 0, 1)
+    output_extraction[cell] = fraction * extraction[cell]
+    output_evaporation[cell] = evaporation[cell] + (wp.float64(1.0) - fraction) * extraction[cell]
+
+
+def split_infiltration_device(packet: Any, transmission: Any, *, workspace: Any = None) -> Any:
+    """Split filtration into owned fields or a caller's private solver workspace."""
+    device = packet.extraction_volume.device
+    size = packet.extraction_volume.size
+    if workspace is not None and (workspace._device != device or workspace.size != size):
+        raise ValueError("Filtration workspace must match the sediment packet device and size.")
+    scalar = 0.0
+    use_scalar = 0
+    if isinstance(transmission, wp.array):
+        if transmission.dtype != wp.float64 or transmission.device != device or transmission.size != size:
+            raise ValueError("infiltration_transmission must match the packet's FP64 device field.")
+        field = transmission.flatten()
+    else:
+        host = np.asarray(transmission, dtype=np.float64)
+        if host.ndim == 0:
+            scalar = float(host)
+            use_scalar = 1
+            field = packet.extraction_volume
+        else:
+            try:
+                values = np.broadcast_to(host, packet.grid.shape)
+            except ValueError as error:
+                raise ValueError("infiltration_transmission must be scalar or surface shaped.") from error
+            if workspace is None:
+                field = wp.array(np.ascontiguousarray(values.reshape(-1)), dtype=wp.float64, device=device)
+            else:
+                field = workspace._transmission_input
+                field.assign(np.ascontiguousarray(values.reshape(-1)))
+    if workspace is None:
+        extraction = wp.empty_like(packet.extraction_volume)
+        evaporation = wp.empty_like(packet.evaporation_volume)
+        invalid = wp.zeros(1, dtype=wp.int32, device=device)
+    else:
+        extraction, evaporation = workspace._filtration_extraction, workspace._filtration_evaporation
+        invalid = workspace._forcing_invalid
+        invalid.zero_()
+    wp.launch(
+        _split_infiltration, dim=size,
+        inputs=[packet.extraction_volume, packet.evaporation_volume, field,
+            wp.float64(scalar), use_scalar, extraction, evaporation, invalid], device=device,
+    )
+    if int(invalid.numpy()[0]):
+        raise ValueError("infiltration_transmission must be finite and in [0,1].")
+    return replace(packet, extraction_volume=extraction, evaporation_volume=evaporation)
+
+
+@wp.kernel
+def _erosion_from_shear(
+    shear: wp.array(dtype=wp.float64),
+    coefficient: wp.array(dtype=wp.float64),
+    critical: wp.array(dtype=wp.float64),
+    area: wp.array(dtype=wp.float64),
+    active: wp.array(dtype=wp.int32),
+    output_shear: wp.array(dtype=wp.float64),
+    output_rate: wp.array(dtype=wp.float64),
+    invalid: wp.array(dtype=wp.int32),
+):
+    cell = wp.tid()
+    tau = shear[cell]
+    rate = wp.float64(0.0)
+    if not wp.isfinite(tau) or tau < wp.float64(0.0):
+        wp.atomic_or(invalid, 0, 1)
+    elif active[cell] != 0:
+        rate = coefficient[cell] * wp.max(tau / critical[cell] - wp.float64(1.0), wp.float64(0.0)) * area[cell]
+        if not wp.isfinite(rate):
+            wp.atomic_or(invalid, 0, 2)
+    output_shear[cell] = tau
+    output_rate[cell] = rate
+
+
+@wp.func
+def _manning_shear_value(state: wp.vec3d, roughness: wp.float64,
+        density: wp.float64, gravity: wp.float64, dry_depth: wp.float64):
+    shear = wp.float64(0.0)
+    if state[0] > dry_depth:
+        u = state[1] / state[0]
+        v = state[2] / state[0]
+        shear = density * gravity * roughness * roughness * (u * u + v * v) / wp.cbrt(state[0])
+    return shear
+
+
+@wp.kernel
+def _manning_endpoint_shear(
+    first: wp.array(dtype=wp.vec3d),
+    last: wp.array(dtype=wp.vec3d),
+    roughness: wp.array(dtype=wp.float64),
+    density: wp.float64,
+    gravity: wp.float64,
+    dry_depth: wp.float64,
+    output: wp.array(dtype=wp.float64),
+    invalid: wp.array(dtype=wp.int32),
+):
+    cell = wp.tid()
+    begin = first[cell]
+    end = last[cell]
+    n = roughness[cell]
+    valid = wp.isfinite(n) and n >= wp.float64(0.0)
+    for component in range(3):
+        valid = valid and wp.isfinite(begin[component]) and wp.isfinite(end[component])
+    valid = valid and begin[0] >= wp.float64(0.0) and end[0] >= wp.float64(0.0)
+    shear = wp.float64(0.0)
+    if valid:
+        shear = wp.float64(0.5) * (
+            _manning_shear_value(begin, n, density, gravity, dry_depth)
+            + _manning_shear_value(end, n, density, gravity, dry_depth)
+        )
+        valid = wp.isfinite(shear)
+    if not valid:
+        wp.atomic_or(invalid, 0, 1)
+    output[cell] = shear
+
+
+@wp.kernel
+def _horizontal_dispersion(source: wp.array3d(dtype=wp.float64), output: wp.array3d(dtype=wp.float64)):
+    cell = wp.tid()
+    for row in range(3):
+        for column in range(3):
+            value = wp.float64(0.0)
+            if row < 2 and column < 2:
+                value = source[cell, row, column]
+            output[cell, row, column] = value
+
+
+@wp.kernel
+def _validate_surface_forcing(
+    vertical: wp.array(dtype=wp.float64),
+    dispersion: wp.array3d(dtype=wp.float64),
+    invalid: wp.array(dtype=wp.int32),
+):
+    item = wp.tid()
+    if item < vertical.shape[0] and vertical[item] != wp.float64(0.0):
+        wp.atomic_or(invalid, 0, 1)
+    if item < dispersion.shape[0]:
+        for axis in range(3):
+            if dispersion[item, axis, 2] != wp.float64(0.0) or dispersion[item, 2, axis] != wp.float64(0.0):
+                wp.atomic_or(invalid, 0, 2)
 
 
 @wp.kernel
@@ -208,11 +368,31 @@ class WarpSedimentBackend(WarpTransientTransportBackend):
         settling_volume_rate: np.ndarray,
         device: str = "cpu",
         use_cuda_graphs: bool = True,
+        erosion_coefficient: Any = 0.0,
+        critical_shear_stress: Any = 1.0,
     ) -> None:
         super().__init__(problem, device=device, use_cuda_graphs=use_cuda_graphs)
         self.area_host = area.copy()
+        self.area = self._upload(area, wp.float64)
+        self.erosion_coefficient = self._upload(
+            np.broadcast_to(erosion_coefficient, (self.size,)), wp.float64
+        )
+        self.critical_shear_stress = self._upload(
+            np.broadcast_to(critical_shear_stress, (self.size,)), wp.float64
+        )
         self.settling_volume_rate = self._upload(settling_volume_rate, wp.float64)
         for name in (
+            "bed_shear",
+            "candidate_shear",
+            "candidate_erosion_rate",
+            "manning_shear",
+            "_previous_shear",
+            "_previous_erosion_rate",
+            "_shear_input",
+            "_roughness_input",
+            "_transmission_input",
+            "_filtration_extraction",
+            "_filtration_evaporation",
             "potential_erosion_rate",
             "bed_mass",
             "candidate_bed",
@@ -228,6 +408,8 @@ class WarpSedimentBackend(WarpTransientTransportBackend):
             setattr(
                 self, name, wp.zeros(self.size, dtype=wp.float64, device=self._device)
             )
+        self._forcing_invalid = wp.zeros(1, dtype=wp.int32, device=self._device)
+        self._horizontal_dispersion = wp.empty((self.size, 3, 3), dtype=wp.float64, device=self._device)
         self.original_concentration = wp.empty_like(self.accepted)
         self._exchange_blocks = (self.size + _CHUNK - 1) // _CHUNK
         self._exchange_partials_a = wp.zeros(
@@ -242,6 +424,7 @@ class WarpSedimentBackend(WarpTransientTransportBackend):
         self.suspended_total = 0.0
         self.bed_total = 0.0
         self._trial_totals = None
+        self._sediment_checkpoint_slots = {}
 
     def initialise_bed(self, values: np.ndarray, suspended_total: float) -> None:
         self.bed_mass.assign(values)
@@ -252,26 +435,126 @@ class WarpSedimentBackend(WarpTransientTransportBackend):
     def set_erosion(self, rate: np.ndarray) -> None:
         self.potential_erosion_rate.assign(rate)
 
-    def checkpoint(self) -> dict[str, Any]:
-        saved = super().checkpoint()
-        saved.update(
-            bed_mass=wp.clone(self.bed_mass),
-            erosion_mass=wp.clone(self.erosion_mass),
-            deposition_mass=wp.clone(self.deposition_mass),
-            sediment_totals=(
+    def _device_field(self, values: Any, buffer: Any, name: str) -> Any:
+        if isinstance(values, wp.array):
+            if values.dtype != wp.float64 or values.device != self._device or values.size != self.size:
+                raise ValueError(f"{name} must be a matching FP64 Warp field on the sediment device.")
+            return values.flatten()
+        host = np.asarray(values, dtype=np.float64)
+        if host.ndim == 0:
+            buffer.fill_(host.item())
+        else:
+            if host.shape not in (self.shape, self.shape[1:], (self.size,)):
+                raise ValueError(f"{name} must be scalar or a matching surface field.")
+            buffer.assign(np.ascontiguousarray(host.reshape(-1)))
+        return buffer
+
+    def set_shear(self, values: Any) -> None:
+        """Validate shear and derive erosion on device, committing both atomically."""
+        shear = self._device_field(values, self._shear_input, "bed_shear_stress")
+        self._forcing_invalid.zero_()
+        wp.launch(
+            _erosion_from_shear, dim=self.size,
+            inputs=[shear, self.erosion_coefficient, self.critical_shear_stress,
+                self.area, self.active, self.candidate_shear,
+                self.candidate_erosion_rate, self._forcing_invalid],
+            device=self._device,
+        )
+        invalid = int(self._forcing_invalid.numpy()[0])
+        if invalid & 1:
+            raise ValueError("bed_shear_stress must be finite and nonnegative.")
+        if invalid & 2:
+            raise ValueError("The potential erosion rate must be finite.")
+        wp.copy(self.bed_shear, self.candidate_shear)
+        wp.copy(self.potential_erosion_rate, self.candidate_erosion_rate)
+
+    def save_shear(self) -> None:
+        """Retain pre-request shear in persistent device rollback buffers."""
+        wp.copy(self._previous_shear, self.bed_shear)
+        wp.copy(self._previous_erosion_rate, self.potential_erosion_rate)
+
+    def restore_shear(self) -> None:
+        wp.copy(self.bed_shear, self._previous_shear)
+        wp.copy(self.potential_erosion_rate, self._previous_erosion_rate)
+
+    def endpoint_manning_shear(self, first: Any, last: Any, roughness: Any,
+            *, water_density: float, gravity: float, dry_depth: float) -> Any:
+        """Compute endpoint-average native Manning shear without field readback."""
+        for state in (first, last):
+            if (not isinstance(state, wp.array) or state.dtype != wp.vec3d
+                    or state.device != self._device or state.shape != (self.size,)):
+                raise ValueError("Native Manning states must be matching Warp vec3d arrays.")
+        for name, value in (("water_density", water_density), ("gravity", gravity)):
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be finite and positive.")
+        if not np.isfinite(dry_depth) or dry_depth < 0.0:
+            raise ValueError("dry_depth must be finite and nonnegative.")
+        field = self._device_field(roughness, self._roughness_input, "manning_n")
+        self._forcing_invalid.zero_()
+        wp.launch(
+            _manning_endpoint_shear, dim=self.size,
+            inputs=[first, last, field, wp.float64(water_density), wp.float64(gravity),
+                wp.float64(dry_depth), self.manning_shear, self._forcing_invalid],
+            device=self._device,
+        )
+        if int(self._forcing_invalid.numpy()[0]):
+            raise ValueError("Native Manning fields must be valid and produce finite shear.")
+        return self.manning_shear
+
+    def validate_surface_interval(self, interval: Any) -> None:
+        """Validate surface-only device forcing using one compact error word."""
+        self._forcing_invalid.zero_()
+        wp.launch(
+            _validate_surface_forcing,
+            dim=max(interval.qz_volume.size, self.size),
+            inputs=[interval.qz_volume, interval.dispersion, self._forcing_invalid],
+            device=self._device,
+        )
+        invalid = int(self._forcing_invalid.numpy()[0])
+        if invalid & 1:
+            raise ValueError("Surface sediment requires zero vertical face transfers.")
+        if invalid & 2:
+            raise ValueError("Surface sediment dispersion must contain horizontal components only.")
+
+    def surface_interval(self, interval: Any) -> Any:
+        """Keep scalar cell mixing horizontal, matching the host sediment contract."""
+        configuration = interval.dispersion_configuration
+        if configuration is None:
+            return interval
+        if configuration.ndim != 0 and configuration.shape != self.shape:
+            return interval
+        if configuration.ndim == 0 and float(configuration) == 0.0:
+            return interval
+        wp.launch(_horizontal_dispersion, dim=self.size,
+            inputs=[interval.dispersion, self._horizontal_dispersion], device=self._device)
+        return replace(interval, dispersion=self._horizontal_dispersion)
+
+    def checkpoint(self, *, slot: Any = None) -> dict[str, Any]:
+        saved = super().checkpoint() if slot is None else super().checkpoint(slot=slot)
+        arrays = None if slot is None else self._sediment_checkpoint_slots.get(slot)
+        if arrays is None:
+            arrays = {
+                name: wp.empty_like(getattr(self, name))
+                for name in ("bed_mass", "erosion_mass", "deposition_mass", "bed_shear", "potential_erosion_rate")
+            }
+            if slot is not None:
+                self._sediment_checkpoint_slots[slot] = arrays
+        for name, destination in arrays.items():
+            wp.copy(destination, getattr(self, name))
+        saved.update(arrays)
+        saved["sediment_totals"] = (
                 self.suspended_total,
                 self.bed_total,
                 self._erosion_total.total,
                 self._erosion_total.compensation,
                 self._deposition_total.total,
                 self._deposition_total.compensation,
-            ),
         )
         return saved
 
     def restore(self, checkpoint: dict[str, Any]) -> None:
         super().restore(checkpoint)
-        for name in ("bed_mass", "erosion_mass", "deposition_mass"):
+        for name in ("bed_mass", "erosion_mass", "deposition_mass", "bed_shear", "potential_erosion_rate"):
             wp.copy(getattr(self, name), checkpoint[name])
         (
             self.suspended_total,

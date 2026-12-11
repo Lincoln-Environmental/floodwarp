@@ -11,6 +11,7 @@ import numpy as np
 from ..mesh.structured3d import StructuredGrid3D
 from ..transport.flow import FlowInterval
 from ..transport.native_floodwarp import (
+    _resident_transport,
     _stage_reversal,
     _validate_native_geometry,
     _validate_receipt,
@@ -33,7 +34,7 @@ class NativeFloodWarpSedimentAdvance:
     receipt: Any
     transport: TransientAdvanceReport
     reversal_retries: int
-    bed_shear_stress: np.ndarray
+    bed_shear_stress: Any
 
 
 def _surface_field(value: Any, grid: StructuredGrid3D, name: str) -> np.ndarray:
@@ -114,6 +115,7 @@ def floodwarp_sediment_interval(
     mass_loading_rate: Any = 0.0,
     water_balance_atol: float = 1.0e-12,
     water_balance_rtol: float = 1.0e-10,
+    _device_workspace: Any = None,
 ) -> FlowInterval:
     """Map actual native water transfers with explicit sediment transmission.
 
@@ -137,6 +139,19 @@ def floodwarp_sediment_interval(
     """
     if grid.nz != 1:
         raise ValueError("FloodWarp sediment requires a one-layer surface grid.")
+    if getattr(receipt, "device_resident", False):
+        packet = floodwarp_receipt_interval(
+            grid, receipt, dispersion=dispersion,
+            inflow_concentrations=inflow_concentrations,
+            dispersion_boundaries=dispersion_boundaries,
+            injection_concentration=injection_concentration,
+            mass_loading_rate=mass_loading_rate,
+            water_balance_atol=water_balance_atol,
+            water_balance_rtol=water_balance_rtol,
+        )
+        from .warp_backend import split_infiltration_device
+
+        return split_infiltration_device(packet, infiltration_transmission, workspace=_device_workspace)
     transmission = _surface_field(
         infiltration_transmission, grid, "infiltration_transmission"
     )
@@ -174,6 +189,16 @@ def _native_shear(hydraulics: Any, manning_n: Any, water_density: float) -> np.n
     )
 
 
+def _native_device_shear(hydraulics: Any, sediment: SedimentTransportSolver,
+        receipt: Any, manning_n: Any, water_density: float) -> Any:
+    """Return endpoint-average shear in the sediment backend's device workspace."""
+    return sediment.backend.endpoint_manning_shear(
+        receipt.q_start, receipt.q_end, manning_n,
+        water_density=water_density, gravity=hydraulics.gravity,
+        dry_depth=hydraulics.dry_depth,
+    )
+
+
 def advance_floodwarp_sediment_step(
     hydraulics: Any,
     sediment: SedimentTransportSolver,
@@ -192,6 +217,7 @@ def advance_floodwarp_sediment_step(
     observation_cells: Any | None = None,
     maximum_retries: int = 16,
     minimum_time_step: float | None = None,
+    device_resident: bool | None = None,
 ) -> NativeFloodWarpSedimentAdvance:
     """Commit one live FloodWarp and sediment step together, or restore both.
 
@@ -217,9 +243,16 @@ def advance_floodwarp_sediment_step(
     :param observation_cells: Optional flat or (z,y,x) observation indices.
     :param maximum_retries: Maximum native retries after internal flux reversal.
     :param minimum_time_step: Positive minimum hydraulic retry duration.
+    :param device_resident: ``None`` selects resident receipts for Warp;
+        ``False`` selects explicit host receipts. Resident report arrays remain
+        on device until the caller requests ``numpy()`` or receipt ``to_host()``.
     """
     if not isinstance(sediment, SedimentTransportSolver):
         raise TypeError("sediment must be a SedimentTransportSolver.")
+    resident = _resident_transport((sediment,), device_resident, hydraulics.device)
+    if resident and (sediment.backend_name != "warp" or not callable(
+            getattr(hydraulics, "step_with_device_receipt", None))):
+        raise ValueError("Resident sediment requires Warp transport and native device receipts.")
     _validate_native_geometry(hydraulics, sediment)
     if bed_shear_stress is not None and manning_n is not None:
         raise ValueError("Supply prescribed bed_shear_stress or manning_n, not both.")
@@ -229,9 +262,10 @@ def advance_floodwarp_sediment_step(
         )
     prescribed = None
     if bed_shear_stress is not None:
-        prescribed = _surface_field(bed_shear_stress, sediment.grid, "bed_shear_stress")
+        prescribed = (bed_shear_stress if resident else
+            _surface_field(bed_shear_stress, sediment.grid, "bed_shear_stress"))
     shear_start = None
-    if manning_n is not None:
+    if manning_n is not None and not resident:
         shear_start = _native_shear(hydraulics, manning_n, water_density)
     if int(maximum_retries) != maximum_retries or maximum_retries < 0:
         raise ValueError("maximum_retries must be a nonnegative integer.")
@@ -246,16 +280,28 @@ def advance_floodwarp_sediment_step(
             if not np.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be finite and positive.")
             cap = min(cap, float(value))
-    hydraulic_checkpoint = hydraulics.capture_state()
-    sediment_checkpoint = sediment.checkpoint()
+    hydraulic_checkpoint = (hydraulics.capture_device_state(slot=("sediment", id(sediment)))
+        if resident else hydraulics.capture_state())
+    sediment_checkpoint = sediment.checkpoint(slot=("native_sediment", id(hydraulics))) if resident else sediment.checkpoint()
+
+    def restore_hydraulics():
+        if resident:
+            hydraulics.restore_device_state(state=hydraulic_checkpoint)
+        else:
+            hydraulics.restore_state(state=hydraulic_checkpoint)
+
     try:
         for attempt in range(int(maximum_retries) + 1):
-            receipt = hydraulics.step_with_receipt(remaining_time=cap, fixed_dt=cap)
+            if resident:
+                receipt = hydraulics.step_with_device_receipt(
+                    remaining_time=cap, fixed_dt=cap, checkpoint=hydraulic_checkpoint)
+            else:
+                receipt = hydraulics.step_with_receipt(remaining_time=cap, fixed_dt=cap)
             _validate_receipt(receipt)
             if _stage_reversal(
                 receipt, sediment.water_balance_atol, sediment.water_balance_rtol
             ):
-                hydraulics.restore_state(state=hydraulic_checkpoint)
+                restore_hydraulics()
                 sediment.restore(sediment_checkpoint)
                 cap = 0.5 * receipt.duration
                 if (
@@ -278,25 +324,34 @@ def advance_floodwarp_sediment_step(
                 mass_loading_rate=mass_loading_rate,
                 water_balance_atol=sediment.water_balance_atol,
                 water_balance_rtol=sediment.water_balance_rtol,
+                _device_workspace=sediment.backend if resident else None,
             )
             if prescribed is None:
-                shear_end = _native_shear(hydraulics, manning_n, water_density)
-                shear = _surface_field(
-                    0.5 * (shear_start + shear_end), sediment.grid, "bed shear"
-                )
+                if resident:
+                    shear = _native_device_shear(hydraulics, sediment, receipt, manning_n, water_density)
+                else:
+                    shear_end = _native_shear(hydraulics, manning_n, water_density)
+                    shear = _surface_field(
+                        0.5 * (shear_start + shear_end), sediment.grid, "bed shear"
+                    )
             else:
-                shear = prescribed.copy()
+                shear = prescribed if resident else prescribed.copy()
             report = sediment.advance(
                 packet, bed_shear_stress=shear, observation_cells=observation_cells
             )
-            shear.flags.writeable = False
+            if resident:
+                from .warp_backend import wp
+
+                shear = wp.clone(sediment.backend.bed_shear).reshape(sediment.grid.shape)
+            else:
+                shear.flags.writeable = False
             return NativeFloodWarpSedimentAdvance(receipt, report, attempt, shear)
         raise RuntimeError(
             "Native sediment coupling did not produce an accepted receipt."
         )
     except BaseException:
         try:
-            hydraulics.restore_state(state=hydraulic_checkpoint)
+            restore_hydraulics()
         finally:
             sediment.restore(sediment_checkpoint)
         raise

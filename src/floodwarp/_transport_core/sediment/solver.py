@@ -166,6 +166,8 @@ class SedimentTransportSolver(TransientTransportSolver):
                 self._settling_volume_rate,
                 device=self.device,
                 use_cuda_graphs=self.use_cuda_graphs,
+                erosion_coefficient=self.erosion_coefficient,
+                critical_shear_stress=self.critical_shear_stress,
             )
             backend.reset(concentration.reshape(self.grid.shape))
             backend.initialise_bed(bed, float(np.sum(suspended, dtype=np.float64)))
@@ -192,11 +194,26 @@ class SedimentTransportSolver(TransientTransportSolver):
         self.dry_event_steps = 0
         self.linear_iterations = 0
         self.limited_faces = 0
-        self._bed_shear = np.zeros(self.grid.size)
+        self._bed_shear = (
+            backend.bed_shear if self.backend_name == "warp" else np.zeros(self.grid.size)
+        )
 
     def _prepare_interval(self, interval: FlowInterval) -> Any:
         if not isinstance(interval, FlowInterval):
-            raise TypeError("Sediment forcing must be supplied as a FlowInterval.")
+            from ..transport.device_flow import DeviceFlowInterval
+
+            if not isinstance(interval, DeviceFlowInterval):
+                raise TypeError("Sediment forcing must be supplied as a FlowInterval.")
+            if self.backend_name != "warp":
+                raise ValueError("Device sediment intervals require the Warp backend.")
+            if self.backend is None:
+                raise RuntimeError("Initialise sediment before preparing device intervals.")
+            for boundary in (interval.inflow_concentrations, interval.dispersion_boundaries):
+                if boundary is not None and any(side in boundary for side in ("zmin", "zmax")):
+                    raise ValueError("Surface sediment cannot have vertical concentration boundaries.")
+            interval = self.backend.surface_interval(interval)
+            self.backend.validate_surface_interval(interval)
+            return super()._prepare_interval(interval)
         if np.any(np.asarray(interval.qz_volume) != 0.0):
             raise ValueError(
                 "Surface sediment uses horizontal face transfers; qz_volume must be zero."
@@ -222,6 +239,10 @@ class SedimentTransportSolver(TransientTransportSolver):
         return super()._prepare_interval(replace(interval, dispersion=tensor))
 
     def _set_shear(self, values: Any) -> None:
+        if self.backend_name == "warp":
+            self.backend.set_shear(values)
+            self._bed_shear = self.backend.bed_shear
+            return
         shear = cell_field(values, self.grid.shape, "bed_shear_stress")
         rate = (
             self.erosion_coefficient
@@ -234,10 +255,12 @@ class SedimentTransportSolver(TransientTransportSolver):
         self.backend.set_erosion(rate)
         self._bed_shear = shear
 
-    def checkpoint(self) -> dict[str, Any]:
+    def checkpoint(self, *, slot: Any = None) -> dict[str, Any]:
         """Capture suspended/bed state, gross exchanges and forcing for rollback."""
-        saved = super().checkpoint()
-        saved["bed_shear"] = self._bed_shear.copy()
+        saved = super().checkpoint() if slot is None else super().checkpoint(slot=slot)
+        saved["bed_shear"] = (
+            saved["backend"]["bed_shear"] if self.backend_name == "warp" else self._bed_shear.copy()
+        )
         return saved
 
     def restore(self, checkpoint: dict[str, Any]) -> None:
@@ -246,7 +269,10 @@ class SedimentTransportSolver(TransientTransportSolver):
         :param checkpoint: Checkpoint returned by this solver after its last reset.
         """
         super().restore(checkpoint)
-        self._set_shear(checkpoint["bed_shear"].reshape(self.grid.shape))
+        if self.backend_name == "warp":
+            self._bed_shear = self.backend.bed_shear
+        else:
+            self._set_shear(checkpoint["bed_shear"].reshape(self.grid.shape))
 
     def advance(
         self,
@@ -263,14 +289,20 @@ class SedimentTransportSolver(TransientTransportSolver):
         """
         self._require_state()
         prepared = self._prepare_interval(interval)
-        previous_shear = self._bed_shear.copy()
+        if self.backend_name == "warp":
+            self.backend.save_shear()
+        else:
+            previous_shear = self._bed_shear.copy()
         self._set_shear(bed_shear_stress)
         try:
             report = self._advance_prepared(
                 prepared, observation_cells=observation_cells
             )
         except BaseException:
-            self._set_shear(previous_shear.reshape(self.grid.shape))
+            if self.backend_name == "warp":
+                self.backend.restore_shear()
+            else:
+                self._set_shear(previous_shear.reshape(self.grid.shape))
             raise
         return SedimentAdvanceReport(
             **vars(report),
@@ -339,7 +371,7 @@ class SedimentTransportSolver(TransientTransportSolver):
             prepared = self._prepare_interval(packet)
             if prepared.start_time != self.current_time:
                 raise ValueError("Flow intervals must be contiguous and chronological.")
-            packet_checkpoint = self.checkpoint()
+            packet_checkpoint = self.checkpoint(slot="sediment_run_packet")
             try:
                 self._set_shear(shear)
                 targets = np.unique(

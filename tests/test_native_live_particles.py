@@ -166,9 +166,11 @@ def test_native_scalar_dispersion_is_horizontal_for_walks_and_sediment():
     )
     _assert_snapshots_equal(walk.snapshot(), tensor_walk.snapshot())
     packet = floodwarp_receipt_interval(walk.grid, result.receipt, dispersion=0.05)
+    packet = packet.to_host() if getattr(packet, "device_resident", False) else packet
     np.testing.assert_array_equal(packet.dispersion[..., 2, :], 0.0)
     tensor = np.array([[0.05, 0.02, 0.0], [0.02, 0.03, 0.0], [0.0, 0.0, 0.0]])
     packet = floodwarp_receipt_interval(walk.grid, result.receipt, dispersion=tensor)
+    packet = packet.to_host() if getattr(packet, "device_resident", False) else packet
     np.testing.assert_allclose(packet.dispersion[0, 0, 0], tensor)
     with pytest.raises(ValueError, match="horizontal components"):
         floodwarp_receipt_interval(

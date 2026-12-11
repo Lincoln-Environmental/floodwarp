@@ -40,6 +40,8 @@ def _packet(
     float,
     StructuredGrid3D | LayeredParticleGrid | None,
 ]:
+    if getattr(interval, "device_resident", False):
+        return interval, interval.start_time, interval.end_time, interval.grid
     if isinstance(interval, (FlowInterval, ParticleFlowInterval)):
         return interval, interval.start_time, interval.end_time, None
     if isinstance(interval, (PreparedFlowInterval, _PreparedParticleFlowInterval)):
@@ -149,6 +151,13 @@ class ParticleTracker:
         self._identity = object()
         self._cached_packet: FlowInterval | ParticleFlowInterval | None = None
         self._cached_segment: ParticleSegment | None = None
+        self._resident_geometry = None
+        self._resident_water = None
+        self._resident_flow_workspace = None
+        self._resident_source_grids = {}
+        self._resident_source_packet = None
+        self._resident_hydraulic_packet = None
+        self._checkpoint_fields = {}
 
     def reset(
         self,
@@ -425,21 +434,30 @@ class ParticleTracker:
             state["positions"] = self.grid.logical_to_physical(state["positions"])
         return ParticleSnapshot(time=self.time, **state)
 
-    def checkpoint(self) -> dict[str, Any]:
+    def checkpoint(self, *, slot=None) -> dict[str, Any]:
         """Copy all accepted state for restoration on this same tracker instance."""
         if self.time is None:
             raise RuntimeError("Release particles before taking a checkpoint.")
+        if self.backend == "warp":
+            from .device import checkpoint_field, copy_field
+            state = self._backend.checkpoint(slot=slot)
+        else:
+            copy_field = np.copy
+            state = self._backend.checkpoint()
         return {
             "owner": self._identity,
-            "state": self._backend.checkpoint(),
+            "state": state,
             "time": self.time,
             "water_reference": (
-                None if self._water_reference is None else self._water_reference.copy()
+                None if self._water_reference is None else
+                checkpoint_field(self._water_reference, self._checkpoint_fields, slot, "water")
+                if self.backend == "warp" else copy_field(self._water_reference)
             ),
             "geometry_reference": (
                 None
                 if self._geometry_reference is None
-                else tuple(values.copy() for values in self._geometry_reference)
+                else self._geometry_reference if slot is not None
+                else tuple(copy_field(values) for values in self._geometry_reference)
             ),
             "accepted_steps": self.accepted_steps,
             "last_report": self.last_report,
@@ -460,10 +478,14 @@ class ParticleTracker:
         self._backend.restore(checkpoint["state"])
         self.time = checkpoint["time"]
         water = checkpoint["water_reference"]
-        self._water_reference = None if water is None else water.copy()
+        if self.backend == "warp":
+            from .device import copy_field
+        else:
+            copy_field = np.copy
+        self._water_reference = None if water is None else copy_field(water)
         geometry = checkpoint["geometry_reference"]
         self._geometry_reference = (
-            None if geometry is None else tuple(values.copy() for values in geometry)
+            None if geometry is None else tuple(copy_field(values) for values in geometry)
         )
         self.accepted_steps = checkpoint["accepted_steps"]
         self.last_report = checkpoint["last_report"]
@@ -480,6 +502,8 @@ class ParticleTracker:
         :param interval: Raw/prepared FlowInterval or ParticleFlowInterval in physical time.
         :param stop_time: Optional target inside the packet in the tracking direction.
         """
+        if getattr(interval, "device_resident", False):
+            return self._advance_device(interval, stop_time=stop_time)
         if self.time is None:
             raise RuntimeError("Release particles with reset() before advancing.")
         segment, packet_start, packet_end = self._segment(interval)
@@ -498,9 +522,11 @@ class ParticleTracker:
                 "Particle advance must move inside the packet in the chosen direction."
             )
         water = segment.reference_water_at(self.time)
-        if self._water_reference is not None and not np.array_equal(
-            water, self._water_reference
-        ):
+        equal_water = np.array_equal
+        if self.backend == "warp":
+            from .device import same_field
+            equal_water = same_field
+        if self._water_reference is not None and not equal_water(water, self._water_reference):
             raise ValueError(
                 "Physical water storage is discontinuous between particle intervals."
             )
@@ -518,7 +544,7 @@ class ParticleTracker:
                     raise ValueError(
                         "Physical particle geometry is discontinuous between intervals."
                     )
-        checkpoint = self.checkpoint()
+        checkpoint = self.checkpoint(slot="particle_advance")
         old_crossings = int(self._backend.statistics()[5])
         try:
             if remap_before:
@@ -574,6 +600,82 @@ class ParticleTracker:
             return report
         except BaseException:
             self.restore(checkpoint)
+            raise
+
+    def _device_segment(self, interval):
+        if self.backend != "warp":
+            raise TypeError("Resident hydraulic packets require the Warp particle backend.")
+        if isinstance(self.grid, LayeredParticleGrid):
+            raise TypeError("Resident native packets require fixed structured terrain geometry.")
+        from .device import DeviceParticleGeometry, validate_device_grid
+        if self._resident_geometry is None:
+            self._resident_geometry = DeviceParticleGeometry(
+                self.grid, self._lower, self._width, self._neighbours, self.device,
+            )
+            from .warp_backend import wp
+            self._resident_water = wp.empty(self.grid.size, dtype=wp.float64, device=self._backend.device)
+        raw = getattr(interval, "interval", interval)
+        validate_device_grid(raw.grid, self.grid, self._resident_source_grids)
+        if raw is not self._resident_source_packet:
+            # Match ordinary host tracking: only the physical water ledger
+            # participates, irrespective of concentration or tensor settings.
+            self._resident_hydraulic_packet = replace(raw, grid=self.grid,
+                dispersion=0.0, dispersion_configuration=None, dispersion_token=None,
+                inflow_concentrations={"xmin": 0.0, "xmax": 0.0, "ymin": 0.0,
+                    "ymax": 0.0, "zmin": 0.0, "zmax": 0.0},
+                dispersion_boundaries=None, injection_concentration=0.0, mass_loading=0.0)
+            self._resident_source_packet = raw
+        prepared = self._resident_hydraulic_packet.prepare(self.grid,
+            water_balance_atol=self.water_balance_atol,
+            water_balance_rtol=self.water_balance_rtol,
+            workspace=self._resident_flow_workspace, cache=False, build_coefficients=False)
+        self._resident_flow_workspace = prepared
+        return self._resident_geometry.segment(prepared), prepared
+
+    def _advance_device(self, interval, *, stop_time=None):
+        """Advance native resident water without exporting any cell/parcel field."""
+        if self.time is None:
+            raise RuntimeError("Release particles with reset() before advancing.")
+        from .device import same_field
+        segment, prepared = self._device_segment(interval)
+        packet_start, packet_end = interval.start_time, interval.end_time
+        target = packet_end if self._sign == 1 else packet_start
+        if stop_time is not None:
+            target = float(stop_time)
+        if (not np.isfinite(target) or self.time < packet_start
+                or self.time > packet_end or target < packet_start
+                or target > packet_end or self._sign * (target - self.time) <= 0.0):
+            raise ValueError("Particle advance must move inside the packet in the chosen direction.")
+        water = segment.reference_water_at(self.time)
+        if self._water_reference is not None and not same_field(
+                water, self._water_reference, scratch=self._resident_geometry.continuity):
+            raise ValueError("Physical water storage is discontinuous between particle intervals.")
+        if self._geometry_reference is not None:
+            for actual, expected in zip(self._geometry_reference, (self._lower, self._width), strict=True):
+                if actual is not expected and not np.array_equal(actual, expected):
+                    raise ValueError("Physical particle geometry is discontinuous between intervals.")
+        saved = self.checkpoint(slot="particle_advance")
+        old_crossings = int(self._backend.statistics()[5])
+        try:
+            self._backend.advance(segment, self.time, target, self._sign,
+                self.sink_policy, self.max_crossings)
+            counts = self._backend.statistics()
+            report = ParticleAdvanceReport(
+                start_time=self.time, end_time=target,
+                active=int(counts[ParticleStatus.ACTIVE]), exited=int(counts[ParticleStatus.EXITED]),
+                dry=int(counts[ParticleStatus.DRY]), sinks=int(counts[ParticleStatus.SINK]),
+                sources=int(counts[ParticleStatus.SOURCE]), crossings=int(counts[5]) - old_crossings,
+            )
+            self.time = target
+            from .warp_backend import wp
+            wp.copy(self._resident_water, segment.reference_water_at(target))
+            self._water_reference = self._resident_water
+            self._geometry_reference = (self._lower, self._width)
+            self.accepted_steps += 1
+            self.last_report = report
+            return report
+        except BaseException:
+            self.restore(saved)
             raise
 
     def run(self, intervals, *, output_times: Any = ()) -> ParticleResult:

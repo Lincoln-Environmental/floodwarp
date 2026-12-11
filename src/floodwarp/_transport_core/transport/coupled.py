@@ -207,7 +207,7 @@ class NumpyCoupledBackend:
         self.mass[:] = mass
         self._pending = False
 
-    def checkpoint(self) -> dict[str, np.ndarray]:
+    def checkpoint(self, *, slot=None) -> dict[str, np.ndarray]:
         return {
             "concentration": self.state.copy(),
             "water_volume": self.water.copy(),
@@ -473,6 +473,8 @@ class CoupledTransportSolver:
             )
         backend.reset(concentration, water, mass)
         self.backend = backend
+        self._device_link_workspaces = {}
+        self._device_grid_sources = {}
         self._water = water.copy()
         self._initial_mass = float(np.sum(mass))
         self._scale = max(float(np.max(concentration)), np.finfo(float).tiny)
@@ -500,10 +502,13 @@ class CoupledTransportSolver:
 
     @property
     def water_volumes(self) -> dict[str, np.ndarray]:
-        """Return the accepted physical water volumes by domain."""
+        """Explicitly export accepted physical water volumes by domain."""
         self._require_state()
+        water = self._water
+        if water is None:
+            water = self.backend.water.numpy()
         return {
-            name: self._water[self.slices[name]].reshape(grid.shape).copy()
+            name: water[self.slices[name]].reshape(grid.shape).copy()
             for name, grid in self.grids.items()
         }
 
@@ -519,14 +524,14 @@ class CoupledTransportSolver:
             for name, grid in self.grids.items()
         }
 
-    def checkpoint(self) -> dict:
+    def checkpoint(self, *, slot=None) -> dict:
         """Capture the entire coupled transaction, including its cumulative ledger."""
         self._require_state()
         return dict(
             owner=id(self),
             backend_owner=id(self.backend),
-            backend=self.backend.checkpoint(),
-            water=self._water.copy(),
+            backend=self.backend.checkpoint(slot=slot),
+            water=None if self._water is None else self._water.copy(),
             time=self.current_time,
             scale=self._scale,
             counts=(self.accepted_steps, self.linear_iterations),
@@ -549,7 +554,7 @@ class CoupledTransportSolver:
         ):
             raise ValueError("Checkpoint belongs to a different coupled session.")
         self.backend.restore(checkpoint["backend"])
-        self._water = checkpoint["water"].copy()
+        self._water = None if checkpoint["water"] is None else checkpoint["water"].copy()
         self.current_time = checkpoint["time"]
         self._scale = checkpoint["scale"]
         self.accepted_steps, self.linear_iterations = checkpoint["counts"]
@@ -896,6 +901,13 @@ class CoupledTransportSolver:
         """
         self._require_state()
         self._mapping(intervals, "intervals")
+        if any(getattr(packet, "device_resident", False) for packet in intervals.values()):
+            from .device_coupled import advance_device_coupled
+
+            return advance_device_coupled(self, intervals, exchanges, record_exchange=record_exchange)
+        if self._water is None:
+            # Switching explicitly to host packets is a host reference boundary.
+            self._water = self.backend.water.numpy().copy()
         intervals = {
             name: import_flow_interval(packet) for name, packet in intervals.items()
         }
@@ -903,7 +915,7 @@ class CoupledTransportSolver:
         prepared, external, connections, final_time = self._prepare(
             intervals, exchanges
         )
-        checkpoint = self.checkpoint()
+        checkpoint = self.checkpoint(slot="coupled_advance")
         initial_count, initial_iterations = self.accepted_steps, self.linear_iterations
         forward, reverse = _CompensatedSum(), _CompensatedSum()
         receipts = np.zeros(connections[2].size) if record_exchange else None

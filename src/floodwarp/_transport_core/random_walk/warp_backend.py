@@ -791,6 +791,8 @@ class WarpRandomWalkBackend:
         self._packet: dict[str, Any] = {}
         self._prepared_packet = None
         self._count = 0
+        self._capacity = 0
+        self._checkpoint_slots = {}
         self._graph = None
         self._parameters = wp.zeros(5, dtype=wp.float64, device=self.device)
         self._integer_parameters = wp.zeros(4, dtype=wp.int64, device=self.device)
@@ -803,11 +805,31 @@ class WarpRandomWalkBackend:
             _COUNT_COLUMNS, dtype=wp.int64, device=self.device
         )
         self._blocks = 0
+        self._statistics_capacity = 0
         self._mass_partials_a = None
         self._mass_partials_b = None
         self._integer_partials_a = None
         self._integer_partials_b = None
         self._last_statistics = None
+        self._uploaded_geometry = {}
+
+    def _ensure_capacity(self, count):
+        """Grow parcel storage geometrically; accepted pointers persist between growths."""
+        if count <= self._capacity and self._accepted:
+            return
+        capacity = max(count, max(16, 2 * self._capacity))
+        accepted = {}
+        trial = {}
+        for name in _FIELDS:
+            shape = (capacity, 3) if name in ("positions", "logical_positions") else (capacity,)
+            accepted[name] = wp.empty(shape, dtype=self._dtype(name), device=self.device)
+            trial[name] = wp.empty_like(accepted[name])
+            if self._count and name in self._accepted:
+                elements = self._count * (3 if len(shape) == 2 else 1)
+                wp.copy(accepted[name], self._accepted[name], count=elements)
+        self._accepted, self._trial = accepted, trial
+        self._capacity = capacity
+        self._graph = None
 
     @property
     def count(self) -> int:
@@ -823,14 +845,16 @@ class WarpRandomWalkBackend:
 
     def _resize_statistics(self) -> None:
         blocks = max(1, (self._count + _CHUNK - 1) // _CHUNK)
-        if blocks != self._blocks:
-            self._blocks = blocks
+        self._blocks = blocks
+        if blocks > self._statistics_capacity:
+            capacity = max(blocks, (self._capacity + _CHUNK - 1) // _CHUNK)
+            self._statistics_capacity = capacity
             self._mass_partials_a = wp.zeros(
-                (blocks, _MASS_COLUMNS), dtype=wp.float64, device=self.device
+                (capacity, _MASS_COLUMNS), dtype=wp.float64, device=self.device
             )
             self._mass_partials_b = wp.empty_like(self._mass_partials_a)
             self._integer_partials_a = wp.zeros(
-                (blocks, _COUNT_COLUMNS), dtype=wp.int64, device=self.device
+                (capacity, _COUNT_COLUMNS), dtype=wp.int64, device=self.device
             )
             self._integer_partials_b = wp.empty_like(self._integer_partials_a)
 
@@ -840,22 +864,15 @@ class WarpRandomWalkBackend:
         :param state: All physical state, IDs, ages and counters from the controller.
         """
         count = len(state["masses"])
-        if count != self._count or not self._accepted:
+        self._ensure_capacity(count)
+        if count != self._count:
             self._graph = None
-            self._accepted = {}
-            self._trial = {}
-            self._count = count
-            for name in _FIELDS:
-                self._accepted[name] = wp.array(
-                    np.ascontiguousarray(state[name]),
-                    dtype=self._dtype(name),
-                    device=self.device,
-                )
-                self._trial[name] = wp.empty_like(self._accepted[name])
-            self._resize_statistics()
-        else:
-            for name in _FIELDS:
-                self._accepted[name].assign(np.ascontiguousarray(state[name]))
+        self._count = count
+        for name in _FIELDS:
+            incoming = wp.array(np.ascontiguousarray(state[name]), dtype=self._dtype(name), device=self.device)
+            if incoming.size:
+                wp.copy(self._accepted[name], incoming, count=incoming.size)
+        self._resize_statistics()
         self._last_statistics = None
 
     def append(self, state: dict[str, np.ndarray]) -> None:
@@ -868,36 +885,43 @@ class WarpRandomWalkBackend:
             return
         self._graph = None
         previous_count = self._count
+        self._ensure_capacity(previous_count + count)
         self._count += count
         for name in _FIELDS:
             vector = name in ("positions", "logical_positions")
-            shape = (self._count, 3) if vector else (self._count,)
-            destination = wp.empty(shape, dtype=self._dtype(name), device=self.device)
-            old = self._accepted[name]
-            if old.size:
-                wp.copy(destination, old, count=old.size)
             incoming = wp.array(
                 np.ascontiguousarray(state[name]),
                 dtype=self._dtype(name),
                 device=self.device,
             )
             offset = previous_count * 3 if vector else previous_count
-            wp.copy(destination, incoming, dest_offset=offset, count=incoming.size)
-            self._accepted[name] = destination
-            self._trial[name] = wp.empty_like(destination)
+            wp.copy(self._accepted[name], incoming, dest_offset=offset, count=incoming.size)
         self._resize_statistics()
         self._last_statistics = None
 
     def snapshot(self) -> dict[str, np.ndarray]:
         """Explicitly download independent copies of all accepted particle state."""
-        return {name: self._accepted[name].numpy().copy() for name in _FIELDS}
+        return {name: self._accepted[name].numpy()[:self._count].copy() for name in _FIELDS}
 
-    def checkpoint(self) -> dict[str, Any]:
+    def checkpoint(self, *, slot=None) -> dict[str, Any]:
         """Copy complete accepted state on device for an interval transaction."""
+        state = {} if slot is None else self._checkpoint_slots.get(slot, {})
+        for name in _FIELDS:
+            count = self._count if slot is None else self._capacity
+            shape = (count, 3) if name in ("positions", "logical_positions") else (count,)
+            target = state.get(name)
+            if target is None or target.shape != shape:
+                target = wp.empty(shape, dtype=self._dtype(name), device=self.device)
+                state[name] = target
+            elements = self._count * (3 if len(shape) == 2 else 1)
+            if elements:
+                wp.copy(target, self._accepted[name], count=elements)
+        if slot is not None:
+            self._checkpoint_slots[slot] = state
         return {
             "owner": self,
             "count": self._count,
-            "state": {name: wp.clone(self._accepted[name]) for name in _FIELDS},
+            "state": state,
         }
 
     def restore(self, checkpoint: dict[str, Any]) -> None:
@@ -911,14 +935,15 @@ class WarpRandomWalkBackend:
             )
         state = checkpoint["state"]
         count = int(checkpoint["count"])
-        if count != self._count or not self._accepted:
+        self._ensure_capacity(count)
+        if count != self._count:
             self._graph = None
-            self._count = count
-            self._accepted = {name: wp.empty_like(state[name]) for name in _FIELDS}
-            self._trial = {name: wp.empty_like(state[name]) for name in _FIELDS}
-            self._resize_statistics()
+        self._count = count
+        self._resize_statistics()
         for name in _FIELDS:
-            wp.copy(self._accepted[name], state[name])
+            elements = self._count * (3 if name in ("positions", "logical_positions") else 1)
+            if elements:
+                wp.copy(self._accepted[name], state[name], count=elements)
         self._last_statistics = None
 
     def statistics(self) -> dict[str, Any]:
@@ -1038,6 +1063,21 @@ class WarpRandomWalkBackend:
             data[name] = getattr(packet, name)
         for name, values in data.items():
             integer = name in ("neighbours", "active", "rank", "boundary_modes")
+            if isinstance(values, wp.array):
+                if values.device != self.device:
+                    raise ValueError("Random-walk forcing and parcel devices differ.")
+                current = self._packet.get(name)
+                geometry = name in ("cell_lower", "cell_width", "neighbours", "active", "cell_volumes", "physical_lower", "physical_width")
+                if geometry and self._uploaded_geometry.get(name) is values:
+                    continue
+                if current is None or current.shape != values.shape:
+                    self._graph = None
+                    current = wp.empty_like(values)
+                    self._packet[name] = current
+                wp.copy(current, values)
+                if geometry:
+                    self._uploaded_geometry[name] = values
+                continue
             host = np.ascontiguousarray(
                 values, dtype=np.int32 if integer else np.float64
             )
@@ -1089,7 +1129,8 @@ class WarpRandomWalkBackend:
     def _launch(self) -> None:
         self._failure.zero_()
         for name in _FIELDS:
-            wp.copy(self._trial[name], self._accepted[name])
+            elements = self._count * (3 if name in ("positions", "logical_positions") else 1)
+            wp.copy(self._trial[name], self._accepted[name], count=elements)
         packet, state = self._packet, self._trial
         wp.launch(
             _remobilise,
@@ -1230,5 +1271,6 @@ class WarpRandomWalkBackend:
             }
             raise RuntimeError(descriptions[failure])
         for name in _FIELDS:
-            wp.copy(self._accepted[name], self._trial[name])
+            elements = self._count * (3 if name in ("positions", "logical_positions") else 1)
+            wp.copy(self._accepted[name], self._trial[name], count=elements)
         self._last_statistics = None

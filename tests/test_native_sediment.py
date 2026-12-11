@@ -93,15 +93,15 @@ def test_actual_transmission_fraction_and_manning_shear(native_classes):
     packet = floodwarp_sediment_interval(
         sediment.grid, result.receipt, infiltration_transmission=0.25
     )
-    infiltration = result.receipt.extraction_depth[None, ...] * 6.0
-    np.testing.assert_allclose(packet.extraction_volume, 0.25 * infiltration)
-    np.testing.assert_allclose(packet.evaporation_volume, 0.75 * infiltration)
+    infiltration = result.receipt.to_host().extraction_depth[None, ...] * 6.0
+    np.testing.assert_allclose(packet.extraction_volume.numpy().reshape(sediment.grid.shape), 0.25 * infiltration)
+    np.testing.assert_allclose(packet.evaporation_volume.numpy().reshape(sediment.grid.shape), 0.75 * infiltration)
     final_hu, final_hv = hydraulic.get_momentum()
     final_shear = manning_bed_shear(
         hydraulic.get_water_depth(), final_hu, final_hv, 0.025
     )
     np.testing.assert_allclose(
-        result.bed_shear_stress[0], 0.5 * (start_shear + final_shear)
+        result.bed_shear_stress.numpy()[0], 0.5 * (start_shear + final_shear)
     )
     assert sediment.last_budget.extraction > 0.0
     assert abs(sediment.last_budget.mass_error) < 1.0e-11

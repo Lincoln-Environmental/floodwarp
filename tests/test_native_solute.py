@@ -63,7 +63,8 @@ def test_actual_native_sources_and_availability_limited_drain(native_classes, me
     advance = advance_floodwarp_step(
         hydraulic, transport, fixed_dt=0.1, injection_concentration=2.0
     )
-    receipt = advance.receipt
+    assert advance.receipt.device_resident
+    receipt = advance.receipt.to_host()
     assert receipt.method == method
     assert len(receipt.stages) == (1 if method == "fv1" else 2)
     assert len(receipt.sources) == (1 if method == "fv1" else 2)
@@ -74,11 +75,11 @@ def test_actual_native_sources_and_availability_limited_drain(native_classes, me
     assert abs(advance.transport.budget.mass_error) < 1.0e-14
     external = floodwarp_receipt_interval(
         transport.grid,
-        receipt,
+        advance.receipt,
         injection_concentration=2.0,
         linked_injection_volume=receipt.injection_depth,
         linked_extraction_volume=receipt.extraction_depth,
-    )
+    ).to_host()
     np.testing.assert_array_equal(external.extraction_volume, 0.0)
     np.testing.assert_array_equal(external.injection_volume, 0.0)
     np.testing.assert_allclose(
@@ -90,8 +91,9 @@ def test_actual_native_sources_and_availability_limited_drain(native_classes, me
     before = hydraulic.get_water_depth()
     hydraulic.set_source_rates(rain=0.0, infil=100.0)
     drained = advance_floodwarp_step(hydraulic, transport, fixed_dt=0.01)
-    np.testing.assert_array_equal(drained.receipt.extraction_depth, before)
-    np.testing.assert_array_equal(drained.receipt.water_depth_end, 0.0)
+    drained_receipt = drained.receipt.to_host()
+    np.testing.assert_array_equal(drained_receipt.extraction_depth, before)
+    np.testing.assert_array_equal(drained_receipt.water_depth_end, 0.0)
     np.testing.assert_array_equal(transport.snapshot()["solute_mass"], 0.0)
     assert drained.transport.dry_event_steps == 1
     assert hydraulic.time == transport.current_time
@@ -141,7 +143,7 @@ def test_actual_native_boundary_reversal_keeps_chronological_receipts(native_cla
                 fixed_dt=0.02,
                 inflow_concentrations={"xmin": 1.0, "xmax": 0.5},
             )
-            receipts.append(advance.receipt)
+            receipts.append(advance.receipt.to_host())
             assert abs(advance.transport.budget.mass_error) < 1.0e-12
     assert receipts[0].qx_volume[0, 0] > 0.0
     assert receipts[-1].qx_volume[0, -1] < 0.0

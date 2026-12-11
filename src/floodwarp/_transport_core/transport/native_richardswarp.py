@@ -4,8 +4,8 @@ RichardsWarp's native receipt API supplies physical mobile theta and
 accepted internal, boundary and source water increments, including native BDF2
 history. This module does not infer water transfers from pressure differences.
 Structured native NMPFA terrain cells retain their physical face moments and
-zero-specific-storage requirement. Host receipt snapshots are a correctness
-path, not a performance claim.
+zero-specific-storage requirement. Resident accepted receipts feed Warp
+consumers directly; host snapshots remain an explicit reference/export path.
 """
 
 from __future__ import annotations
@@ -194,6 +194,19 @@ def richardswarp_receipt_interval(
             "Native BDF2 history contains an unresolved water donor reversal. Restore the "
             "coupled checkpoint and explicitly restart temporal history before retrying."
         )
+    if getattr(receipt, "device_resident", False):
+        from .native_device import richardswarp_device_interval
+
+        return richardswarp_device_interval(
+            grid, receipt, dispersion=dispersion,
+            injection_concentration=injection_concentration,
+            evaporation_fraction=evaporation_fraction,
+            inflow_concentrations=inflow_concentrations,
+            dispersion_boundaries=dispersion_boundaries,
+            linked_top_volume=linked_top_volume,
+            water_balance_atol=water_balance_atol,
+            water_balance_rtol=water_balance_rtol,
+        )
     fields = receipt.logical_fields()
     if tuple(receipt.shape) != grid.shape:
         raise ValueError("Native receipt and physical transport shapes differ.")
@@ -271,7 +284,7 @@ class RichardsWarpTransportBridge:
     :param transport: A transient solver on ``richardswarp_transport_grid(session)``.
     """
 
-    def __init__(self, session: Any, transport: TransientTransportSolver) -> None:
+    def __init__(self, session: Any, transport: TransientTransportSolver, *, device_resident=None) -> None:
         if not isinstance(transport, TransientTransportSolver):
             raise TypeError("transport must be a TransientTransportSolver.")
         for name in (
@@ -288,6 +301,9 @@ class RichardsWarpTransportBridge:
             raise ValueError("Native hydraulic and solute geometry/masks differ.")
         self.session = session
         self.transport = transport
+        from .native_floodwarp import _resident_transport
+
+        self.device_resident = _resident_transport((transport,), device_resident, session.system.device)
         self.receipts: tuple[Any, ...] = ()
 
     def initialize(
@@ -307,12 +323,12 @@ class RichardsWarpTransportBridge:
         )
         self.receipts = ()
 
-    def checkpoint(self) -> dict[str, Any]:
+    def checkpoint(self, *, slot=None) -> dict[str, Any]:
         """Capture an independent same-session hydraulic and solute rollback point."""
         return {
             "owner": id(self),
-            "native": self.session.checkpoint(),
-            "transport": self.transport.checkpoint(),
+            "native": self.session.checkpoint(slot=slot),
+            "transport": self.transport.checkpoint(slot=slot),
             "receipts": self.receipts,
         }
 
@@ -353,7 +369,7 @@ class RichardsWarpTransportBridge:
             raise ValueError(
                 "Native water and solute clocks must agree before advancing."
             )
-        saved = self.checkpoint()
+        saved = self.checkpoint(slot=("native_solute_bridge", id(self)))
         trial_receipts, trial_reports = [], []
 
         def accepted_step(receipt: Any) -> None:
@@ -377,6 +393,7 @@ class RichardsWarpTransportBridge:
                 duration_s=duration_s,
                 maximum_wall_s=maximum_wall_s,
                 on_accepted_step=accepted_step,
+                receipt_mode="device" if self.device_resident else "host",
             )
         except BaseException:
             self.restore(saved)
