@@ -85,6 +85,13 @@ class FV2Solver(FullSWESolver):
             count if limiter == "adaptive" else 0, dtype=wp.int32, device=self.device
         )
         self._inverse = wp.empty(count, dtype=wp.float64, device=self.device)
+        # Once Hancock has reconstructed the midpoint, _inverse is dead
+        # until split_sources overwrites it on the next trial. Reuse those
+        # eight bytes per cell for a bounded (cell, outgoing faces) list.
+        self._donors = self._inverse.view(dtype=wp.vec2i)
+        compact = int(getattr(self, "compact_step", False))
+        self._donor_count = wp.zeros(compact, dtype=wp.int32, device=self.device)
+        self._step_scale = wp.empty(compact, dtype=wp.vec2d, device=self.device)
         self._slopes = [wp.zeros(count, dtype=wp.vec4d, device=self.device) for _ in range(2)]
         self._amounts = wp.zeros(count, dtype=wp.vec2d, device=self.device)
         self._flux = [
@@ -242,12 +249,20 @@ class FV2Solver(FullSWESolver):
         f = self._fields
         ctrl = self.ctrl
         n = self.nx * self.ny
-        self._launch(fv1.begin_step, 1, [ctrl, self._rain_times, self._rain_rates, len(self._times)])
-        self._launch(k.predictor, 1, [ctrl, f["fv2_cfl_predictor"]])
-        # Apply both boundary knot limits before any dt-dependent operation.
-        for axis, sample in zip(("x", "y"), self._samples, strict=True):
-            if self._stage_identity[axis] is not None:
-                self._launch(k.forcing_time, 1, [*self._stage_series[axis], sample, ctrl, 0])
+        compact = self._donor_count.size != 0
+        if compact:
+            self._launch(k.begin_hancock, 1, [
+                ctrl, self._rain_times, self._rain_rates, f["fv2_cfl_predictor"],
+                *self._stage_series["x"], self._samples[0], *self._stage_series["y"], self._samples[1],
+                self._step_scale, self._donor_count, self.dx, self.dy,
+            ])
+        else:
+            self._launch(fv1.begin_step, 1, [ctrl, self._rain_times, self._rain_rates, len(self._times)])
+            self._launch(k.predictor, 1, [ctrl, f["fv2_cfl_predictor"]])
+            # Apply both boundary knot limits before any dt-dependent operation.
+            for axis, sample in zip(("x", "y"), self._samples, strict=True):
+                if self._stage_identity[axis] is not None:
+                    self._launch(k.forcing_time, 1, [*self._stage_series[axis], sample, ctrl, 0])
         if self._tiles is not None:
             self._tiles.enqueue(
                 solver=self,
@@ -275,6 +290,7 @@ class FV2Solver(FullSWESolver):
             self.gravity,
             self.dry_depth,
             self._mixed_manning,
+            int(compact),
         ]
         self._launch_grid(k.split_sources, n, [*source_args, 0], layout=0)
         stages = (
@@ -317,7 +333,7 @@ class FV2Solver(FullSWESolver):
             face_q = q
             forcing_stage = stage
             if self.method_name == "fv1_hancock":
-                from floodwarp.fv1_plus_kernels import predict, slopes_predict
+                from floodwarp.fv1_plus_kernels import adaptive_predict, predict, slopes_predict
 
                 face_q = self._predicted
                 forcing_stage = 2
@@ -337,21 +353,24 @@ class FV2Solver(FullSWESolver):
                     self.gravity,
                     self.dry_depth,
                     self.cfl,
-                    self._mixed_predictor,
                 ]
-                if self._fuse_prediction:
-                    arguments.extend([self._shock_flags, f["bed"], self.nx, self.ny, self._limiter_code])
-                    arguments.extend([f["types_x"], f["types_y"], int(self.free_boundary_reconstruction == "one_sided")])
-                    self._launch_grid(slopes_predict, n, arguments, layout=0)
+                one_sided = self.free_boundary_reconstruction == "one_sided"
+                if not self._fuse_prediction:
+                    self._launch_grid(predict, n, [*arguments, self._mixed_predictor], layout=0)
+                elif compact and self.limiter == "adaptive" and one_sided and not self._mixed_predictor:
+                    arguments.extend([self._shock_flags, f["bed"], self.nx, self.ny, f["types_x"], f["types_y"]])
+                    self._launch_grid(adaptive_predict, n, arguments, layout=0)
                 else:
-                    self._launch_grid(predict, n, arguments, layout=0)
+                    arguments.extend([self._mixed_predictor, self._shock_flags, f["bed"], self.nx, self.ny])
+                    arguments.extend([self._limiter_code, f["types_x"], f["types_y"], int(one_sided)])
+                    self._launch_grid(slopes_predict, n, arguments, layout=0)
                 if type(self)._stage_forcing is not FV2Solver._stage_forcing:
                     self._stage_forcing(dest=face_q, stage=-1)
                     self._launch_grid(k.inverse_depth, n, [face_q, face_inverse, self.dry_depth], layout=0)
             if self._dynamic:
                 self._launch(k.reset_tiles, 1, self._face_tiles)
             for axis, name, spacing in ((0, "x", self.dx), (1, "y", self.dy)):
-                if forcing_stage and self._stage_identity[name] is not None:
+                if not compact and forcing_stage and self._stage_identity[name] is not None:
                     self._launch(
                         k.forcing_time,
                         1,
@@ -405,7 +424,9 @@ class FV2Solver(FullSWESolver):
                         self.cfl,
                         self._stage_momentum_mode,
                         self._flux_mode,
-                        self._omit_dry,
+                        # Zero-depth native Hancock centres have zero
+                        # slopes. The exact dry shortcut excludes stages.
+                        1 if compact else self._omit_dry,
                         self._mixed_flux,
                         tiles,
                         indices,
@@ -416,16 +437,23 @@ class FV2Solver(FullSWESolver):
             self._launch_grid(
                 k.donor_budget,
                 n,
-                [q, f["theta"], *self._flux[stage], ctrl, self.nx, self.dx, self.dy],
+                [q, f["theta"], *self._flux[stage], ctrl, self.nx, self.dx, self.dy,
+                 f["active"], self._donors, self._donor_count],
                 layout=0,
             )
-            for axis, flux in enumerate(self._flux[stage]):
-                self._launch_grid(
-                    k.limit_faces,
-                    flux.size,
-                    [flux, f["theta"], f["active"], self.nx, self.ny, axis],
-                    layout=axis + 1,
-                )
+            if compact:
+                stride = min(n, 8192)
+                self._launch(k.limit_donors, stride, [
+                    *self._flux[stage], f["theta"], self._donors, self._donor_count, self.nx, stride,
+                ])
+            else:
+                for axis, flux in enumerate(self._flux[stage]):
+                    self._launch_grid(
+                        k.limit_faces,
+                        flux.size,
+                        [flux, f["theta"], f["active"], self.nx, self.ny, axis],
+                        layout=axis + 1,
+                    )
             self._launch_grid(
                 k.euler,
                 n,
@@ -447,6 +475,7 @@ class FV2Solver(FullSWESolver):
                     self.dy,
                     self.gravity,
                     self.dry_depth,
+                    self._step_scale,
                 ],
                 layout=0,
             )
@@ -475,6 +504,7 @@ class FV2Solver(FullSWESolver):
                     self.ny,
                     axis,
                     width,
+                    int(compact),
                 ],
                 layout=axis + 1,
             )
@@ -488,23 +518,25 @@ class FV2Solver(FullSWESolver):
         self._launch(k.finish, 1, [ctrl, f["fv2_cfl_predictor"], self.condition, f["dt_histogram"]])
 
     def _load_extra_step_modules(self):
-        wp.load_module(module=k, device=self.device)
+        if not self._donor_count.size:
+            self._load_step_module(fv1)
+        self._load_step_module(k)
         if self._tiles is not None:
-            wp.load_module(module=hancock_tiles, device=self.device)
+            self._load_step_module(hancock_tiles)
             if self.device.is_cuda:
                 wp.load_module(module=hancock_tiles, device=self.device, block_dim=hancock_tiles.TILE_AREA)
         if self._structures is not None:
             from floodwarp import hancock_structures
 
-            wp.load_module(module=hancock_structures, device=self.device)
+            self._load_step_module(hancock_structures)
         if self.method_name == "fv1_hancock":
             from floodwarp import fv1_plus_kernels
 
-            wp.load_module(module=fv1_plus_kernels, device=self.device)
+            self._load_step_module(fv1_plus_kernels)
         if self._diagnostics is not None:
             from floodwarp import fv2_diagnostics
 
-            wp.load_module(module=fv2_diagnostics, device=self.device)
+            self._load_step_module(fv2_diagnostics)
 
     def _extra_loop_statistics(self, *, control):
         return dict(rejected_cfl_trials=int(control[16]))
@@ -575,7 +607,16 @@ class HancockSolver(FV2Solver):
     method_name = "fv1_hancock"
     integration = "unsplit_hancock_strang_drag"
 
-    def __init__(self, *, limiter=DEFAULT_HANCOCK_LIMITER, cfl_policy="legacy", structures=(), **options):
+    def __init__(self, *, limiter=DEFAULT_HANCOCK_LIMITER, cfl_policy="legacy", structures=(),
+                 compact_step=None, **options):
+        """Use compact_step=False to replay the original face-by-face schedule."""
+        if compact_step is None:
+            # Some validation runs replace the module's HancockSolver name
+            # with a subclass that instruments individual launches.
+            compact_step = type(self) is __class__
+        if not isinstance(compact_step, bool):
+            raise ValueError("compact_step must be a boolean")
+        self._compact_step = compact_step
         if cfl_policy not in ("legacy", "directional"):
             raise ValueError("Hancock CFL policy must be legacy or directional")
         self.cfl_policy = cfl_policy
@@ -584,6 +625,17 @@ class HancockSolver(FV2Solver):
             from floodwarp.hancock_structures import HancockStructures
 
             self._structures = HancockStructures(solver=self, structures=structures)
+
+    @property
+    def compact_step(self):
+        """The selected step schedule determines the scratch layout at construction."""
+        return self._compact_step
+
+    def execution_diagnostics(self):
+        report = super().execution_diagnostics()
+        report["compact_step"] = self.compact_step
+        report["scheduling_bytes"] += self._donor_count.capacity + self._step_scale.capacity
+        return report
 
     def get_structure_diagnostics(self):
         return self._structures.diagnostics() if self._structures is not None else []

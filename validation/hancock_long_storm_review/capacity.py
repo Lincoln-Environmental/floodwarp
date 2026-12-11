@@ -126,7 +126,9 @@ class ReferenceHancock(HancockSolver):
     def _launch_grid(self, kernel, count, inputs, *, layout):
         if kernel is hydraulic.split_sources:
             kernel = capacity_sources
-            inputs = [*inputs[:-2], inputs[-1]]
+            # This independent FP64 reference only takes the source stage.
+            # Strip the production Manning precision and compact-step flags.
+            inputs = [*inputs[:-3], inputs[-1]]
         return super()._launch_grid(
             kernel=kernel, count=count, inputs=inputs, layout=layout
         )

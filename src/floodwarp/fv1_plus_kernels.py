@@ -11,6 +11,19 @@ from floodwarp.fv2_kernels import (
 
 
 @wp.func
+def predictor_cfl(h: wp.float64, u: wp.float64, v: wp.float64, dx: wp.float64, dy: wp.float64,
+                  g: wp.float64, cfl: wp.float64, ctrl: wp.array(dtype=wp.float64)):
+    c = wp.sqrt(g * h)
+    ax = (wp.abs(u) + c) / dx
+    ay = (wp.abs(v) + c) / dy
+    if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
+        cfl_atomic_max(ctrl, X_SIGNAL_RATE, ax)
+        cfl_atomic_max(ctrl, Y_SIGNAL_RATE, ay)
+    else:
+        cfl_atomic_min(ctrl, 17, wp.float64(0.5) * cfl / wp.max(ax, ay))
+
+
+@wp.func
 def predict_cell(
     k: int,
     x: wp.vec4d,
@@ -78,14 +91,7 @@ def predict_cell(
     else:
         out[k] = candidate
         inverse_mid[k] = wet_inverse(candidate[0], dry)
-    c = wp.sqrt(g * h)
-    ax = (wp.abs(u) + c) / dx
-    ay = (wp.abs(v) + c) / dy
-    if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
-        cfl_atomic_max(ctrl, X_SIGNAL_RATE, ax)
-        cfl_atomic_max(ctrl, Y_SIGNAL_RATE, ay)
-    else:
-        cfl_atomic_min(ctrl, 17, wp.float64(0.5) * cfl / wp.max(ax, ay))
+    predictor_cfl(h, u, v, dx, dy, g, cfl, ctrl)
 
 
 @scheduled_kernel
@@ -148,3 +154,57 @@ def slopes_predict(
     x = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope, mixed_predictor)
     y = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope, mixed_predictor)
     predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, dx, dy, g, dry, cfl, mixed_predictor)
+
+
+@scheduled_kernel
+def adaptive_predict(
+    q: wp.array(dtype=wp.vec3d),
+    out: wp.array(dtype=wp.vec3d),
+    inverse: wp.array(dtype=wp.float64),
+    inverse_mid: wp.array(dtype=wp.float64),
+    sx: wp.array(dtype=wp.vec4d),
+    sy: wp.array(dtype=wp.vec4d),
+    active: wp.array(dtype=wp.int32),
+    fallback: wp.array(dtype=wp.uint8),
+    ctrl: wp.array(dtype=wp.float64),
+    dx: wp.float64,
+    dy: wp.float64,
+    g: wp.float64,
+    dry: wp.float64,
+    cfl: wp.float64,
+    flags: wp.array(dtype=wp.int32),
+    bed: wp.array(dtype=wp.float64),
+    nx: int,
+    ny: int,
+    types_x: wp.array(dtype=wp.int32),
+    types_y: wp.array(dtype=wp.int32),
+    work: Any,
+):
+    k = scheduled_index(wp.tid(), work)
+    if k < 0:
+        return
+    # A dry centre has two zero slopes and no CFL contribution. Keep its
+    # real depth so a positive film can still feed the face solver.
+    if q[k][0] <= dry or active[k] == 0:
+        out[k] = q[k]
+        inverse_mid[k] = wp.float64(0.0)
+        sx[k] = wp.vec4d(wp.float64(0.0))
+        sy[k] = wp.vec4d(wp.float64(0.0))
+        fallback[k] = wp.uint8(0)
+        return
+    # Compile the default FP64 predictor without the mixed-advection branches.
+    x = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, 2, 1, 0)
+    y = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, 2, 1, 0)
+    # Zero reconstruction makes the Taylor increment exactly zero. Uniform
+    # wet cells still constrain both characteristic speeds, even at rest.
+    if x == wp.vec4d(wp.float64(0.0)) and y == wp.vec4d(wp.float64(0.0)):
+        v = q[k]
+        inv = inverse[k]
+        out[k] = v
+        inverse_mid[k] = inv
+        sx[k] = x
+        sy[k] = y
+        fallback[k] = wp.uint8(0)
+        predictor_cfl(v[0], v[1] * inv, v[2] * inv, dx, dy, g, cfl, ctrl)
+        return
+    predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, dx, dy, g, dry, cfl, 0)

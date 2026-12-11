@@ -348,12 +348,18 @@ class FullSWESolver(NativeTransportAPI):
         wp.launch(kernels.finish_step, dim=1,
             inputs=[self.ctrl, self.condition, self._fields["dt_histogram"], self.minimum_dt], device=self.device)
 
+    def _load_step_module(self, module):
+        # Warp 1.17 CPU launches use block_dim=1. Match it on preload
+        # so the first hydraulic step does not compile a second module.
+        wp.load_module(module=module, device=self.device, block_dim=1 if self.device.is_cpu else None)
+
     def _load_extra_step_modules(self):
         """Preload extension kernels before graph capture and timing."""
+        self._load_step_module(kernels)
         if self._source_depths is not None:
             from floodwarp import fv1_cfl
 
-            wp.load_module(module=fv1_cfl, device=self.device)
+            self._load_step_module(fv1_cfl)
 
     def _extra_loop_statistics(self, *, control):
         return {}
@@ -387,13 +393,12 @@ class FullSWESolver(NativeTransportAPI):
         self.ctrl.assign(ctrl)
         self.condition.fill_(1)
         began = perf_counter()
-        wp.load_module(module=kernels, device=self.device)
         if self._sparse_execution is not None:
             from floodwarp import sparse_fv1_kernels
-            wp.load_module(module=sparse_fv1_kernels, device=self.device)
+            self._load_step_module(sparse_fv1_kernels)
         if self._culverts is not None:
             from floodwarp import full_swe_culverts
-            wp.load_module(module=full_swe_culverts, device=self.device)
+            self._load_step_module(full_swe_culverts)
         self._load_extra_step_modules()
         compilation = perf_counter() - began
         capture_seconds = 0.
@@ -406,7 +411,10 @@ class FullSWESolver(NativeTransportAPI):
             graph=supported
         if graph and self._graph is None:
             began = perf_counter()
-            with wp.ScopedCapture(device=self.device, force_module_load=True) as body:
+            # Native compact Hancock preloads exactly the modules and tile
+            # sizes used by this graph. Avoid eagerly compiling unrelated models.
+            preload_all = not getattr(self, "compact_step", False)
+            with wp.ScopedCapture(device=self.device, force_module_load=preload_all) as body:
                 self._enqueue_step()
             with wp.ScopedCapture(device=self.device) as loop:
                 wp.capture_while(self.condition, while_body=body.graph)

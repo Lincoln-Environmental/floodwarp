@@ -235,6 +235,26 @@ faces and a stencil halo. The solver rebuilds it on device for every trial.
 Dense, static-mask sparse and dynamic face scheduling remain selectable.
 The public Hancock default continues to use dense execution.
 
+Native Hancock uses `compact_step=True` on both Warp devices. This is
+independent of the execution mode. One device kernel sets the trial time,
+limits the step at rainfall and stage knots, and samples the midpoint
+stages. A cell that would exhaust its available depth queues its outgoing
+faces for limiting. A face with zero discharge still carries pressure and
+keeps its original left or bottom owner. The list reuses the depth
+reciprocal array after the face calculation and resets on every retry.
+
+Set `compact_step=False` when creating a Hancock model to compare against
+the original two face passes. Research subclasses retain those passes by
+default. Either choice can resume the same checkpoint. The CFL rule,
+precision options, accepted fluxes and water accounting are unchanged.
+
+Run `python -m validation.hancock_device_cost` from the repository root for
+a paired CUDA measurement. The script times a synchronised hydraulic
+interval after warmup and graph capture. It checks the checkpoint arrays,
+control values, predictor fallback and water balance after timing.
+For the same comparison on a single Warp CPU thread, call
+`compare(case="orton", mode="dense", device="cpu")` from that module.
+
 The factory default `manning_precision="fp32_power"` evaluates the depth
 power in the Hancock Manning denominator in FP32 over its normal range.
 Conservative state, terrain differences, momentum norm, CFL and water

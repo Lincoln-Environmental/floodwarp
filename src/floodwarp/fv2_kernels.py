@@ -5,7 +5,9 @@ from typing import Any
 import warp as wp
 
 from floodwarp.hancock_tiles import scheduled_index, scheduled_kernel
-from floodwarp.full_swe_kernels import endpoint_hll_speeds, hll_speeds, stage_boundary_state, low_froude_pressure
+from floodwarp.full_swe_kernels import (
+    endpoint_hll_speeds, forcing_clock, hll_speeds, low_froude_pressure, stage_boundary_state,
+)
 
 
 @wp.func_native("""
@@ -256,27 +258,36 @@ def split_sources(
     g: wp.float64,
     dry: wp.float64,
     mixed_manning: int,
+    compact: int,
     stage: int,
     work: Any,
 ):
+    if stage != 0 and (ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0)):
+        return
     k = scheduled_index(wp.tid(), work)
     if k < 0:
         return
     if active[k] == 0:
         return
     dt = ctrl[2] * wp.float64(0.5)
-    state = q[k]
-    rate = rain[k] + mult[k] * (ctrl[9] + (wp.float64(0.5) + wp.float64(wp.min(stage, 1))) * dt * ctrl[11])
-    history = soil[k]
-    if stage != 0:
-        if ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0):
-            return
+    state = wp.vec3d(wp.float64(0.0))
+    if stage == 0:
+        state = q[k]
+    else:
         state = end[k]
         if stage == 1:
             state = wp.float64(0.5) * (start[k] + end[k])
         state = drag(state, n[k], dt, g, dry, mixed_manning)
-        history += amounts[k][1]
-    change = water_exchange(state, history, rate, dt, infil[k], f0[k], fd[k], cond[k])
+    rate = rain[k] + mult[k] * (ctrl[9] + (wp.float64(0.5) + wp.float64(wp.min(stage, 1))) * dt * ctrl[11])
+    # Constant-capacity and rain-only cells never use the soil history.
+    history = wp.float64(0.0)
+    depth_scale = wp.float64(1.0)
+    if compact == 0 or f0[k] != cond[k]:
+        history = soil[k]
+        depth_scale = fd[k]
+        if stage != 0:
+            history += amounts[k][1]
+    change = water_exchange(state, history, rate, dt, infil[k], f0[k], depth_scale, cond[k])
     state = wp.vec3d(change[0], state[1] * change[1], state[2] * change[1])
     if stage == 0:
         start[k] = drag(state, n[k], dt, g, dry, mixed_manning)
@@ -289,8 +300,12 @@ def split_sources(
             state[1] = wp.float64(0.0)
             state[2] = wp.float64(0.0)
         q[k] = state
-        soil[k] += amounts[k][1] + change[3]
-        rain_sum[k] += amounts[k][0] + change[2]
+        removed = amounts[k][1] + change[3]
+        added = amounts[k][0] + change[2]
+        if compact == 0 or removed != wp.float64(0.0):
+            soil[k] += removed
+        if compact == 0 or added != wp.float64(0.0):
+            rain_sum[k] += added
         # Optional receipt storage keeps the actual second source stage. The
         # first half remains unchanged for the accepted infiltration history.
         if amounts.shape[0] > q.shape[0]:
@@ -753,7 +768,7 @@ def faces(
     ar = b >= 0 and active[wp.max(b, 0)] != 0
     zero = wp.float64(0.0)
     if (not al and not ar) or (
-        sparse != 0 and types[k] != 3 and q[wp.max(a, 0)][0] == zero and q[wp.max(b, 0)][0] == zero
+        sparse != 0 and q[wp.max(a, 0)][0] == zero and q[wp.max(b, 0)][0] == zero and types[k] != 3
     ):
         flux[k] = wp.vec3d(zero)
         pressure[k] = wp.vec2d(zero)
@@ -832,8 +847,14 @@ def donor_budget(
     nx: int,
     dx: wp.float64,
     dy: wp.float64,
+    active: wp.array(dtype=wp.int32),
+    donors: wp.array(dtype=wp.vec2i),
+    count: wp.array(dtype=wp.int32),
     work: Any,
 ):
+    # Only the single-stage path has finished all signal reductions here.
+    if count.shape[0] != 0 and (ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0)):
+        return
     k = scheduled_index(wp.tid(), work)
     if k < 0:
         return
@@ -848,6 +869,42 @@ def donor_budget(
         if out * dt >= budget:
             factor = (wp.float64(1.0) - wp.float64(2.0e-15)) * budget / (out * dt)
     theta[k] = factor
+    if count.shape[0] != 0 and factor != wp.float64(1.0) and active[k] != 0:
+        # Freeze ownership while every face still has its raw flux. As in
+        # limit_faces, zero mass flux belongs to the left/bottom cell: it
+        # may still carry a nonzero pressure force. Never queue a ghost.
+        mask = int(fx[w][0] < zero) | (int(fx[w + 1][0] >= zero) << 1)
+        mask |= (int(fy[k][0] < zero) << 2) | (int(fy[k + nx][0] >= zero) << 3)
+        slot = wp.atomic_add(count, 0, 1)
+        donors[slot] = wp.vec2i(k, mask)
+
+
+@wp.kernel
+def limit_donors(
+    fx: wp.array(dtype=wp.vec3d),
+    fy: wp.array(dtype=wp.vec3d),
+    theta: wp.array(dtype=wp.float64),
+    donors: wp.array(dtype=wp.vec2i),
+    count: wp.array(dtype=wp.int32),
+    nx: int,
+    stride: int,
+):
+    # One writer per face even when adjacent donors both need limiting.
+    # The fixed launch size also works inside a captured conditional loop.
+    for slot in range(wp.tid(), count[0], stride):
+        item = donors[slot]
+        k = item[0]
+        mask = item[1]
+        w = k + k / nx
+        factor = theta[k]
+        if (mask & 1) != 0:
+            fx[w] *= factor
+        if (mask & 2) != 0:
+            fx[w + 1] *= factor
+        if (mask & 4) != 0:
+            fy[k] *= factor
+        if (mask & 8) != 0:
+            fy[k + nx] *= factor
 
 
 @scheduled_kernel
@@ -890,21 +947,32 @@ def euler(
     dy: wp.float64,
     g: wp.float64,
     dry: wp.float64,
+    step_scale: wp.array(dtype=wp.vec2d),
     work: Any,
 ):
     k = scheduled_index(wp.tid(), work)
     if k < 0:
         return
-    if stage == 0 and flags.shape[0] > 0:
+    compact = step_scale.shape[0] != 0
+    # Hancock has no subsequent RK stage. Its next first source pass
+    # regenerates both the reciprocal and the shock flags before use.
+    prepare_next = not compact and stage == 0
+    if prepare_next and flags.shape[0] > 0:
         flags[k] = 0
     if active[k] == 0 or ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0):
+        if compact:
+            return
         dest[k] = q[k]
-        if stage == 0:
+        if prepare_next:
             inverse[k] = wet_inverse(q[k][0], dry)
         return
     w = k + k / nx
     h = source_state[k][0]
-    dt = ctrl[2]
+    scale = wp.vec2d(wp.float64(0.0))
+    if compact:
+        scale = step_scale[0]
+    else:
+        scale = wp.vec2d(ctrl[2] / dx, ctrl[2] / dy)
     v = q[k]
     west = fx[w]
     east = fx[w + 1]
@@ -914,16 +982,16 @@ def euler(
     east[1] -= px[w + 1][0]
     south[2] -= py[k][1]
     north[2] -= py[k + nx][0]
-    v += (dt / dx) * (west - east) + (dt / dy) * (south - north)
-    v[1] -= dt / dx * g * h * sx[k][0]
-    v[2] -= dt / dy * g * h * sy[k][0]
+    v += scale[0] * (west - east) + scale[1] * (south - north)
+    v[1] -= scale[0] * g * h * sx[k][0]
+    v[2] -= scale[1] * g * h * sy[k][0]
     if v[0] < wp.float64(0.0) or not wp.isfinite(v):
         wp.atomic_add(ctrl, 7, wp.float64(1.0))
     if v[0] <= dry:
         v[1] = wp.float64(0.0)
         v[2] = wp.float64(0.0)
     dest[k] = v
-    if stage == 0:
+    if prepare_next:
         inverse[k] = wet_inverse(v[0], dry)
 
 
@@ -941,15 +1009,22 @@ def accept_faces(
     ny: int,
     axis: int,
     width: wp.float64,
+    single: int,
     work: Any,
 ):
     if ctrl[2] <= ctrl[17] and ctrl[7] == wp.float64(0.0):
         k = scheduled_index(wp.tid(), work)
         if k < 0:
             return
-        mean = wp.float64(0.5) * (first[k] + second[k])
+        # Hancock has one midpoint flux. Keep the same ledger arithmetic
+        # while avoiding a second load of the same three FP64 components.
+        first_flux = first[k]
+        last_flux = first_flux
+        if single == 0:
+            last_flux = second[k]
+        mean = wp.float64(0.5) * (first_flux + last_flux)
         flux[k] = mean
-        if first[k][0] == wp.float64(0.0) and second[k][0] == wp.float64(0.0):
+        if first_flux[0] == wp.float64(0.0) and last_flux[0] == wp.float64(0.0):
             return
         volume[k] += ctrl[2] * width * mean[0]
         pair = indices(k, axis, nx, ny)
@@ -959,14 +1034,14 @@ def accept_faces(
             sign = wp.where(a, wp.float64(1.0), wp.float64(-1.0))
             cell = wp.where(a, pair[0], pair[1])
             scale = wp.float64(0.5) * ctrl[2] * width
-            p = sign * first[k][0]
-            r = sign * second[k][0]
+            p = sign * first_flux[0]
+            r = sign * last_flux[0]
             wp.atomic_add(outflow, cell, scale * (wp.max(p, wp.float64(0.0)) + wp.max(r, wp.float64(0.0))))
             wp.atomic_add(inflow, cell, -scale * (wp.min(p, wp.float64(0.0)) + wp.min(r, wp.float64(0.0))))
 
 
-@wp.kernel
-def predictor(ctrl: wp.array(dtype=wp.float64), previous: wp.array(dtype=wp.float64)):
+@wp.func
+def predict_timestep(ctrl: wp.array(dtype=wp.float64), previous: wp.array(dtype=wp.float64)):
     if previous[0] > wp.float64(0.0):
         ctrl[2] = wp.min(ctrl[2], previous[0])
     ctrl[17] = wp.float64(1.0e100)
@@ -976,14 +1051,19 @@ def predictor(ctrl: wp.array(dtype=wp.float64), previous: wp.array(dtype=wp.floa
 
 
 @wp.kernel
+def predictor(ctrl: wp.array(dtype=wp.float64), previous: wp.array(dtype=wp.float64)):
+    predict_timestep(ctrl, previous)
+
+
+@wp.kernel
 def directional_bound(ctrl: wp.array(dtype=wp.float64), cfl: wp.float64):
     rate = ctrl[X_SIGNAL_RATE] + ctrl[Y_SIGNAL_RATE]
     if rate > wp.float64(0.0):
         ctrl[17] = cfl / rate
 
 
-@wp.kernel
-def forcing_time(
+@wp.func
+def sample_stage(
     times: wp.array(dtype=wp.float64),
     levels: wp.array(dtype=wp.float64),
     sample: wp.array(dtype=wp.float64),
@@ -1007,6 +1087,50 @@ def forcing_time(
     sample[1] = levels[i] + ((t - times[i]) + fraction * ctrl[2]) / (times[i + 1] - times[i]) * (
         levels[i + 1] - levels[i]
     )
+
+
+@wp.kernel
+def forcing_time(
+    times: wp.array(dtype=wp.float64),
+    levels: wp.array(dtype=wp.float64),
+    sample: wp.array(dtype=wp.float64),
+    ctrl: wp.array(dtype=wp.float64),
+    stage: int,
+):
+    sample_stage(times, levels, sample, ctrl, stage)
+
+
+@wp.kernel
+def begin_hancock(
+    ctrl: wp.array(dtype=wp.float64),
+    rain_times: wp.array(dtype=wp.float64),
+    rain_rates: wp.array(dtype=wp.float64),
+    previous: wp.array(dtype=wp.float64),
+    x_times: wp.array(dtype=wp.float64),
+    x_levels: wp.array(dtype=wp.float64),
+    x_sample: wp.array(dtype=wp.float64),
+    y_times: wp.array(dtype=wp.float64),
+    y_levels: wp.array(dtype=wp.float64),
+    y_sample: wp.array(dtype=wp.float64),
+    scale: wp.array(dtype=wp.vec2d),
+    count: wp.array(dtype=wp.int32),
+    dx: wp.float64,
+    dy: wp.float64,
+):
+    # Restart the list on every trial, including a rejected-step replay.
+    count[0] = 0
+    forcing_clock(ctrl, rain_times, rain_rates, rain_times.shape[0])
+    predict_timestep(ctrl, previous)
+    # Both knot limits must precede either midpoint sample and dt/dx, dt/dy.
+    if x_times.shape[0] > 1:
+        sample_stage(x_times, x_levels, x_sample, ctrl, 0)
+    if y_times.shape[0] > 1:
+        sample_stage(y_times, y_levels, y_sample, ctrl, 0)
+    if x_times.shape[0] > 1:
+        sample_stage(x_times, x_levels, x_sample, ctrl, 2)
+    if y_times.shape[0] > 1:
+        sample_stage(y_times, y_levels, y_sample, ctrl, 2)
+    scale[0] = wp.vec2d(ctrl[2] / dx, ctrl[2] / dy)
 
 
 @wp.kernel

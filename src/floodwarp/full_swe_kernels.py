@@ -253,8 +253,8 @@ def research_flux(left: wp.vec3d, right: wp.vec3d, g: wp.float64, dry: wp.float6
     return wp.vec4d(flux[0], flux[1], flux[2], outcome)
 
 
-@wp.kernel
-def begin_step(ctrl: wp.array(dtype=wp.float64), times: wp.array(dtype=wp.float64),
+@wp.func
+def forcing_clock(ctrl: wp.array(dtype=wp.float64), times: wp.array(dtype=wp.float64),
                rates: wp.array(dtype=wp.float64), count: int):
     # A hyetograph has finite support.  The final node terminates the storm,
     # including when its rate is nonzero; recession must add no more rain.
@@ -275,6 +275,12 @@ def begin_step(ctrl: wp.array(dtype=wp.float64), times: wp.array(dtype=wp.float6
     ctrl[11] = slope
     ctrl[2] = wp.max(wp.float64(0.0), wp.min(ctrl[8], wp.min(ctrl[1] - ctrl[0], times[index + 1] - ctrl[0])))
     ctrl[12] = wp.max(rate, rate + slope * ctrl[2])
+
+
+@wp.kernel
+def begin_step(ctrl: wp.array(dtype=wp.float64), times: wp.array(dtype=wp.float64),
+               rates: wp.array(dtype=wp.float64), count: int):
+    forcing_clock(ctrl, times, rates, count)
 
 
 @wp.kernel
