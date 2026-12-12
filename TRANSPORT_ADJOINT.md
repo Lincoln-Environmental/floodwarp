@@ -111,8 +111,8 @@ The single-step input is entering `concentration` unless `mass_input=True`.
 The trajectory always uses entering `mass` to propagate dry stock. State
 fields `q` and `soil` are the native conservative water state and cumulative
 infiltration. Hydraulic forcings and tracer control fields are shared
-throughout the window. Scalar infiltration transmission has one derivative
-per cell, so sum the field for the scalar gradient. The terminal outputs
+throughout the window. Infiltration transmission accepts a scalar or
+spatial field. Sum its cell derivatives for the scalar gradient. The terminal outputs
 are mass, concentration and, for sediment, bed mass.
 
 For mixed observations, use the hydraulic `Observation` interface.
@@ -150,10 +150,27 @@ is differentiated. CFL choices, rollback decisions and acceptance switches
 are fixed. The caller must keep the dedicated solvers and their inputs
 unchanged between products. Calls restore both entry states.
 
+For nonzero horizontal dispersion, pass the physical scalar or tensor
+to `dispersion`. The products expose cell fields `dispersion_xx`,
+`dispersion_yy` and symmetric `dispersion_xy`. An isotropic direction
+supplies the same perturbation to both diagonals. Face derivatives include
+water volume in the effective tensor, harmonic normal resistance and
+transverse gradient corrections. Closed faces and zero normal conductivity
+select the inactive branch. Check perturbations that switch these branches.
+
+The trajectory records accepted tracer clocks within water steps. When a
+receipt subdivides, its rates stay fixed and each tracer stage interpolates
+water volume from the two hydraulic endpoints. The reverse sweep distributes
+both stage water cotangents to the endpoints. It replays substeps with the
+same checkpoint limit for temporary tracer-only states, independently of
+the retained paired states. Inspect `transport_steps`, `transport_prefix_replays`,
+`transport_checkpoints` and `transport_checkpoint_device_bytes` for those
+counts and peak additional checkpoint storage. Use the trajectory for
+subcycling. The standalone step requires one accepted tracer update.
+
 The live chain supports plain FV1 on a coarse grid, one solute or sediment
-consumer per water update, no dispersion, no hydraulic structures, and one
-accepted transport step per water receipt. Soil feedback, sediment-driven
-bed changes, FV2/Hancock receipt derivatives, tracer subcycling, and
+consumer, no constituent boundary tables and no hydraulic structures.
+Soil feedback, sediment-driven bed changes, FV2/Hancock receipt derivatives and
 particle or random-walk derivatives are outside this chain. This is a
 one-way native water-to-tracer derivative. The generic interval interface
 above remains available for prescribed dispersion stencils.

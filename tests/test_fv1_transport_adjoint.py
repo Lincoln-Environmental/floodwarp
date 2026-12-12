@@ -232,3 +232,54 @@ def test_mixed_time_observations(sediment):
     for eps in (2.e-5, 2.e-6):
         fd = (forward(eps) - forward(-eps))/(2*eps)
         np.testing.assert_allclose(tangent, fd, rtol=1.e-6, atol=2.e-9)
+
+
+@pytest.mark.parametrize("sediment,implicit", [(False, False), (True, True)])
+@pytest.mark.parametrize("subcycle", [False, True])
+def test_mixing_tensor_and_filtration(sediment, implicit, subcycle):
+    def run(eps):
+        h, s, options, fields = physical(sediment, eps=eps, implicit=implicit, raw=True)
+        if subcycle:
+            s.maximum_time_step = .007
+        rng = np.random.default_rng(123)
+        shape = (4, 8)
+        tensor = np.zeros(shape + (3, 3))
+        for axis, value in (("xx", .04), ("yy", .02), ("xy", -.009)):
+            i, j = ["xy".index(c) for c in axis]
+            direction = rng.normal(size=shape) * .01
+            fields["dispersion_" + axis] = direction.ravel()
+            tensor[..., i, j] = tensor[..., j, i] = value * rng.uniform(.9, 1.1, shape) + eps * direction
+        options["dispersion"] = tensor
+        advance = advance_floodwarp_step
+        if sediment:
+            direction = rng.normal(size=shape) * .1
+            options["infiltration_transmission"] = rng.uniform(.2, .8, shape) + eps * direction
+            fields["infiltration_transmission"] = direction.ravel()
+            advance = advance_floodwarp_sediment_step
+        if eps == 0.:
+            return FV1TransportTrajectory(h, s, end_time=.038, checkpoint_budget=2, **options), fields
+        if sediment:
+            options["manning_n"] = h._fields["manning"]
+        while h.time < .038:
+            advance(h, s, remaining_time=.038 - h.time, device_resident=True, **options)
+        return s.snapshot()["concentration"].ravel()
+
+    product, fields = run(0.)
+    assert product.diagnostics["transport_steps"] == (6 if subcycle else 2)
+    direction = product.jvp(fields)["concentration"].numpy()
+    eps = 2.e-5
+    total = (run(eps) - run(-eps))/(2*eps)
+    np.testing.assert_allclose(direction, total, atol=5.e-10, rtol=2.e-7)
+    seed = np.random.default_rng(178).normal(size=total.size)
+    gradient = product.vjp({"concentration": seed})
+    if subcycle:
+        assert product.diagnostics["transport_checkpoints"] == 2
+        assert product.diagnostics["transport_checkpoint_device_bytes"] > 0
+        assert product.diagnostics["transport_prefix_replays"] > 0
+        np.testing.assert_array_equal(product.replay()["concentration"].numpy(),
+                                      product.values["concentration"].numpy())
+    np.testing.assert_allclose(
+        direction @ seed,
+        sum(np.sum(gradient[key].numpy() * value) for key, value in fields.items()),
+        atol=5.e-12, rtol=5.e-12,
+    )
