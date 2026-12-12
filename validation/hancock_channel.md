@@ -18,6 +18,11 @@ from validation.hancock_channel import compare
 compare(nx=512, ny=256, period_s=900.0, device="cuda:0", use_cuda_graph=True)
 ```
 
+Add `timestep_predictor="geometric"` to compare all schedules with the
+experimental Hancock timestep proposal. The driver checks field hashes
+between schedules using the same predictor. The original results below use
+the default `"legacy"` predictor.
+
 Use `device="cpu", use_cuda_graph=False` for the CPU control. The clock
 sums the synchronised device loops. Model construction, JIT compilation,
 graph capture, warmup, state restoration, output hashing and diagnostics

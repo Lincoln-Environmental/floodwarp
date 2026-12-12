@@ -1349,6 +1349,7 @@ def finish(
     previous: wp.array(dtype=wp.float64),
     condition: wp.array(dtype=wp.int32),
     histogram: wp.array(dtype=wp.int64),
+    geometric: int,
 ):
     dt = ctrl[2]
     bound = ctrl[17]
@@ -1356,6 +1357,14 @@ def finish(
     if ctrl[7] != wp.float64(0.0):
         condition[0] = 0
         return
+    # The Hancock midpoint depends on the trial duration. On steep slopes
+    # the inferred CFL limit can vary nearly inversely with that duration.
+    # Dampen large swings in the next proposal, never the acceptance test.
+    if geometric != 0 and (dt > bound or bound > wp.float64(1.2) * dt):
+        product = dt * bound
+        if product > wp.float64(0.0) and wp.isfinite(product):
+            safety = wp.where(dt > bound, wp.float64(0.90), wp.float64(0.95))
+            previous[0] = safety * wp.sqrt(product)
     if dt > bound:
         ctrl[16] += wp.float64(1.0)
         condition[0] = 1

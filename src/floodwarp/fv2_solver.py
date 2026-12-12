@@ -13,6 +13,7 @@ from floodwarp.full_swe_solver import FullSWESolver
 class FV2Solver(FullSWESolver):
     method_name = "fv2"
     integration = "ssprk2_strang_drag"
+    _geometric_timestep = 0
 
     def __init__(
         self, *, limiter="mc", execution_mode="dense", structures=(), flux_scheme=DEFAULT_FULL_SWE_FLUX,
@@ -571,7 +572,9 @@ class FV2Solver(FullSWESolver):
                 kernel=hancock_tiles.commit_tiles, count=self._tiles.size,
                 inputs=[self._tiles.current, self._tiles.previous, ctrl],
             )
-        self._launch(k.finish, 1, [ctrl, f["fv2_cfl_predictor"], self.condition, f["dt_histogram"]])
+        self._launch(k.finish, 1, [
+            ctrl, f["fv2_cfl_predictor"], self.condition, f["dt_histogram"], self._geometric_timestep,
+        ])
 
     def _load_extra_step_modules(self):
         if not self._donor_count.size:
@@ -668,8 +671,12 @@ class HancockSolver(FV2Solver):
     integration = "unsplit_hancock_strang_drag"
 
     def __init__(self, *, limiter=DEFAULT_HANCOCK_LIMITER, cfl_policy="legacy", structures=(),
-                 compact_step=None, **options):
-        """Use compact_step=False to replay the original face-by-face schedule."""
+                 compact_step=None, timestep_predictor="legacy", **options):
+        """Use compact_step=False to replay the original face-by-face schedule.
+
+        timestep_predictor="geometric" damps large changes in proposed step
+        duration. Both predictors use the same midpoint CFL acceptance test.
+        """
         if compact_step is None:
             # Some validation runs replace the module's HancockSolver name
             # with a subclass that instruments individual launches.
@@ -680,6 +687,9 @@ class HancockSolver(FV2Solver):
         if cfl_policy not in ("legacy", "directional"):
             raise ValueError("Hancock CFL policy must be legacy or directional")
         self.cfl_policy = cfl_policy
+        if timestep_predictor not in ("legacy", "geometric"):
+            raise ValueError("Hancock timestep_predictor must be legacy or geometric")
+        self._geometric_timestep = int(timestep_predictor == "geometric")
         super().__init__(limiter=limiter, **options)
         if structures:
             from floodwarp.hancock_structures import HancockStructures
@@ -710,6 +720,8 @@ class HancockSolver(FV2Solver):
             configuration["structures"] = dict(version="hancock_post_surface_links_v1", sha256=self._structures.identity)
         if self.cfl_policy == "directional":
             configuration["cfl_policy"] = self.cfl_policy
+        if self._geometric_timestep:
+            configuration["timestep_predictor"] = "geometric"
         return configuration
 
     def predictor_fallback_cells(self):

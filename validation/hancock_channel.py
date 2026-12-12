@@ -28,7 +28,7 @@ def rainfall(*, period_s):
     return np.array(times), np.array(rates) / 3.6e6
 
 
-def channel(*, nx, ny, mode, device, period_s=120.0):
+def channel(*, nx, ny, mode, device, period_s=120.0, timestep_predictor="legacy"):
     """Start with a flowing, four-cell-wide channel and a dry floodplain."""
     rows, cols = np.indices((ny, nx))
     offset = np.abs(rows - (ny - 1) / 2.0)
@@ -40,7 +40,7 @@ def channel(*, nx, ny, mode, device, period_s=120.0):
     solver = create_overland_solver(
         solver_method="hancock", nx=nx, ny=ny, dx=CELL_SIZE, dy=CELL_SIZE, device=device,
         active_mask=np.ones_like(river), bed_elevation=bed, manning_n=np.where(river, 0.035, 0.06),
-        execution_mode=mode, explicit_maximum_dt=1.0,
+        execution_mode=mode, explicit_maximum_dt=1.0, timestep_predictor=timestep_predictor,
     )
     solver.set_water_depth(depth=depth)
     solver.set_momentum(hu=depth * velocity, hv=0.0)
@@ -66,7 +66,8 @@ def fingerprint(solver):
     return {key: sha256(values.tobytes()).hexdigest() for key, values in fields.items()}
 
 
-def compare(*, nx=256, ny=128, period_s=120.0, device="cpu", use_cuda_graph=None):
+def compare(*, nx=256, ny=128, period_s=120.0, device="cpu", use_cuda_graph=None,
+            timestep_predictor="legacy"):
     # Separate dry, rainfall and recovery intervals. Read diagnostics only
     # at the reporting times, outside the synchronised solver clock.
     intervals = []
@@ -78,7 +79,8 @@ def compare(*, nx=256, ny=128, period_s=120.0, device="cpu", use_cuda_graph=None
     times, rates = rainfall(period_s=period_s)
     expected_rain = np.trapezoid(rates, times) * nx * ny * CELL_SIZE ** 2
     for mode in ("dense", "tiles", "hybrid"):
-        solver, river = channel(nx=nx, ny=ny, mode=mode, device=device, period_s=period_s)
+        solver, river = channel(nx=nx, ny=ny, mode=mode, device=device, period_s=period_s,
+                                timestep_predictor=timestep_predictor)
         # Warm up and restore in place to retain captured device pointers.
         initial = solver.capture_state()
         warm = solver.run_device_loop(duration=1.0, use_cuda_graph=use_cuda_graph)
@@ -90,7 +92,7 @@ def compare(*, nx=256, ny=128, period_s=120.0, device="cpu", use_cuda_graph=None
             solver._tiles.previous.fill_(1)
         del initial
         wp.synchronize_device(device)
-        print(f"{mode} {nx}x{ny} {device} graph={warm['cuda_graph']} "
+        print(f"{mode} {nx}x{ny} {device} graph={warm['cuda_graph']} predictor={timestep_predictor} "
               f"compile={warm['compilation_seconds']:.3f}s capture={warm['graph_capture_seconds']:.3f}s")
         total = 0.0
         previous_inflow = 0.0

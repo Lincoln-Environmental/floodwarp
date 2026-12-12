@@ -336,6 +336,25 @@ check the actual midpoint trial before acceptance. The directional policy
 is recorded in checkpoint identity. Use the default `cfl_policy="legacy"`
 for historical checkpoints. See the [synthetic qualification](../validation/hancock_long_storm_review/REPORT.md).
 
+For Hancock, `timestep_predictor="geometric"` is an opt-in way to reduce
+retries when the midpoint velocity depends strongly on trial duration.
+Pass it to `create_overland_solver` or `create_model` with either
+`execution_mode="dense"` or `execution_mode="hybrid"`. It works with both
+CFL policies. It changes only how the next duration is proposed.
+
+For trial duration *d* and measured CFL limit *b*, the default
+`timestep_predictor="legacy"` proposes 0.95 *b*. The geometric option proposes
+0.90 √(*d* × *b*) after a rejection and 0.95 √(*d* × *b*) after an
+accepted step when *b* exceeds 1.2 *d*. Otherwise it keeps the default
+proposal. Each retry recomputes the midpoint and must pass its own CFL
+check. Rain and stage knots, output times and the maximum timestep still
+cap the trial. The proposal is computed in the existing device kernel,
+including inside CUDA graphs.
+
+Different accepted timesteps can change the wetting front and peak depth.
+Compare against a smaller timestep cap for an accuracy check. Use the
+same predictor when restarting. Historical checkpoints use `"legacy"`.
+
 
 ## Terrain-based solver selection
 
