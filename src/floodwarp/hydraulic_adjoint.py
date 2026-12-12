@@ -16,7 +16,8 @@ from . import fv1_plus_kernels as hancock
 from . import fv2_kernels as muscl
 from . import hancock_tiles
 from .hancock_structures import Opening
-from .hydraulic_kernels import MAX_INCIDENT, derivative_kernel, tangent_arguments
+from .hancock_structure_adjoint import ENDPOINT_PULLBACKS
+from .hydraulic_kernels import derivative_kernel, tangent_arguments
 from .fv2_solver import FV2Solver, HancockSolver, MUSCLEulerSolver
 from .full_swe_solver import FullSWESolver
 
@@ -151,6 +152,8 @@ class _Launch:
                 command.set_dim(threads)
 
     def derivative(self, mode):
+        if mode == "reverse" and self.kernel in ENDPOINT_PULLBACKS:
+            return ENDPOINT_PULLBACKS[self.kernel][0]
         return derivative_kernel(self.kernel, mode, tiled=bool(self.tile_threads))
 
     def derivative_dim(self):
@@ -192,6 +195,13 @@ class _Launch:
             for i, value in enumerate(inputs):
                 if value is original:
                     inputs[i] = saved
+        if self.kernel in ENDPOINT_PULLBACKS:
+            kernel, indices = ENDPOINT_PULLBACKS[self.kernel]
+            gradients = [inputs[k].grad for k in indices]
+            self.reverse_cmd = wp.launch(kernel, dim=self.derivative_dim(), device=self.device,
+                                         inputs=[*inputs, *gradients], record_cmd=True)
+            self.reverse_cmd.launch()
+            return
         grads = [v.grad if isinstance(v, wp.array) else None for v in inputs]
         if self.tile_threads:
             # Warp requires an adjoint struct even for this integer-only layout.
@@ -716,8 +726,6 @@ class HydraulicLinearization:
         fields = dict(solver._fields)
         if getattr(solver, "_structures", None) is not None:
             links = solver._structures
-            if np.diff(links.offsets.numpy()).max() > MAX_INCIDENT:
-                raise ValueError(f"At most {MAX_INCIDENT} hydraulic links per endpoint are differentiable")
             fields["structure_volume"] = links.actual
         if solver._culverts is not None:
             fields["structure_volume"] = wp.empty(solver._culverts.count, dtype=wp.float64, device=solver.device)

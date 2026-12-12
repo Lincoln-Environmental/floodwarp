@@ -127,9 +127,14 @@ invert to both ends, and a weir crest to the two sills and discharge
 crest. The transpose sums these effects. The endpoint availability
 budget also differentiates its sorted sill entries. Sill ordering,
 connectivity and one-way flags stay fixed. The derivative reuses the
-request, shared endpoint budget, acceptance and momentum updates. Endpoint loops unroll
-up to eight incident links to retain all intermediate prefix sums for
-reverse mode. More highly connected nodes fail explicitly before running.
+request, shared endpoint budget, acceptance and momentum updates.
+Each endpoint traverses its incident links in the production order.
+The budget pullback first finds which cumulative withdrawal or joint head
+limit controls the transfer. Its second pass distributes the cotangent
+over the corresponding links. The state update pullback recomputes total
+incoming and outgoing volumes to differentiate proportional momentum
+withdrawal. Neither reduction stores per-link prefix histories or imposes
+a fixed maximum number of links at a shared cell.
 
 ## Verification record
 
@@ -313,3 +318,8 @@ A broad weir, circular barrel, high-invert box and reverse-flow bridge
 gave relative error 1.42e−10 at step 1e−5. The donor depth derivative at
 the box matched the imposed change in inlet elevation under the active
 supply limit.
+A 24-link case in the same test module activates a high-invert prefix
+limiting one twelve-link donor and a joint head limit at a twelve-link
+receiver. The combined state and transfer directional error was 3.40e−11
+at a perturbation of 1e−5. The test independently checks both limiter
+regimes and the transpose identity.

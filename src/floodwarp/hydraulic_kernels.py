@@ -44,9 +44,6 @@ def _arc_direction(x: wp.float64, dx: wp.float64):
     return wp.float64(0.0)
 
 
-MAX_INCIDENT = 8
-
-
 def _source(fn):
     node = ast.parse(inspect.getsource(fn.func)).body[0]
     node.decorator_list = []
@@ -83,13 +80,7 @@ class _SingleThread(ast.NodeTransformer):
     def visit_For(self, node):
         if (ast.unparse(node.target) == "i" and
                 ast.unparse(node.iter) == "range(offsets[slot], offsets[slot + 1])"):
-            # Keep prefix totals on the Warp tape. Dynamic control-flow
-            # replay alone loses the intermediate donor and receiver sums.
-            loop = ast.parse(f"for edge in range({MAX_INCIDENT}):\n"
-                             "    i = offsets[slot] + edge\n"
-                             "    if i < offsets[slot + 1]: pass").body[0]
-            loop.body[1].body = [self.visit(statement) for statement in node.body]
-            return loop
+            return self.generic_visit(node)
         if ast.unparse(node.target) != "thread":
             raise NotImplementedError("Unexpected SWE loop")
         return ast.parse("thread = wp.tid()").body + [self.visit(v) for v in node.body]

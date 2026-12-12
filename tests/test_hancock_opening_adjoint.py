@@ -67,3 +67,69 @@ def test_hancock_opening_geometry():
         print("Geometry relative error", np.linalg.norm(fd-tangent)/np.linalg.norm(fd),
               "transpose", abs(lhs-rhs))
         np.testing.assert_allclose(tangent, fd, rtol=1.e-7, atol=1.e-10)
+
+
+def _hubs(delta):
+    # Two twelve-link endpoints. The first donor has a high-sill
+    # prefix followed by low openings. The other hub is a receiver.
+    rng = np.random.default_rng(8281)
+    bed = rng.normal(0., .001, size=(4, 20))
+    q = rng.uniform(-.02, .02, size=(bed.size, 3))
+    q[:, 0] = .45+rng.normal(0., .003, size=bed.size)
+    q[24:36, 0] -= .35
+    q[58, 0] -= .32
+    direction = dict(q=rng.normal(size=q.shape)*.03,
+                     structure_width=rng.normal(size=24)*.15,
+                     structure_invert_a=rng.normal(size=24)*.02)
+    records = []
+    for link in range(24):
+        hub_donates = link < 12
+        row = 1 if hub_donates else 2
+        width = 2.6
+        sill = .03
+        if hub_donates:
+            width = 20. if link < 4 else .4
+            sill = .4-.002*link if link < 4 else .03-.001*link
+        records.append(dict(id=f"box-{link}", type="culvert", shape="box", height_m=.6,
+                            width_m=width+delta*direction["structure_width"][link],
+                            inlet_invert_m=sill+delta*direction["structure_invert_a"][link],
+                            outlet_invert_m=.01, inlet_row=row, outlet_row=row,
+                            inlet_col=1 if hub_donates else 4+link%12,
+                            outlet_col=4+link if hub_donates else 18))
+    solver = HancockSolver(nx=20, ny=4, dx=1., dy=1., bed_elevation=bed, active_mask=np.ones_like(bed),
+                            manning_n=np.full_like(bed, .03), maximum_dt=.02, device="cpu",
+                            execution_mode="tiles", structures=records)
+    solver.q.assign(q+delta*direction["q"])
+    return solver, direction
+
+
+def test_many_incident_links():
+    time = .014
+    cells = [21, 24, 31, 51, 58]
+    rows = [Observation(time, cells, component=i) for i in range(3)]
+    rows.append(Observation(time, np.arange(24), "structure_volume"))
+    solver, direction = _hubs(0.)
+    op = HydraulicLinearization(solver, rows)
+    links = solver._structures
+    assert np.diff(links.offsets.numpy()).max() == 12
+    room = links.head_room.numpy()
+    request = links.request.numpy()
+    donor, receiver = links.scale.numpy()[0, 0], links.scale.numpy()[-1, 1]
+    assert donor < room[:12].min()/request[:12].sum() < 1.
+    assert receiver == pytest.approx(room[12:].min()/request[12:].sum())
+    assert receiver < 1.
+    tangent = op.jvp(direction)
+    seed = np.random.default_rng(832).normal(size=tangent.size)
+    gradient = op.vjp(seed, fields=direction)
+    lhs = seed @ tangent
+    rhs = sum(np.vdot(gradient[k], d) for k, d in direction.items())
+    np.testing.assert_allclose(lhs, rhs, rtol=1.e-10, atol=1.e-12)
+    step = 1.e-5
+    values = []
+    for delta in (-step, step):
+        public, _ = _hubs(delta)
+        public.step(remaining_time=time)
+        values.append(np.concatenate((public.q.numpy()[cells].T.ravel(), public._structures.actual.numpy())))
+    fd = (values[1]-values[0])/(2.*step)
+    print("Hub relative error", np.linalg.norm(fd-tangent)/np.linalg.norm(fd), "transpose", abs(lhs-rhs))
+    np.testing.assert_allclose(tangent, fd, rtol=1.e-7, atol=1.e-10)
