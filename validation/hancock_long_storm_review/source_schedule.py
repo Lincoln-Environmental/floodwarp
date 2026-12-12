@@ -36,7 +36,7 @@ def mark_after_source(
         or by[cell + nx] == 3
     ):
         wp.atomic_max(
-            seed, row / tiles.TILE_HEIGHT * columns + cell % nx / tiles.TILE_WIDTH, 1
+            seed, row / tiles.TILE_HEIGHT * columns + cell % nx / tiles.TILE_WIDTH, tiles.ALL_EDGES
         )
 
 

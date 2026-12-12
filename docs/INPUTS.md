@@ -230,8 +230,15 @@ operator, source law, precision, CFL or checkpoint serializer is changed.
 ### Experimental Hancock scheduling and timestep controls
 
 For mostly dry GPU runs, select `solver_method="hancock", execution_mode="tiles"`.
-The 32 × 4 tile schedule includes active sources, positive depth, prescribed-stage
-faces and a stencil halo. The solver rebuilds it on device for every trial.
+The 32 × 4 tile schedule includes active sources, positive depth and
+prescribed-stage faces. A seed on a tile edge also schedules the tile
+across that face. A corner seed can wet the two face neighbours during
+one update. Diagonal transfer requires a subsequent update. The solver
+rebuilds the list on device for every trial and revisits a released tile
+once to clear its previous fluxes and reconstruction. After the first
+accepted step of a call, compact Hancock can skip scanning cells in
+previously unneeded tiles. A new call, active rainfall hyetograph or
+hydraulic structure triggers a full scan.
 The main Hancock kernels follow the current tile count inside the CUDA
 graph. A fixed set of threads strides through the list, so changes in wet
 area require neither a host readback nor a new graph. Storage stays dense.
@@ -246,8 +253,10 @@ faces for limiting. A face with zero discharge still carries pressure and
 keeps its original left or bottom owner. The list reuses the depth
 reciprocal array after the face calculation and resets on every retry.
 
-For the standard FP64 contact-HLL flux, the compact step handles interior
-faces separately from the exposed edges of the active mask. Edge indices
+For the standard FP64 contact-HLL flux, the compact step evaluates each
+active cell's west and south interior faces in one pass. On square grids
+the legacy CFL rule can use their largest speed. Directional bounds keep
+the axis maxima separate. Exposed edges use the boundary solver. Edge indices
 cost four bytes per face and include holes in the mask. The solver keeps
 the general face kernel for grids below 4096 cells, masks requiring more
 than one byte per raster cell for the indices, dynamic face scheduling

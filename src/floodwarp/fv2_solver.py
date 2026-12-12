@@ -381,6 +381,12 @@ class FV2Solver(FullSWESolver):
                 if type(self)._stage_forcing is not FV2Solver._stage_forcing:
                     self._stage_forcing(dest=face_q, stage=-1)
                     self._launch_grid(k.inverse_depth, n, [face_q, face_inverse, self.dry_depth], layout=0)
+            if self._boundary_faces is not None:
+                self._launch_grid(k.contact_faces, n, [
+                    face_q, face_inverse, f["bed"], f["active"], *self._slopes, ctrl,
+                    *self._flux[stage], f["pressure_x"], f["pressure_y"], self.nx,
+                    self.dx, self.dy, self.gravity, self.dry_depth, self.cfl,
+                ], layout=0)
             if self._dynamic:
                 self._launch(k.reset_tiles, 1, self._face_tiles)
             for axis, name, spacing in ((0, "x", self.dx), (1, "y", self.dy)):
@@ -416,11 +422,6 @@ class FV2Solver(FullSWESolver):
                     threads = (tiles.size - 1) * k.TILE_FACES
                 face_kernel = k.faces.tile_kernel if self._tiles is not None else k.faces
                 if self._boundary_faces is not None:
-                    self._launch_grid(k.contact_faces, flux.size, [
-                        face_q, face_inverse, f["bed"], f["active"], self._slopes[axis],
-                        ctrl, flux, f["pressure_" + name], self.nx, self.ny, axis,
-                        spacing, self.gravity, self.dry_depth, self.cfl,
-                    ], layout=axis + 1)
                     face_kernel = k.faces
                     indices = self._boundary_faces[axis]
                     threads = indices.size

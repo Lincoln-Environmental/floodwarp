@@ -3,11 +3,17 @@
 import numpy as np
 import warp as wp
 
-# One horizontal warp per row. A tile halo covers the two-cell sensor stencil.
+# One horizontal warp per row. Each set bit marks a tile or a shared edge.
 TILE_WIDTH = 32
 TILE_HEIGHT = 4
 TILE_AREA = TILE_WIDTH * TILE_HEIGHT
 CPU_BATCH = 256
+HERE = 1
+WEST = 2
+EAST = 4
+SOUTH = 8
+NORTH = 16
+ALL_EDGES = HERE | WEST | EAST | SOUTH | NORTH
 
 
 @wp.struct
@@ -102,16 +108,43 @@ def trial_seed(
 
 @wp.func_native("""
 #ifdef __CUDA_ARCH__
-    return __syncthreads_or(selected);
+    // Exactly four complete warps, including the padding at the grid edge.
+    // Only lane zero consumes the result after the block barrier.
+    __shared__ unsigned int rows[4];
+    const unsigned int mask = __ballot_sync(0xffffffffu, selected);
+    if ((threadIdx.x & 31) == 0)
+        rows[threadIdx.x >> 5] = mask;
+    __syncthreads();
+    if (threadIdx.x != 0)
+        return 0;
+    const unsigned int columns = rows[0] | rows[1] | rows[2] | rows[3];
+    return (columns != 0) | ((columns & 1u) << 1) | ((columns >> 31) << 2)
+           | ((rows[0] != 0) << 3) | ((rows[3] != 0) << 4);
 #else
-    return selected;
+    return selected ? 1 : 0;
 #endif
 """)
-def any_in_block(selected: bool) -> bool:
-    """CUDA block vote. Every thread in each full tile block participates."""
+def block_edges(selected: bool) -> int:
+    """Union of seeded cells and their west, east, south and north edges."""
 
 
-@wp.kernel
+@wp.func
+def skip_dry_tile(
+    tile: int,
+    previous: wp.array(dtype=wp.int32),
+    ctrl: wp.array(dtype=wp.float64),
+    reuse: int,
+):
+    # The largest accepted dt resets to zero on each public call. After the
+    # first acceptance, previous covers static rain, stage faces and every
+    # possible receiver of water. A new rain segment can seed any multiplier.
+    return (
+        reuse != 0 and ctrl[5] > wp.float64(0.0) and previous[tile] == 0
+        and ctrl[9] == wp.float64(0.0) and ctrl[11] == wp.float64(0.0)
+    )
+
+
+@wp.kernel(grid_stride=False)
 def mark_trial_blocks(
     q: wp.array(dtype=wp.vec3d),
     active: wp.array(dtype=wp.int32),
@@ -123,18 +156,25 @@ def mark_trial_blocks(
     nx: int,
     ny: int,
     columns: int,
+    previous: wp.array(dtype=wp.int32),
+    reuse: int,
     seed: wp.array(dtype=wp.int32),
 ):
     thread = wp.tid()
     tile = thread / TILE_AREA
+    # The entire block makes the same decision before the ballot and barrier.
+    if skip_dry_tile(tile, previous, ctrl, reuse):
+        if thread % TILE_AREA == 0:
+            seed[tile] = 0
+        return
     x = tile % columns * TILE_WIDTH + thread % TILE_WIDTH
     y = tile / columns * TILE_HEIGHT + thread % TILE_AREA / TILE_WIDTH
     selected = bool(False)
     if x < nx and y < ny:
         selected = trial_seed(y * nx + x, nx, q, active, rain, multiplier, bx, by, ctrl)
-    needed = any_in_block(selected)
+    needed = block_edges(selected)
     if thread % TILE_AREA == 0:
-        seed[tile] = int(needed)
+        seed[tile] = needed
 
 
 @wp.kernel
@@ -148,18 +188,34 @@ def mark_trial(
     ctrl: wp.array(dtype=wp.float64),
     nx: int,
     columns: int,
+    previous: wp.array(dtype=wp.int32),
+    reuse: int,
     seed: wp.array(dtype=wp.int32),
 ):
-    # A serial Warp launch can stop reading a tile at its first wet cell.
+    # On CPU collect the same five bits in one serial pass.
     tile = wp.tid()
+    if skip_dry_tile(tile, previous, ctrl, reuse):
+        seed[tile] = 0
+        return
     x = tile % columns * TILE_WIDTH
     y = tile / columns * TILE_HEIGHT
+    bits = int(0)
     for row in range(y, wp.min(y + TILE_HEIGHT, q.shape[0] / nx)):
         for col in range(x, wp.min(x + TILE_WIDTH, nx)):
             if trial_seed(row * nx + col, nx, q, active, rain, multiplier, bx, by, ctrl):
-                seed[tile] = 1
-                return
-    seed[tile] = 0
+                bits |= HERE
+                if col == x:
+                    bits |= WEST
+                if col == x + TILE_WIDTH - 1:
+                    bits |= EAST
+                if row == y:
+                    bits |= SOUTH
+                if row == y + TILE_HEIGHT - 1:
+                    bits |= NORTH
+                if bits == ALL_EDGES:
+                    seed[tile] = bits
+                    return
+    seed[tile] = bits
 
 
 @wp.kernel
@@ -173,10 +229,17 @@ def compact_trial(
     tile = wp.tid()
     x = tile % work.columns
     y = tile / work.columns
-    needed = int(0)
-    for j in range(wp.max(0, y - 1), wp.min(rows, y + 2)):
-        for i in range(wp.max(0, x - 1), wp.min(work.columns, x + 2)):
-            needed |= seed[j * work.columns + i]
+    # Only a shared face can wet an unseeded cell in a Hancock step.
+    # The wider shock stencil only links wet cells, already seeded here.
+    needed = seed[tile] & HERE
+    if x > 0:
+        needed |= seed[tile - 1] & EAST
+    if x + 1 < work.columns:
+        needed |= seed[tile + 1] & WEST
+    if y > 0:
+        needed |= seed[tile - work.columns] & NORTH
+    if y + 1 < rows:
+        needed |= seed[tile + work.columns] & SOUTH
     current[tile] = needed
     # Re-evaluate released tiles once, including faces, fallback flags and theta.
     if needed != 0 or previous[tile] != 0:
@@ -228,12 +291,15 @@ class HancockTiles:
                 solver.q, f["active"], f["rain"], f["multiplier"], f["types_x"],
                 f["types_y"], solver.ctrl, solver.nx,
             ]
+            # Hydraulic structures can discharge into a distant, dry tile.
+            reuse = int(solver.compact_step and solver._structures is None)
+            schedule = [grid.columns, self.previous, reuse, self.seed]
             if solver.device.is_cuda:
                 # One whole hydraulic tile per block, including padding.
                 wp.launch(
                     kernel=mark_trial_blocks,
                     dim=self.threads,
-                    inputs=[*inputs, solver.ny, grid.columns, self.seed],
+                    inputs=[*inputs, solver.ny, *schedule],
                     device=solver.device,
                     block_dim=TILE_AREA,
                 )
@@ -241,7 +307,7 @@ class HancockTiles:
                 solver._launch(
                     kernel=mark_trial,
                     count=self.size,
-                    inputs=[*inputs, grid.columns, self.seed],
+                    inputs=[*inputs, *schedule],
                 )
         solver._launch(
             kernel=compact_trial,

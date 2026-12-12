@@ -6,7 +6,7 @@ import warp as wp
 from floodwarp.hancock_tiles import ranged_kernel, scheduled_span, scheduled_index, scheduled_kernel
 from floodwarp.fv2_kernels import (
     DIRECTIONAL_CONTROL_SIZE, X_SIGNAL_RATE, Y_SIGNAL_RATE,
-    cfl_atomic_max, cfl_atomic_min, slope, wet_inverse,
+    slope, warp_cfl_extremum, wet_inverse,
 )
 
 
@@ -14,13 +14,23 @@ from floodwarp.fv2_kernels import (
 def predictor_cfl(h: wp.float64, u: wp.float64, v: wp.float64, dx: wp.float64, dy: wp.float64,
                   g: wp.float64, cfl: wp.float64, ctrl: wp.array(dtype=wp.float64)):
     c = wp.sqrt(g * h)
-    ax = (wp.abs(u) + c) / dx
-    ay = (wp.abs(v) + c) / dy
+    # Reduce before dividing. With common positive grid spacings the
+    # rounded bound is monotone in the fastest lane's signal.
     if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
-        cfl_atomic_max(ctrl, X_SIGNAL_RATE, ax)
-        cfl_atomic_max(ctrl, Y_SIGNAL_RATE, ay)
+        x = warp_cfl_extremum(wp.abs(u) + c, True)
+        y = warp_cfl_extremum(wp.abs(v) + c, True)
+        if x >= wp.float64(0.0):
+            wp.atomic_max(ctrl, X_SIGNAL_RATE, x / dx)
+        if y >= wp.float64(0.0):
+            wp.atomic_max(ctrl, Y_SIGNAL_RATE, y / dy)
+    elif dx == dy:
+        speed = warp_cfl_extremum(wp.max(wp.abs(u), wp.abs(v)) + c, True)
+        if speed >= wp.float64(0.0):
+            wp.atomic_min(ctrl, 17, wp.float64(0.5) * cfl / (speed / dx))
     else:
-        cfl_atomic_min(ctrl, 17, wp.float64(0.5) * cfl / wp.max(ax, ay))
+        rate = warp_cfl_extremum(wp.max((wp.abs(u) + c) / dx, (wp.abs(v) + c) / dy), True)
+        if rate >= wp.float64(0.0):
+            wp.atomic_min(ctrl, 17, wp.float64(0.5) * cfl / rate)
 
 
 @wp.func

@@ -690,6 +690,17 @@ def cut_trace(
 @wp.func
 def primitive_contact(left: wp.vec3d, right: wp.vec3d, g: wp.float64, dry: wp.float64, flux_mode: int = 1):
     zero = wp.float64(0.0)
+    # Equal stationary traces have a symmetric fan. Keep the normal
+    # HLL multiply, subtraction and division order. Using hydrostatic
+    # pressure directly here can change the last bit of the flux.
+    if (left[0] == right[0] and left[0] > dry and left[1] == zero and right[1] == zero
+            and left[2] == zero and right[2] == zero):
+        h = left[0]
+        c = wp.sqrt(g * h)
+        if c > zero:
+            pressure = wp.float64(0.5) * g * h * h
+            normal = (c * pressure - (-c) * pressure) / (c - (-c))
+            return wp.vec4d(zero, normal, zero, c)
     l = wp.vec3d(left[0], left[0] * left[1], left[0] * left[2])
     r = wp.vec3d(right[0], right[0] * right[1], right[0] * right[2])
     ul = left[1]
@@ -941,58 +952,91 @@ def faces(
     pressure[k] = wp.float64(0.5) * g * wp.vec2d(l[0] * l[0], r[0] * r[0])
 
 
+@wp.func
+def interior_contact(
+    qa: wp.vec3d, qb: wp.vec3d, ia: wp.float64, ib: wp.float64,
+    za: wp.float64, zb: wp.float64, sa: wp.vec4d, sb: wp.vec4d,
+    axis: int, g: wp.float64, dry: wp.float64,
+):
+    rise = (zb - za) - wp.float64(0.5) * (sa[1] + sb[1])
+    left = cut_trace(qa, ia, sa, wp.float64(1.0), rise, axis, dry)
+    right = cut_trace(qb, ib, sb, wp.float64(-1.0), -rise, axis, dry)
+    result = primitive_contact(left, right, g, dry, 1)
+    pressure = wp.float64(0.5) * g * wp.vec2d(left[0] * left[0], right[0] * right[0])
+    return result, pressure
+
+
+@wp.func
+def face_signal(ctrl: wp.array(dtype=wp.float64), speed: wp.float64,
+                axis: int, spacing: wp.float64, cfl: wp.float64):
+    fastest = warp_cfl_extremum(speed, True)
+    if fastest > wp.float64(0.0):
+        if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
+            wp.atomic_max(ctrl, X_SIGNAL_RATE + axis, fastest / spacing)
+        else:
+            wp.atomic_min(ctrl, 17, wp.float64(0.5) * spacing * cfl / fastest)
+
+
 @ranged_kernel
 def contact_faces(
     q: wp.array(dtype=wp.vec3d),
     inverse: wp.array(dtype=wp.float64),
     bed: wp.array(dtype=wp.float64),
     active: wp.array(dtype=wp.int32),
-    s: wp.array(dtype=wp.vec4d),
+    sx: wp.array(dtype=wp.vec4d),
+    sy: wp.array(dtype=wp.vec4d),
     ctrl: wp.array(dtype=wp.float64),
-    flux: wp.array(dtype=wp.vec3d),
-    pressure: wp.array(dtype=wp.vec2d),
+    fx: wp.array(dtype=wp.vec3d),
+    fy: wp.array(dtype=wp.vec3d),
+    px: wp.array(dtype=wp.vec2d),
+    py: wp.array(dtype=wp.vec2d),
     nx: int,
-    ny: int,
-    axis: int,
-    spacing: wp.float64,
+    dx: wp.float64,
+    dy: wp.float64,
     g: wp.float64,
     dry: wp.float64,
     cfl: wp.float64,
     work: Any,
 ):
-    # All single-sided faces are handled by the existing boundary solver.
-    # The interior launch needs neither ghost states nor stage histories.
-    span = scheduled_span(wp.tid(), flux.shape[0], work)
+    # Each active cell owns its west and south interior faces. All
+    # single-sided faces belong to the two static boundary lists.
+    span = scheduled_span(wp.tid(), q.shape[0], work)
     for thread in range(span[0], span[1], span[2]):
         k = scheduled_index(thread, work)
-        if k < 0:
+        if k < 0 or active[k] == 0:
             continue
-        pair = indices(k, axis, nx, ny)
-        a = pair[0]
-        b = pair[1]
         zero = wp.float64(0.0)
-        if a < 0 or b < 0 or active[a] == 0 or active[b] == 0 or (q[a][0] == zero and q[b][0] == zero):
-            flux[k] = wp.vec3d(zero)
-            pressure[k] = wp.vec2d(zero)
-            continue
-        rise = (bed[b] - bed[a]) - wp.float64(0.5) * (s[a][1] + s[b][1])
-        left = cut_trace(q[a], inverse[a], s[a], wp.float64(1.0), rise, axis, dry)
-        right = cut_trace(q[b], inverse[b], s[b], wp.float64(-1.0), -rise, axis, dry)
-        result = primitive_contact(left, right, g, dry, 1)
-        if axis == 0:
-            flux[k] = wp.vec3d(result[0], result[1], result[2])
-        else:
-            flux[k] = wp.vec3d(result[0], result[2], result[1])
-        pressure[k] = wp.float64(0.5) * g * wp.vec2d(left[0] * left[0], right[0] * right[0])
-        # Every lane in this launch has the same spacing. Taking the raw
-        # maximum first preserves the rounded bound and needs one divide
-        # per warp on SM80+.
-        speed = warp_cfl_extremum(result[3], True)
-        if speed > zero:
-            if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
-                wp.atomic_max(ctrl, X_SIGNAL_RATE + axis, speed / spacing)
+        x = zero
+        y = zero
+        base = q[k]
+        if k % nx != 0 and active[k - 1] != 0:
+            w = k + k / nx
+            if base[0] == zero and q[k - 1][0] == zero:
+                fx[w] = wp.vec3d(zero)
+                px[w] = wp.vec2d(zero)
             else:
-                wp.atomic_min(ctrl, 17, wp.float64(0.5) * spacing * cfl / speed)
+                face, pressure = interior_contact(q[k - 1], base, inverse[k - 1], inverse[k],
+                    bed[k - 1], bed[k], sx[k - 1], sx[k], 0, g, dry)
+                fx[w] = wp.vec3d(face[0], face[1], face[2])
+                px[w] = pressure
+                x = face[3]
+        if k >= nx and active[k - nx] != 0:
+            if base[0] == zero and q[k - nx][0] == zero:
+                fy[k] = wp.vec3d(zero)
+                py[k] = wp.vec2d(zero)
+            else:
+                face, pressure = interior_contact(q[k - nx], base, inverse[k - nx], inverse[k],
+                    bed[k - nx], bed[k], sy[k - nx], sy[k], 1, g, dry)
+                fy[k] = wp.vec3d(face[0], face[2], face[1])
+                py[k] = pressure
+                y = face[3]
+        if x == zero and y == zero:
+            continue
+        if dx == dy and ctrl.shape[0] != DIRECTIONAL_CONTROL_SIZE:
+            face_signal(ctrl, wp.max(x, y), 0, dx, cfl)
+        else:
+            face_signal(ctrl, x, 0, dx, cfl)
+            face_signal(ctrl, y, 1, dy, cfl)
 
 
 @ranged_kernel

@@ -127,3 +127,76 @@ def test_positive_film_crosses_tile_edge_on_first_accepted_step():
         assert 0.0 < tiled.get_water_depth()[8, 95] < tiled.dry_depth
         assert tiled.get_cumulative_face_volumes()["qx"][8, 96] < 0.0
     assert abs(tiled.cumulative_accounting()["residual"]) < 1.0e-20
+
+
+@pytest.mark.parametrize("device", ("cpu", "cuda:0"))
+def test_tile_edges_follow_face_neighbours_and_clear_after_a_storm(device):
+    if device.startswith("cuda") and not wp.is_cuda_available():
+        pytest.skip("CUDA unavailable")
+    # Exact multiples of both tile dimensions exercise the extra row
+    # and column reserved for exterior faces.
+    shape = (32, 192)
+    options = dict(ny=shape[0], nx=shape[1], dx=1.0, dy=1.0, maximum_dt=0.125,
+                   manning_n=0.032, bed_elevation=0.0, active_mask=np.ones(shape, bool), device=device)
+    reference = HancockSolver(**options, compact_step=False)
+    tiled = HancockSolver(**options, execution_mode="tiles")
+    for s in (reference, tiled):
+        s.run_device_loop(duration=0.25)
+
+    def advance(rain, loss):
+        for s in (reference, tiled):
+            s.set_source_rates(rain=rain, infil=loss)
+            s.run_device_loop(duration=0.125)
+        a, b = reference.capture_state(), tiled.capture_state()
+        np.testing.assert_array_equal(a["control"], b["control"])
+        for name, values in a["arrays"].items():
+            np.testing.assert_array_equal(values, b["arrays"][name], err_msg=name)
+        return tiled.execution_diagnostics()["work_tiles"]
+
+    # A fully absorbed pulse still changes rain and infiltration histories.
+    for row, col, count in ((13, 80, 1), (12, 64, 3), (31, 191, 3)):
+        rain = np.zeros(shape)
+        rain[row, col] = 0.01
+        assert advance(rain, 0.02) == count
+        assert advance(0.0, 0.0) == count
+        assert advance(0.0, 0.0) == 0
+
+    # The north-east diagonal becomes reachable only after the two
+    # adjacent cells have received water through the shared faces.
+    rain = np.zeros(shape)
+    rain[15, 95] = 0.1
+    assert advance(rain, 0.0) == 3
+    depth = tiled.get_water_depth()
+    assert depth[16, 95] > 0 and depth[15, 96] > 0 and depth[16, 96] == 0
+    assert advance(0.0, 0.0) == 4
+    assert tiled.get_water_depth()[16, 96] > 0
+    assert abs(tiled.cumulative_accounting()["residual"]) < 1e-12
+
+
+@pytest.mark.parametrize("device", ("cpu", "cuda:0"))
+def test_dry_tiles_wake_at_rain_onset_inside_a_device_loop(device):
+    if device.startswith("cuda") and not wp.is_cuda_available():
+        pytest.skip("CUDA unavailable")
+    shape = (32, 192)
+    multiplier = np.zeros(shape)
+    multiplier[12, 63] = 1.0
+    options = dict(
+        ny=shape[0], nx=shape[1], dx=1.0, dy=1.0, maximum_dt=0.125,
+        manning_n=0.032, bed_elevation=0.0, active_mask=np.ones(shape, bool), device=device,
+    )
+    dense = HancockSolver(**options, compact_step=False)
+    tiled = HancockSolver(**options, execution_mode="tiles")
+    for s in (dense, tiled):
+        # Two dry steps release the whole domain. At the onset node the rate
+        # is still zero, so only the slope can trigger the next source pass.
+        s.set_rainfall_spatial_multiplier(multiplier=multiplier)
+        s.set_rainfall_hyetograph(
+            times_s=[0.0, 0.25, 0.5, 0.75], rates_m_s=[0.0, 0.0, 0.02, 0.0]
+        )
+        s.run_device_loop(duration=1.0)
+    a, b = dense.capture_state(), tiled.capture_state()
+    np.testing.assert_array_equal(a["control"], b["control"])
+    for name, values in a["arrays"].items():
+        np.testing.assert_array_equal(values, b["arrays"][name], err_msg=name)
+    assert tiled.get_water_depth()[11, 64] > 0.0
+    assert tiled.cumulative_accounting()["rain"] == pytest.approx(0.005)

@@ -61,6 +61,13 @@ def test_interior_face_and_cfl_against_conservative_construction(device):
     slopes = rng.uniform(-1, 1, (2 * n, 4))
     slopes[:, 0] = slopes[:, 1] + rng.uniform(-1.9, 1.9, 2 * n) * h
     rises = rng.uniform(-1, 1, n) * np.maximum(h[::2], h[1::2])
+    # Include identical stationary traces. Even the final rounding of
+    # the pressure flux must agree with the complete conservative fan.
+    still = 64
+    q[:2 * still, 0] = np.repeat(np.geomspace(1.01e-4, 100.0, still), 2)
+    q[:2 * still, 1:] = 0.0
+    slopes[:2 * still] = 0.0
+    rises[:still] = 0.0
     arrays = [
         wp.array(v, dtype=t, device=device)
         for v, t in ((q, wp.vec3d), (slopes, wp.vec4d), (rises, wp.float64))
@@ -68,7 +75,9 @@ def test_interior_face_and_cfl_against_conservative_construction(device):
     actual = wp.empty(n, dtype=wp.vec4d, device=device)
     expected = wp.empty_like(actual)
     wp.launch(kernel=compare_faces, dim=n, inputs=[*arrays, actual, expected], device=device)
-    np.testing.assert_allclose(actual.numpy(), expected.numpy(), rtol=5e-13, atol=2e-11)
+    result, reference = actual.numpy(), expected.numpy()
+    np.testing.assert_array_equal(result[:still], reference[:still])
+    np.testing.assert_allclose(result[still:], reference[still:], rtol=5e-13, atol=2e-11)
 
 
 def test_local_limiting_in_compression_and_expansion():
