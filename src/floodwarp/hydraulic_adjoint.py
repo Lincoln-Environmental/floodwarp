@@ -48,6 +48,16 @@ def _clock(times: wp.array(dtype=wp.float64), rates: wp.array(dtype=wp.float64),
 
 
 @wp.kernel
+def _fv1_stage(times: wp.array(dtype=wp.float64), levels: wp.array(dtype=wp.float64),
+               intervals: wp.array(dtype=wp.int32), index: wp.array(dtype=wp.int32),
+               ctrl: wp.array(dtype=wp.float64), output: wp.array(dtype=wp.float64)):
+    face = wp.tid()
+    i = intervals[index[0]]
+    slope = (levels[i + 1] - levels[i]) / (times[i + 1] - times[i])
+    output[face] = levels[i] + slope * (ctrl[0] - times[i])
+
+
+@wp.kernel
 def _stage(times: wp.array(dtype=wp.float64), levels: wp.array(dtype=wp.float64),
            intervals: wp.array(dtype=wp.int32), index: wp.array(dtype=wp.int32),
            sample: wp.array(dtype=wp.float64), ctrl: wp.array(dtype=wp.float64), stage: int):
@@ -235,7 +245,7 @@ def _opening_field(openings, name):
 class _Step:
     """One accepted update. Static arguments and all scratch arrays are reusable."""
 
-    def __init__(self, solver, schedule, *, use_cuda_graph=None):
+    def __init__(self, solver, schedule, *, use_cuda_graph=None, fv1_series=None):
         self.device = solver.device
         if use_cuda_graph is True and not self.device.is_cuda:
             raise ValueError("CUDA graph replay requires a CUDA device")
@@ -284,6 +294,25 @@ class _Step:
         self.reset_on_seek = []
         self.add(_clock, 1, [s._rain_times, self.controls["rain_rates"], self.schedule, self.index, self.ctrl])
         if type(s) is FullSWESolver:
+            if fv1_series is not None:
+                for axis, forcing in zip(("x", "y"), fv1_series, strict=True):
+                    if forcing is None:
+                        continue
+                    times, levels = forcing
+                    idx = np.searchsorted(times, np.asarray(schedule)[:, 0], side="right") - 1
+                    if (idx < 0).any() or (idx >= len(times)-1).any():
+                        raise ValueError("FV1 stage series must cover the accepted time grid")
+                    nodes = wp.array(times, dtype=wp.float64, device=self.device)
+                    knot = wp.array(idx, dtype=wp.int32, device=self.device)
+                    data = wp.array(levels, dtype=wp.float64, device=self.device, requires_grad=True)
+                    self.controls["levels_" + axis] = data
+                    self.intervals["times_" + axis] = nodes
+                    self.intervals[axis] = knot
+                    self.intervals["levels_" + axis] = data
+                    key = "stages_" + axis
+                    del self.controls[key]
+                    f[key] = self.array(f[key])
+                    self.add(_fv1_stage, f[key].size, [nodes, data, knot, self.index, self.ctrl, f[key]])
             self.fv1()
             if s._culverts is not None:
                 self.culverts()
@@ -721,7 +750,7 @@ class HydraulicLinearization:
     """
 
     def __init__(self, solver, observations, *, checkpoint_budget=8, check_output=None, use_cuda_graph=None,
-                 device_loop=False):
+                 device_loop=False, stage_series_qx=None, stage_series_qy=None):
         if (type(solver) not in (FullSWESolver, HancockSolver, MUSCLEulerSolver, FV2Solver)
                 or solver._flux_mode >= 4 or solver._transport_recording):
             raise ValueError("Hydraulic derivatives require uniform full SWE without research fluxes")
@@ -739,6 +768,23 @@ class HydraulicLinearization:
             fields["structure_volume"] = wp.empty(solver._culverts.count, dtype=wp.float64, device=solver.device)
             fields["structure_discharge"] = wp.empty_like(fields["structure_volume"])
         self.samples = _Samples(fields, observations)
+        fv1_series = None
+        if stage_series_qx is not None or stage_series_qy is not None:
+            from .model import _advance_fv1_stages, series_values
+
+            if type(solver) is not FullSWESolver:
+                raise ValueError("Use the solver stage-series API for higher-order models")
+            fv1_series = []
+            for axis, raw in (("x", stage_series_qx), ("y", stage_series_qy)):
+                if raw is None:
+                    fv1_series.append(None)
+                    continue
+                times, levels = series_values(series=raw, name="FV1 stage")
+                if times[-1] < max(self.samples.rows):
+                    raise ValueError("FV1 stage series must cover all observations")
+                if not np.any(fields["types_" + axis].numpy() == 3):
+                    raise ValueError("FV1 stage forcing requires prescribed-stage faces on its axis")
+                fv1_series.append((times, levels))
         self.times = {}
         schedule = []
         # Cumulative volumes are passive sums. Their initial values are
@@ -775,7 +821,9 @@ class HydraulicLinearization:
         for t in sorted(self.samples.rows):
             if t <= solver.time:
                 raise ValueError("Each observation must follow the initial time")
-            if device_loop:
+            if fv1_series is not None:
+                _advance_fv1_stages(solver, t, fv1_series, on_step=record)
+            elif device_loop:
                 # SHANZ specifies a single interval target. Step-wise time
                 # caps can round differently, changing limiter decisions.
                 solver.run_device_loop(duration=t-solver.time, use_cuda_graph=False, on_accepted_step=record)
@@ -798,7 +846,7 @@ class HydraulicLinearization:
         self.schedule = np.array(schedule)
         if len(schedule) != solver.steps - previous_steps:
             raise ArithmeticError("Incomplete accepted time grid")
-        self.step = _Step(solver, self.schedule, use_cuda_graph=use_cuda_graph)
+        self.step = _Step(solver, self.schedule, use_cuda_graph=use_cuda_graph, fv1_series=fv1_series)
         self.slots = slots
         self.slot_times = slot_times
         self.fully_saved = len(slots) == len(schedule)

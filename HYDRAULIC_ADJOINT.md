@@ -24,6 +24,22 @@ and boundary types are fixed. Use `vjp(weights, fields=..., device=True)` for
 device gradients. `sample(rows)` shares the step workspace for grid JVPs and
 VJPs at recorded times. Use views serially.
 
+## Prescribed stage time series on FV1
+
+Pass `stage_series_qx=model.stage_series_x` and
+`stage_series_qy=model.stage_series_y` to `HydraulicLinearization` when
+using a first-order model with prescribed time series. FV1 samples each
+uniform boundary level at the **start** of the step and limits its duration
+to the next knot on either axis. The host recorder and `model.advance`
+share that code. Replay and both derivatives interpolate in device
+kernels. The `levels_x` and `levels_y` vectors replace the corresponding
+fixed `stages_x` and `stages_y` controls. Higher-order forcing remains
+configured on those solvers.
+
+The CPU two-boundary test in `tests/test_fv1_stage_adjoint.py` reproduces
+the original public stage setters exactly. Two full-run directional
+differences gave relative errors of 4.17e-11 and 2.17e-10.
+
 ## Optional FV1 surface evaporation
 
 For first-order FV1 with `contact_hll` and `velocity_extrapolation`, enable

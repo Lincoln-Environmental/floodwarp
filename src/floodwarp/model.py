@@ -139,6 +139,29 @@ def model_time(*, model):
     return model.solver.time if isinstance(model.solver, FullSWESolver) else model.solver.simulation_time
 
 
+def _advance_fv1_stages(solver, end_time, series, *, on_step=None):
+    """Apply FV1 start-time levels and clip steps at forcing knots."""
+    while solver.time < end_time:
+        before = solver.time
+        remaining = end_time - before
+        for axis, forcing in zip(("x", "y"), series, strict=True):
+            if forcing is None:
+                continue
+            times, stages = forcing
+            # A uniform fill gives the same prescribed-stage array without
+            # staging and transferring a face raster on each accepted step.
+            value = np.interp(before, times, stages)
+            if not np.isfinite(value):
+                raise ValueError("Nonfinite interpolated stage")
+            solver._fields["stages_" + axis].fill_(float(value))
+            later = np.searchsorted(times, before, side="right")
+            if later < len(times):
+                remaining = min(remaining, times[later]-before)
+        dt = solver.step(remaining_time=remaining)
+        if on_step is not None:
+            on_step(before, dt, solver.time)
+
+
 def advance(*, model, end_time, use_cuda_graph=None):
     solver = model.solver
     start = model_time(model=model)
@@ -156,21 +179,14 @@ def advance(*, model, end_time, use_cuda_graph=None):
         if model.stage_series_x is not None or model.stage_series_y is not None:
             if use_cuda_graph:
                 raise ValueError("Time-varying FV1 stages require host stepping; constant stages support CUDA graphs")
-            while solver.time < end_time:
-                remaining = end_time - solver.time
-                for axis, series, shape in (('x', model.stage_series_x, (solver.ny, solver.nx+1)),
-                                             ('y', model.stage_series_y, (solver.ny+1, solver.nx))):
-                    if series is not None:
-                        times, stages = series
-                        value = np.interp(solver.time, times, stages)
-                        setter = solver.set_boundary_stage_qx if axis == 'x' else solver.set_boundary_stage_qy
-                        setter(stage=np.full(shape, value))
-                        later = times[times > solver.time]
-                        if later.size:
-                            remaining = min(remaining, later[0]-solver.time)
-                solver.step(remaining_time=remaining)
+            _advance_fv1_stages(solver, end_time, (model.stage_series_x, model.stage_series_y))
         else:
             return solver.run_device_loop(duration=end_time-start, use_cuda_graph=use_cuda_graph)
+    elif solver.structures and solver.hydraulic_geometry_mode == "coarse":
+        if use_cuda_graph or any(item is not None for item in (model.rainfall, model.stage_series_x, model.stage_series_y)):
+            raise ValueError("Local-inertial structures require host stepping without series forcing")
+        while solver.simulation_time < end_time:
+            solver.step(remaining_time=end_time-solver.simulation_time)
     else:
         return solver.run_device_loop(duration=end_time-start, rainfall_hyetograph=model.rainfall,
             stage_series_qx=model.stage_series_x, stage_series_qy=model.stage_series_y,
