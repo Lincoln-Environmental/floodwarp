@@ -7,6 +7,7 @@ import warp as wp
 TILE_WIDTH = 32
 TILE_HEIGHT = 4
 TILE_AREA = TILE_WIDTH * TILE_HEIGHT
+CPU_BATCH = 256
 
 
 @wp.struct
@@ -16,14 +17,45 @@ class TileGrid:
     columns: int
     width: int
     height: int
+    stride: int
 
 
-def scheduled_kernel(function):
+def scheduled_kernel(function, *, ranged=False):
     """Register both work layouts before Warp preloads or captures a graph."""
-    kernel = wp.kernel(function)
+    kernel = wp.kernel(function, grid_stride=not ranged)
     dense = wp.overload(kernel, {"work": wp.array(dtype=wp.int32)})
     dense.tile_kernel = wp.overload(kernel, {"work": TileGrid})
+    dense.ranged = ranged
     return dense
+
+
+def ranged_kernel(function):
+    """Use the explicit span below in place of Warp's outer grid-stride loop."""
+    return scheduled_kernel(function, ranged=True)
+
+
+@wp.func_native("""
+#ifdef __CUDA_ARCH__
+    return false;
+#else
+    return true;
+#endif
+""")
+def serial_launch() -> bool:
+    """Fold the dispatch choice at compilation, including in CUDA graphs."""
+
+
+@wp.func
+def scheduled_span(t: int, count: int, work: TileGrid):
+    return wp.vec3i(t, work.count[0] * TILE_AREA, work.stride)
+
+
+@wp.func
+def scheduled_span(t: int, count: int, work: wp.array(dtype=wp.int32)):
+    if serial_launch():
+        size = wp.where(work.shape[0] > 0, work.shape[0], count)
+        return wp.vec3i(t * CPU_BATCH, wp.min((t + 1) * CPU_BATCH, size), 1)
+    return wp.vec3i(t, t + 1, 1)
 
 
 @wp.func
@@ -118,10 +150,16 @@ def mark_trial(
     columns: int,
     seed: wp.array(dtype=wp.int32),
 ):
-    k = wp.tid()
-    if trial_seed(k, nx, q, active, rain, multiplier, bx, by, ctrl):
-        row = k / nx
-        wp.atomic_max(seed, row / TILE_HEIGHT * columns + (k % nx) / TILE_WIDTH, 1)
+    # A serial Warp launch can stop reading a tile at its first wet cell.
+    tile = wp.tid()
+    x = tile % columns * TILE_WIDTH
+    y = tile / columns * TILE_HEIGHT
+    for row in range(y, wp.min(y + TILE_HEIGHT, q.shape[0] / nx)):
+        for col in range(x, wp.min(x + TILE_WIDTH, nx)):
+            if trial_seed(row * nx + col, nx, q, active, rain, multiplier, bx, by, ctrl):
+                seed[tile] = 1
+                return
+    seed[tile] = 0
 
 
 @wp.kernel
@@ -172,6 +210,9 @@ class HancockTiles:
         for width, height in ((nx, ny), (nx + 1, ny), (nx, ny + 1)):
             grid = TileGrid()
             grid.width, grid.height, grid.columns = width, height, columns
+            # Eight blocks per SM cover the resident threads even on a
+            # fully wet raster. The active length stays inside the graph.
+            grid.stride = min(self.threads, device.sm_count * 2048) if device.is_cuda else 1
             grid.tiles, grid.count = self.tiles, self.count
             self.grids.append(grid)
 
@@ -197,10 +238,9 @@ class HancockTiles:
                     block_dim=TILE_AREA,
                 )
             else:
-                self.seed.zero_()
                 solver._launch(
                     kernel=mark_trial,
-                    count=solver.nx * solver.ny,
+                    count=self.size,
                     inputs=[*inputs, grid.columns, self.seed],
                 )
         solver._launch(

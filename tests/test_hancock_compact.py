@@ -95,3 +95,62 @@ def test_compact_step_matches_two_stage_knots_rain_retries_and_restart(device, m
         if end == 1.2:
             candidate.restore_state(state=old)
     assert abs(candidate.cumulative_accounting()["residual"]) < 1e-9
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("mode", ("sparse", "tiles"))
+def test_split_faces_match_dense_on_masked_rain_front(device, mode):
+    # Deliberately cross tile edges, an active-mask hole and a stage boundary.
+    # Force several passes through the device work list even on a large GPU.
+    ny, nx = 67, 161
+    y, x = np.indices((ny, nx))
+    mask = ~((x >= 32) & (x < 44) & (y >= 15) & (y < 33))
+    depth = np.where((x < 39) & (y < 28), 0.65, 0.0)
+    options = dict(nx=nx, ny=ny, dx=1.25, dy=2.5, bed_elevation=1.0 - 0.002*x,
+                   active_mask=mask, manning_n=0.035, maximum_dt=0.75,
+                   cfl_policy="directional", manning_precision="fp32_power", device=device)
+    reference = HancockSolver(**options, compact_step=False)
+    candidate = HancockSolver(**options, execution_mode=mode)
+    if mode == "tiles":
+        for grid in candidate._tiles.grids:
+            grid.stride = 256
+    expected_count = 2 * (nx + ny) + 2 * (12 + 18)
+    assert candidate.execution_diagnostics()["boundary_indices"] == expected_count
+    bx = np.zeros((ny, nx + 1), dtype=np.int32)
+    bx[8:12, 0] = 3
+    by = np.zeros((ny + 1, nx), dtype=np.int32)
+    by[0, :30] = 2
+    for s in (reference, candidate):
+        s.set_water_depth(depth=depth)
+        s.set_momentum(hu=depth * 0.12, hv=depth * -0.08)
+        s.set_boundary_type_qx(boundary_type=bx)
+        s.set_boundary_type_qy(boundary_type=by)
+        s.set_stage_series(axis="x", series=([0.0, 0.48, 2.0], [1.7, 1.85, 1.6]))
+        s.set_exponential_infiltration(f0=1.0e-5, fd=0.01, conductivity=2.0e-6)
+    for pos in (139, 89, 29):
+        for s in (reference, candidate):
+            s.set_source_rates(rain=np.where((x == pos) & (y > 50), 3e-5, 0.0))
+            s.run_device_loop(duration=0.5)
+        a, b = reference.capture_state(), candidate.capture_state()
+        np.testing.assert_array_equal(a["control"], b["control"])
+        for name, values in a["arrays"].items():
+            np.testing.assert_array_equal(values, b["arrays"][name], err_msg=name)
+        np.testing.assert_array_equal(reference.predictor_fallback_cells(), candidate.predictor_fallback_cells())
+    report = candidate.execution_diagnostics()
+    if mode == "tiles":
+        assert 2 < report["work_tiles"] < report["total_tiles"]
+    else:
+        assert report["scheduled_indices"][0] == mask.sum()
+    assert abs(candidate.cumulative_accounting()["residual"]) < 1e-9
+
+
+def test_fragmented_mask_keeps_general_face_solver_without_perimeter_storage():
+    y, x = np.indices((70, 73))
+    mask = (x + y) % 2 == 0
+    s = HancockSolver(nx=73, ny=70, dx=2.0, dy=2.0, active_mask=mask, device="cpu",
+                      bed_elevation=0.0, manning_n=0.035, maximum_dt=0.125)
+    assert s.execution_diagnostics()["boundary_indices"] == 0
+    s.set_water_depth(depth=0.25)
+    s.run_device_loop(duration=0.5)
+    np.testing.assert_array_equal(s.get_water_depth(), 0.25 * mask)
+    assert s.cumulative_accounting()["residual"] == 0.0

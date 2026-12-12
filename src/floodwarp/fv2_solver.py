@@ -141,6 +141,22 @@ class FV2Solver(FullSWESolver):
                 wp.array(np.flatnonzero(live).astype(np.int32), dtype=wp.int32, device=self.device)
                 for live in (mask, live_x, live_y)
             ]
+        self._boundary_faces = None
+        if (getattr(self, "compact_step", False) and not self._dynamic
+                and self._flux_mode == 1 and not self._mixed_flux and self.q.size >= 4096):
+            # The active mask is immutable across steps and restarts. On
+            # fragmented masks keep the single pass and cap list memory
+            # at one byte per raster cell across the two directions.
+            edges = []
+            remaining = self.q.size // 4
+            for axis in (1, 0):
+                exposed = np.diff(self._active, axis=axis, prepend=False, append=False)
+                remaining -= np.count_nonzero(exposed)
+                if remaining < 0:
+                    break
+                edges.append(np.flatnonzero(exposed).astype(np.int32))
+            else:
+                self._boundary_faces = [wp.array(a, dtype=wp.int32, device=self.device) for a in edges]
         self.execution_mode = mode
         self._graph = None
 
@@ -233,14 +249,16 @@ class FV2Solver(FullSWESolver):
         wp.launch(kernel=kernel, dim=count, inputs=inputs, device=self.device)
 
     def _launch_grid(self, kernel, count, inputs, *, layout):
+        ranged = getattr(kernel, "ranged", False)
         if self._tiles is not None:
-            self._launch(
-                kernel=kernel.tile_kernel, count=self._tiles.threads,
-                inputs=[*inputs, self._tiles.grids[layout]],
-            )
+            grid = self._tiles.grids[layout]
+            self._launch(kernel.tile_kernel, grid.stride if ranged else self._tiles.threads, [*inputs, grid])
             return
         indices = self._work_indices[layout]
-        self._launch(kernel, indices.size or count, [*inputs, indices])
+        threads = indices.size or count
+        if ranged and self.device.is_cpu:
+            threads = (threads + hancock_tiles.CPU_BATCH - 1) // hancock_tiles.CPU_BATCH
+        self._launch(kernel, threads, [*inputs, indices])
 
     def _stage_forcing(self, *, dest, stage):
         """Validation subclasses can add a prescribed manufactured residual here."""
@@ -268,12 +286,7 @@ class FV2Solver(FullSWESolver):
                 solver=self,
                 distributed_forcing=type(self)._stage_forcing is not FV2Solver._stage_forcing,
             )
-        source_args = [
-            self.q,
-            self._start,
-            self._end,
-            self._inverse,
-            self._shock_flags,
+        fields = [
             f["active"],
             f["manning"],
             f["soil"],
@@ -284,15 +297,16 @@ class FV2Solver(FullSWESolver):
             f["fd"],
             f["conductivity"],
             self._amounts,
-            f["rain_sum"],
-            f["maximum"],
-            ctrl,
-            self.gravity,
-            self.dry_depth,
-            self._mixed_manning,
-            int(compact),
         ]
-        self._launch_grid(k.split_sources, n, [*source_args, 0], layout=0)
+        params = [ctrl, self.gravity, self.dry_depth, self._mixed_manning]
+        if compact:
+            self._launch_grid(k.begin_sources, n, [
+                self.q, self._start, self._inverse, self._shock_flags, *fields, *params,
+            ], layout=0)
+        else:
+            source_args = [self.q, self._start, self._end, self._inverse, self._shock_flags,
+                           *fields, f["rain_sum"], f["maximum"], *params, 0]
+            self._launch_grid(k.split_sources, n, [*source_args, 0], layout=0)
         stages = (
             ((self._start, self._stage), (self._stage, self._end))
             if self.method_name == "fv2"
@@ -400,8 +414,18 @@ class FV2Solver(FullSWESolver):
                         ],
                     )
                     threads = (tiles.size - 1) * k.TILE_FACES
+                face_kernel = k.faces.tile_kernel if self._tiles is not None else k.faces
+                if self._boundary_faces is not None:
+                    self._launch_grid(k.contact_faces, flux.size, [
+                        face_q, face_inverse, f["bed"], f["active"], self._slopes[axis],
+                        ctrl, flux, f["pressure_" + name], self.nx, self.ny, axis,
+                        spacing, self.gravity, self.dry_depth, self.cfl,
+                    ], layout=axis + 1)
+                    face_kernel = k.faces
+                    indices = self._boundary_faces[axis]
+                    threads = indices.size
                 self._launch(
-                    k.faces.tile_kernel if self._tiles is not None else k.faces,
+                    face_kernel,
                     threads,
                     [
                         face_q,
@@ -442,7 +466,7 @@ class FV2Solver(FullSWESolver):
                 layout=0,
             )
             if compact:
-                stride = min(n, 8192)
+                stride = min(n, 8192) if self.device.is_cuda else 1
                 self._launch(k.limit_donors, stride, [
                     *self._flux[stage], f["theta"], self._donors, self._donor_count, self.nx, stride,
                 ])
@@ -485,7 +509,12 @@ class FV2Solver(FullSWESolver):
             self._diagnostics.enqueue(solver=self)
         if self._structures is not None:
             self._structures.snapshot(solver=self)
-        self._launch_grid(k.split_sources, n, [*source_args, 1 if self.method_name == "fv2" else 2], layout=0)
+        if compact:
+            self._launch_grid(k.end_sources, n, [
+                self.q, self._end, *fields, f["rain_sum"], f["maximum"], *params,
+            ], layout=0)
+        else:
+            self._launch_grid(k.split_sources, n, [*source_args, 1 if self.method_name == "fv2" else 2], layout=0)
         for axis, name, width in ((0, "x", self.dy), (1, "y", self.dx)):
             flux = f["flux_" + name]
             self._launch_grid(
@@ -635,6 +664,10 @@ class HancockSolver(FV2Solver):
         report = super().execution_diagnostics()
         report["compact_step"] = self.compact_step
         report["scheduling_bytes"] += self._donor_count.capacity + self._step_scale.capacity
+        report["boundary_indices"] = 0
+        if self._boundary_faces is not None:
+            report["boundary_indices"] = sum(a.size for a in self._boundary_faces)
+            report["scheduling_bytes"] += sum(a.capacity for a in self._boundary_faces)
         return report
 
     def get_structure_diagnostics(self):

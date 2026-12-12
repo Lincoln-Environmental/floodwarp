@@ -232,6 +232,9 @@ operator, source law, precision, CFL or checkpoint serializer is changed.
 For mostly dry GPU runs, select `solver_method="hancock", execution_mode="tiles"`.
 The 32 × 4 tile schedule includes active sources, positive depth, prescribed-stage
 faces and a stencil halo. The solver rebuilds it on device for every trial.
+The main Hancock kernels follow the current tile count inside the CUDA
+graph. A fixed set of threads strides through the list, so changes in wet
+area require neither a host readback nor a new graph. Storage stays dense.
 Dense, static-mask sparse and dynamic face scheduling remain selectable.
 The public Hancock default continues to use dense execution.
 
@@ -242,6 +245,15 @@ stages. A cell that would exhaust its available depth queues its outgoing
 faces for limiting. A face with zero discharge still carries pressure and
 keeps its original left or bottom owner. The list reuses the depth
 reciprocal array after the face calculation and resets on every retry.
+
+For the standard FP64 contact-HLL flux, the compact step handles interior
+faces separately from the exposed edges of the active mask. Edge indices
+cost four bytes per face and include holes in the mask. The solver keeps
+the general face kernel for grids below 4096 cells, masks requiring more
+than one byte per raster cell for the indices, dynamic face scheduling
+and other flux configurations. `solver.execution_diagnostics()` reports
+the number of indices as `boundary_indices` and includes their storage in
+`scheduling_bytes`. Query these diagnostics outside the timed loop.
 
 Set `compact_step=False` when creating a Hancock model to compare against
 the original two face passes. Research subclasses retain those passes by

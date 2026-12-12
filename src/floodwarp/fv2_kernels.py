@@ -4,7 +4,7 @@ from typing import Any
 
 import warp as wp
 
-from floodwarp.hancock_tiles import scheduled_index, scheduled_kernel
+from floodwarp.hancock_tiles import ranged_kernel, scheduled_span, scheduled_index, scheduled_kernel
 from floodwarp.full_swe_kernels import (
     endpoint_hll_speeds, forcing_clock, hll_speeds, low_froude_pressure, stage_boundary_state,
 )
@@ -313,6 +313,108 @@ def split_sources(
         maximum[k] = wp.max(maximum[k], state[0])
 
 
+@ranged_kernel
+def begin_sources(
+    q: wp.array(dtype=wp.vec3d),
+    start: wp.array(dtype=wp.vec3d),
+    inverse: wp.array(dtype=wp.float64),
+    flags: wp.array(dtype=wp.int32),
+    active: wp.array(dtype=wp.int32),
+    n: wp.array(dtype=wp.float64),
+    soil: wp.array(dtype=wp.float64),
+    rain: wp.array(dtype=wp.float64),
+    mult: wp.array(dtype=wp.float64),
+    infil: wp.array(dtype=wp.float64),
+    f0: wp.array(dtype=wp.float64),
+    fd: wp.array(dtype=wp.float64),
+    cond: wp.array(dtype=wp.float64),
+    amounts: wp.array(dtype=wp.vec2d),
+    ctrl: wp.array(dtype=wp.float64),
+    g: wp.float64,
+    dry: wp.float64,
+    mixed_manning: int,
+    work: Any,
+):
+    span = scheduled_span(wp.tid(), q.shape[0], work)
+    for thread in range(span[0], span[1], span[2]):
+        k = scheduled_index(thread, work)
+        if k < 0 or active[k] == 0:
+            continue
+        dt = ctrl[2] * wp.float64(0.5)
+        rate = rain[k] + mult[k] * (ctrl[9] + wp.float64(0.5) * dt * ctrl[11])
+        v = q[k]
+        change = wp.vec4d(wp.float64(0.0))
+        if v[0] != wp.float64(0.0) or rate != wp.float64(0.0):
+            history = wp.float64(0.0)
+            depth_scale = wp.float64(1.0)
+            if f0[k] != cond[k]:
+                history = soil[k]
+                depth_scale = fd[k]
+            change = water_exchange(v, history, rate, dt, infil[k], f0[k], depth_scale, cond[k])
+        v = wp.vec3d(change[0], v[1] * change[1], v[2] * change[1])
+        start[k] = drag(v, n[k], dt, g, dry, mixed_manning)
+        inverse[k] = wet_inverse(v[0], dry)
+        if flags.shape[0] > 0:
+            flags[k] = 0
+        amounts[k] = wp.vec2d(change[2], change[3])
+
+
+@ranged_kernel
+def end_sources(
+    q: wp.array(dtype=wp.vec3d),
+    end: wp.array(dtype=wp.vec3d),
+    active: wp.array(dtype=wp.int32),
+    n: wp.array(dtype=wp.float64),
+    soil: wp.array(dtype=wp.float64),
+    rain: wp.array(dtype=wp.float64),
+    mult: wp.array(dtype=wp.float64),
+    infil: wp.array(dtype=wp.float64),
+    f0: wp.array(dtype=wp.float64),
+    fd: wp.array(dtype=wp.float64),
+    cond: wp.array(dtype=wp.float64),
+    amounts: wp.array(dtype=wp.vec2d),
+    rain_sum: wp.array(dtype=wp.float64),
+    maximum: wp.array(dtype=wp.float64),
+    ctrl: wp.array(dtype=wp.float64),
+    g: wp.float64,
+    dry: wp.float64,
+    mixed_manning: int,
+    work: Any,
+):
+    if ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0):
+        return
+    span = scheduled_span(wp.tid(), q.shape[0], work)
+    for thread in range(span[0], span[1], span[2]):
+        k = scheduled_index(thread, work)
+        if k < 0 or active[k] == 0:
+            continue
+        dt = ctrl[2] * wp.float64(0.5)
+        rate = rain[k] + mult[k] * (ctrl[9] + wp.float64(1.5) * dt * ctrl[11])
+        first = amounts[k]
+        v = drag(end[k], n[k], dt, g, dry, mixed_manning)
+        change = wp.vec4d(wp.float64(0.0))
+        if v[0] != wp.float64(0.0) or rate != wp.float64(0.0):
+            history = wp.float64(0.0)
+            depth_scale = wp.float64(1.0)
+            if f0[k] != cond[k]:
+                history = soil[k] + first[1]
+                depth_scale = fd[k]
+            change = water_exchange(v, history, rate, dt, infil[k], f0[k], depth_scale, cond[k])
+        if change[0] <= dry:
+            q[k] = wp.vec3d(change[0], wp.float64(0.0), wp.float64(0.0))
+        else:
+            q[k] = wp.vec3d(change[0], v[1] * change[1], v[2] * change[1])
+        removed = first[1] + change[3]
+        added = first[0] + change[2]
+        if removed != wp.float64(0.0):
+            soil[k] += removed
+        if added != wp.float64(0.0):
+            rain_sum[k] += added
+        if amounts.shape[0] > q.shape[0]:
+            amounts[k + q.shape[0]] = wp.vec2d(change[2], change[3])
+        maximum[k] = wp.max(maximum[k], change[0])
+
+
 @wp.func
 def compression_rule(left: wp.vec3d, right: wp.vec3d, axis: int, gravity: wp.float64):
     # Signed acoustic bracket with hysteresis to cover the smeared jump.
@@ -358,7 +460,7 @@ def stencil_rule(
     return 1
 
 
-@scheduled_kernel
+@ranged_kernel
 def mark_compressive_stencils(
     q: wp.array(dtype=wp.vec3d),
     active: wp.array(dtype=wp.int32),
@@ -369,28 +471,30 @@ def mark_compressive_stencils(
     gravity: wp.float64,
     work: Any,
 ):
-    k = scheduled_index(wp.tid(), work)
-    if k < 0:
-        return
-    h = q[k][0]
-    if active[k] == 0 or h <= dry:
-        return
-    threshold = wp.float64(0.64) * (gravity * h * h * h)
-    for axis in range(2):
-        m = q[k][axis + 1]
-        if m * m > threshold:
-            direction = wp.where(m > wp.float64(0.0), 1, -1)
-            mid = neighbor(k, axis, direction, nx, ny)
-            if mid >= 0 and active[mid] != 0 and q[mid][0] > dry:
-                far = neighbor(mid, axis, direction, nx, ny)
-                if far >= 0 and active[far] != 0 and q[far][0] > dry:
-                    a = wp.where(direction > 0, k, far)
-                    b = wp.where(direction > 0, far, k)
-                    if compression_rule(q[a], q[b], axis, gravity) == 0:
-                        bit = 1 << axis
-                        wp.atomic_or(flags, k, bit)
-                        wp.atomic_or(flags, mid, bit)
-                        wp.atomic_or(flags, far, bit)
+    span = scheduled_span(wp.tid(), q.shape[0], work)
+    for thread in range(span[0], span[1], span[2]):
+        k = scheduled_index(thread, work)
+        if k < 0:
+            continue
+        h = q[k][0]
+        if active[k] == 0 or h <= dry:
+            continue
+        threshold = wp.float64(0.64) * (gravity * h * h * h)
+        for axis in range(2):
+            m = q[k][axis + 1]
+            if m * m > threshold:
+                direction = wp.where(m > wp.float64(0.0), 1, -1)
+                mid = neighbor(k, axis, direction, nx, ny)
+                if mid >= 0 and active[mid] != 0 and q[mid][0] > dry:
+                    far = neighbor(mid, axis, direction, nx, ny)
+                    if far >= 0 and active[far] != 0 and q[far][0] > dry:
+                        a = wp.where(direction > 0, k, far)
+                        b = wp.where(direction > 0, far, k)
+                        if compression_rule(q[a], q[b], axis, gravity) == 0:
+                            bit = 1 << axis
+                            wp.atomic_or(flags, k, bit)
+                            wp.atomic_or(flags, mid, bit)
+                            wp.atomic_or(flags, far, bit)
 
 
 @scheduled_kernel
@@ -837,7 +941,61 @@ def faces(
     pressure[k] = wp.float64(0.5) * g * wp.vec2d(l[0] * l[0], r[0] * r[0])
 
 
-@scheduled_kernel
+@ranged_kernel
+def contact_faces(
+    q: wp.array(dtype=wp.vec3d),
+    inverse: wp.array(dtype=wp.float64),
+    bed: wp.array(dtype=wp.float64),
+    active: wp.array(dtype=wp.int32),
+    s: wp.array(dtype=wp.vec4d),
+    ctrl: wp.array(dtype=wp.float64),
+    flux: wp.array(dtype=wp.vec3d),
+    pressure: wp.array(dtype=wp.vec2d),
+    nx: int,
+    ny: int,
+    axis: int,
+    spacing: wp.float64,
+    g: wp.float64,
+    dry: wp.float64,
+    cfl: wp.float64,
+    work: Any,
+):
+    # All single-sided faces are handled by the existing boundary solver.
+    # The interior launch needs neither ghost states nor stage histories.
+    span = scheduled_span(wp.tid(), flux.shape[0], work)
+    for thread in range(span[0], span[1], span[2]):
+        k = scheduled_index(thread, work)
+        if k < 0:
+            continue
+        pair = indices(k, axis, nx, ny)
+        a = pair[0]
+        b = pair[1]
+        zero = wp.float64(0.0)
+        if a < 0 or b < 0 or active[a] == 0 or active[b] == 0 or (q[a][0] == zero and q[b][0] == zero):
+            flux[k] = wp.vec3d(zero)
+            pressure[k] = wp.vec2d(zero)
+            continue
+        rise = (bed[b] - bed[a]) - wp.float64(0.5) * (s[a][1] + s[b][1])
+        left = cut_trace(q[a], inverse[a], s[a], wp.float64(1.0), rise, axis, dry)
+        right = cut_trace(q[b], inverse[b], s[b], wp.float64(-1.0), -rise, axis, dry)
+        result = primitive_contact(left, right, g, dry, 1)
+        if axis == 0:
+            flux[k] = wp.vec3d(result[0], result[1], result[2])
+        else:
+            flux[k] = wp.vec3d(result[0], result[2], result[1])
+        pressure[k] = wp.float64(0.5) * g * wp.vec2d(left[0] * left[0], right[0] * right[0])
+        # Every lane in this launch has the same spacing. Taking the raw
+        # maximum first preserves the rounded bound and needs one divide
+        # per warp on SM80+.
+        speed = warp_cfl_extremum(result[3], True)
+        if speed > zero:
+            if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
+                wp.atomic_max(ctrl, X_SIGNAL_RATE + axis, speed / spacing)
+            else:
+                wp.atomic_min(ctrl, 17, wp.float64(0.5) * spacing * cfl / speed)
+
+
+@ranged_kernel
 def donor_budget(
     q: wp.array(dtype=wp.vec3d),
     theta: wp.array(dtype=wp.float64),
@@ -855,28 +1013,30 @@ def donor_budget(
     # Only the single-stage path has finished all signal reductions here.
     if count.shape[0] != 0 and (ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0)):
         return
-    k = scheduled_index(wp.tid(), work)
-    if k < 0:
-        return
-    zero = wp.float64(0.0)
-    dt = ctrl[2]
-    w = k + k / nx
-    out = (wp.max(zero, fx[w + 1][0]) - wp.min(zero, fx[w][0])) / dx
-    out += (wp.max(zero, fy[k + nx][0]) - wp.min(zero, fy[k][0])) / dy
-    factor = wp.float64(1.0)
-    if out * dt > zero:
-        budget = q[k][0]
-        if out * dt >= budget:
-            factor = (wp.float64(1.0) - wp.float64(2.0e-15)) * budget / (out * dt)
-    theta[k] = factor
-    if count.shape[0] != 0 and factor != wp.float64(1.0) and active[k] != 0:
-        # Freeze ownership while every face still has its raw flux. As in
-        # limit_faces, zero mass flux belongs to the left/bottom cell: it
-        # may still carry a nonzero pressure force. Never queue a ghost.
-        mask = int(fx[w][0] < zero) | (int(fx[w + 1][0] >= zero) << 1)
-        mask |= (int(fy[k][0] < zero) << 2) | (int(fy[k + nx][0] >= zero) << 3)
-        slot = wp.atomic_add(count, 0, 1)
-        donors[slot] = wp.vec2i(k, mask)
+    span = scheduled_span(wp.tid(), q.shape[0], work)
+    for thread in range(span[0], span[1], span[2]):
+        k = scheduled_index(thread, work)
+        if k < 0:
+            continue
+        zero = wp.float64(0.0)
+        dt = ctrl[2]
+        w = k + k / nx
+        out = (wp.max(zero, fx[w + 1][0]) - wp.min(zero, fx[w][0])) / dx
+        out += (wp.max(zero, fy[k + nx][0]) - wp.min(zero, fy[k][0])) / dy
+        factor = wp.float64(1.0)
+        if out * dt > zero:
+            budget = q[k][0]
+            if out * dt >= budget:
+                factor = (wp.float64(1.0) - wp.float64(2.0e-15)) * budget / (out * dt)
+        theta[k] = factor
+        if count.shape[0] != 0 and factor != wp.float64(1.0) and active[k] != 0:
+            # Freeze ownership while every face still has its raw flux. As in
+            # limit_faces, zero mass flux belongs to the left/bottom cell: it
+            # may still carry a nonzero pressure force. Never queue a ghost.
+            mask = int(fx[w][0] < zero) | (int(fx[w + 1][0] >= zero) << 1)
+            mask |= (int(fy[k][0] < zero) << 2) | (int(fy[k + nx][0] >= zero) << 3)
+            slot = wp.atomic_add(count, 0, 1)
+            donors[slot] = wp.vec2i(k, mask)
 
 
 @wp.kernel
@@ -926,7 +1086,7 @@ def limit_faces(
         f[k] *= theta[donor]
 
 
-@scheduled_kernel
+@ranged_kernel
 def euler(
     q: wp.array(dtype=wp.vec3d),
     source_state: wp.array(dtype=wp.vec3d),
@@ -950,52 +1110,56 @@ def euler(
     step_scale: wp.array(dtype=wp.vec2d),
     work: Any,
 ):
-    k = scheduled_index(wp.tid(), work)
-    if k < 0:
-        return
     compact = step_scale.shape[0] != 0
-    # Hancock has no subsequent RK stage. Its next first source pass
-    # regenerates both the reciprocal and the shock flags before use.
-    prepare_next = not compact and stage == 0
-    if prepare_next and flags.shape[0] > 0:
-        flags[k] = 0
-    if active[k] == 0 or ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0):
-        if compact:
-            return
-        dest[k] = q[k]
-        if prepare_next:
-            inverse[k] = wet_inverse(q[k][0], dry)
+    if compact and (ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0)):
         return
-    w = k + k / nx
-    h = source_state[k][0]
-    scale = wp.vec2d(wp.float64(0.0))
-    if compact:
-        scale = step_scale[0]
-    else:
-        scale = wp.vec2d(ctrl[2] / dx, ctrl[2] / dy)
-    v = q[k]
-    west = fx[w]
-    east = fx[w + 1]
-    south = fy[k]
-    north = fy[k + nx]
-    west[1] -= px[w][1]
-    east[1] -= px[w + 1][0]
-    south[2] -= py[k][1]
-    north[2] -= py[k + nx][0]
-    v += scale[0] * (west - east) + scale[1] * (south - north)
-    v[1] -= scale[0] * g * h * sx[k][0]
-    v[2] -= scale[1] * g * h * sy[k][0]
-    if v[0] < wp.float64(0.0) or not wp.isfinite(v):
-        wp.atomic_add(ctrl, 7, wp.float64(1.0))
-    if v[0] <= dry:
-        v[1] = wp.float64(0.0)
-        v[2] = wp.float64(0.0)
-    dest[k] = v
-    if prepare_next:
-        inverse[k] = wet_inverse(v[0], dry)
+    span = scheduled_span(wp.tid(), q.shape[0], work)
+    for thread in range(span[0], span[1], span[2]):
+        k = scheduled_index(thread, work)
+        if k < 0:
+            continue
+        # Hancock has no subsequent RK stage. Its next first source pass
+        # regenerates both the reciprocal and the shock flags before use.
+        prepare_next = not compact and stage == 0
+        if prepare_next and flags.shape[0] > 0:
+            flags[k] = 0
+        if active[k] == 0 or ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0):
+            if compact:
+                continue
+            dest[k] = q[k]
+            if prepare_next:
+                inverse[k] = wet_inverse(q[k][0], dry)
+            continue
+        w = k + k / nx
+        h = source_state[k][0]
+        scale = wp.vec2d(wp.float64(0.0))
+        if compact:
+            scale = step_scale[0]
+        else:
+            scale = wp.vec2d(ctrl[2] / dx, ctrl[2] / dy)
+        v = q[k]
+        west = fx[w]
+        east = fx[w + 1]
+        south = fy[k]
+        north = fy[k + nx]
+        west[1] -= px[w][1]
+        east[1] -= px[w + 1][0]
+        south[2] -= py[k][1]
+        north[2] -= py[k + nx][0]
+        v += scale[0] * (west - east) + scale[1] * (south - north)
+        v[1] -= scale[0] * g * h * sx[k][0]
+        v[2] -= scale[1] * g * h * sy[k][0]
+        if v[0] < wp.float64(0.0) or not wp.isfinite(v):
+            wp.atomic_add(ctrl, 7, wp.float64(1.0))
+        if v[0] <= dry:
+            v[1] = wp.float64(0.0)
+            v[2] = wp.float64(0.0)
+        dest[k] = v
+        if prepare_next:
+            inverse[k] = wet_inverse(v[0], dry)
 
 
-@scheduled_kernel
+@ranged_kernel
 def accept_faces(
     first: wp.array(dtype=wp.vec3d),
     second: wp.array(dtype=wp.vec3d),
@@ -1013,31 +1177,33 @@ def accept_faces(
     work: Any,
 ):
     if ctrl[2] <= ctrl[17] and ctrl[7] == wp.float64(0.0):
-        k = scheduled_index(wp.tid(), work)
-        if k < 0:
-            return
-        # Hancock has one midpoint flux. Keep the same ledger arithmetic
-        # while avoiding a second load of the same three FP64 components.
-        first_flux = first[k]
-        last_flux = first_flux
-        if single == 0:
-            last_flux = second[k]
-        mean = wp.float64(0.5) * (first_flux + last_flux)
-        flux[k] = mean
-        if first_flux[0] == wp.float64(0.0) and last_flux[0] == wp.float64(0.0):
-            return
-        volume[k] += ctrl[2] * width * mean[0]
-        pair = indices(k, axis, nx, ny)
-        a = pair[0] >= 0 and active[wp.max(pair[0], 0)] != 0
-        b = pair[1] >= 0 and active[wp.max(pair[1], 0)] != 0
-        if a != b:
-            sign = wp.where(a, wp.float64(1.0), wp.float64(-1.0))
-            cell = wp.where(a, pair[0], pair[1])
-            scale = wp.float64(0.5) * ctrl[2] * width
-            p = sign * first_flux[0]
-            r = sign * last_flux[0]
-            wp.atomic_add(outflow, cell, scale * (wp.max(p, wp.float64(0.0)) + wp.max(r, wp.float64(0.0))))
-            wp.atomic_add(inflow, cell, -scale * (wp.min(p, wp.float64(0.0)) + wp.min(r, wp.float64(0.0))))
+        span = scheduled_span(wp.tid(), flux.shape[0], work)
+        for thread in range(span[0], span[1], span[2]):
+            k = scheduled_index(thread, work)
+            if k < 0:
+                continue
+            # Hancock has one midpoint flux. Keep the same ledger arithmetic
+            # while avoiding a second load of the same three FP64 components.
+            first_flux = first[k]
+            last_flux = first_flux
+            if single == 0:
+                last_flux = second[k]
+            mean = wp.float64(0.5) * (first_flux + last_flux)
+            flux[k] = mean
+            if first_flux[0] == wp.float64(0.0) and last_flux[0] == wp.float64(0.0):
+                continue
+            volume[k] += ctrl[2] * width * mean[0]
+            pair = indices(k, axis, nx, ny)
+            a = pair[0] >= 0 and active[wp.max(pair[0], 0)] != 0
+            b = pair[1] >= 0 and active[wp.max(pair[1], 0)] != 0
+            if a != b:
+                sign = wp.where(a, wp.float64(1.0), wp.float64(-1.0))
+                cell = wp.where(a, pair[0], pair[1])
+                scale = wp.float64(0.5) * ctrl[2] * width
+                p = sign * first_flux[0]
+                r = sign * last_flux[0]
+                wp.atomic_add(outflow, cell, scale * (wp.max(p, wp.float64(0.0)) + wp.max(r, wp.float64(0.0))))
+                wp.atomic_add(inflow, cell, -scale * (wp.min(p, wp.float64(0.0)) + wp.min(r, wp.float64(0.0))))
 
 
 @wp.func
