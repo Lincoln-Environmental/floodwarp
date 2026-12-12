@@ -5,12 +5,14 @@ import pytest
 import warp as wp
 
 from floodwarp.full_swe_solver import FullSWESolver
+from floodwarp.fv2_solver import FV2Solver, HancockSolver
 from floodwarp.sediment import advance_floodwarp_sediment_step, create_sediment_transport
 from floodwarp.transport import advance_floodwarp_step, create_solute_transport
-from floodwarp.transport_adjoint import FV1TransportStep, FV1TransportTrajectory, Observation
+from floodwarp.transport_adjoint import FV1TransportStep, FV1TransportTrajectory, Observation, SurfaceTransportTrajectory
 
 
-def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False, trajectory=0, device="cpu", raw=False):
+def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False, trajectory=0, device="cpu", raw=False,
+             method=FullSWESolver, mode="sparse"):
     rng = np.random.default_rng(320)
     shape = (ny, nx)
     n = nx * ny
@@ -26,9 +28,9 @@ def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False, trajectory=0, device
         "injection_concentration": rng.normal(size=n) * 0.15,
     }
     manning = 0.04 + eps * fields["manning"].reshape(shape)
-    h = FullSWESolver(nx=nx, ny=ny, dx=1.20, dy=0.90, active_mask=np.ones(shape),
+    h = method(nx=nx, ny=ny, dx=1.20, dy=0.90, active_mask=np.ones(shape),
                       bed_elevation=bed, manning_n=manning, maximum_dt=0.02,
-                      device=device, execution_mode="sparse")
+                      device=device, execution_mode=mode)
     h.q.assign(q + eps * fields["q"])
     h.set_rainfall_hyetograph(times_s=[0.0, 0.08, 1.0],
                              rates_m_s=np.array([0.003, 0.008, 0.004]) + eps * fields["rain_rates"])
@@ -283,3 +285,50 @@ def test_mixing_tensor_and_filtration(sediment, implicit, subcycle):
         sum(np.sum(gradient[key].numpy() * value) for key, value in fields.items()),
         atol=5.e-12, rtol=5.e-12,
     )
+
+
+@pytest.mark.parametrize("method,mode,sediment", [
+    (FullSWESolver, "sparse", False), (HancockSolver, "sparse", True), (FV2Solver, "dynamic", False),
+    (HancockSolver, "hybrid", False),
+])
+def test_forced_open_channel(method, mode, sediment):
+    def model(eps):
+        h, s, options, fields = physical(sediment, eps, raw=True, method=method, mode=mode)
+        kinds = np.zeros((h.ny, h.nx+1), int)
+        kinds[:, 0] = 3
+        h.set_boundary_type_qx(boundary_type=kinds)
+        times = np.array([0., .012, .05])
+        fields["levels_x"] = np.array([.04, -.02, .03])
+        stages = np.array([.29, .28, .30]) + eps*fields["levels_x"]
+        if method is not FullSWESolver:
+            h.set_stage_series(axis="x", series=(times, stages))
+        options["inflow_concentrations"] = {"xmin": .86 + .18 * eps}
+        offset = (h.nx+1)*h.ny
+        fields["inflow"] = np.zeros(offset + h.nx*(h.ny+1) + 2*h.q.size)
+        fields["inflow"][:offset:h.nx+1] = .18
+        if eps == 0.:
+            if method is FullSWESolver:
+                options["stage_series"] = {"x": (times, stages)}
+            return SurfaceTransportTrajectory(h, s, end_time=.031, checkpoint_budget=1, **options), fields
+        advance = advance_floodwarp_step
+        if sediment:
+            options["manning_n"] = h._fields["manning"]
+            advance = advance_floodwarp_sediment_step
+        while h.time < .031:
+            remaining = .031 - h.time
+            if method is FullSWESolver:
+                h.set_boundary_stage_qx(stage=np.full(kinds.shape, np.interp(h.time, times, stages)))
+                remaining = min(remaining, times[times > h.time][0]-h.time)
+            advance(h, s, remaining_time=remaining, device_resident=True, **options)
+        return s.snapshot()["concentration"].ravel()
+
+    op, fields = model(0.)
+    np.testing.assert_array_equal(op.replay()["concentration"].numpy(), op.values["concentration"].numpy())
+    tangent = op.jvp(fields)["concentration"].numpy()
+    w = np.cos(np.arange(tangent.size))
+    grad = op.vjp({"concentration": w})
+    np.testing.assert_allclose(tangent @ w, sum(np.sum(grad[k].numpy()*v) for k, v in fields.items()),
+                               atol=3.e-11, rtol=3.e-11)
+    eps = 2.e-5
+    fd = (model(eps) - model(-eps))/(2.*eps)
+    np.testing.assert_allclose(tangent, fd, atol=5.e-9, rtol=2.e-6)

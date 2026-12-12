@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Transport products inside one accepted FV1 water interval."""
+"""Transport products inside one accepted full-SWE water interval."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ def _coefficients(
     dyy: wp.array(dtype=wp.float64), dxy: wp.array(dtype=wp.float64),
     result: wp.array(dtype=wp.float64),
 ):
-    # The FV1 surface has orthogonal horizontal faces and no prescribed
+    # The full-SWE surface has orthogonal horizontal faces and no prescribed
     # dispersive boundary. Hold the open/wet face and slope stencil fixed.
     f = wp.tid()
     l, r, axis = geometry.left[f], geometry.right[f], geometry.axis[f]
@@ -71,7 +71,7 @@ def _coefficients(
 
 
 class DispersiveStep:
-    """Differentiate the same water-dependent FV1 face coefficients at each stage."""
+    """Differentiate the same water-dependent full-SWE face coefficients at each stage."""
 
     def __init__(self, step, prepared, start, end):
         self.step = step
@@ -147,6 +147,8 @@ class TransportSubcycles:
             self.inputs[stage + "source"] = mass
             self.inputs[stage + "extraction"] = mass
             self.inputs[stage + "water_flow"] = self.prepared.face_flow
+            if packet.inflow_concentrations:
+                self.inputs[stage + "inflow"] = self.prepared.face_flow
         if shear is not None:
             self.inventory.append("bed_mass")
             for key in ("bed_mass", "bed_shear", "settling_volume_rate",
@@ -156,7 +158,7 @@ class TransportSubcycles:
             for key in TENSOR:
                 self.inputs[key] = mass
         if times[0] != self.prepared.start_time or times[-1] != self.prepared.end_time:
-            raise ArithmeticError("Tracer clocks differ from the FV1 receipt")
+            raise ArithmeticError("Tracer clocks differ from the full-SWE receipt")
         self.fractions = (times - times[0]) / self.prepared.duration
 
     def _trial(self, i, *, products):

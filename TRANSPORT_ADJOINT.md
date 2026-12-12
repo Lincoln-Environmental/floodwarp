@@ -90,15 +90,15 @@ condition. Settling uses the continuous one-sided limit at zero rate.
 Dry cells deposit all suspended mass, and the erosion derivative vanishes
 below or at the threshold.
 
-For an FV1 full-SWE solver and a matching tracer, the following interface
+For FV1, Hancock or FV2 with a matching tracer, the following interface
 also differentiates the native water update, accepted volume transfers,
 rainfall, infiltration, endpoint-average Manning shear and filtration.
 
 ```python
-from floodwarp.transport_adjoint import FV1TransportStep, FV1TransportTrajectory
+from floodwarp.transport_adjoint import SurfaceTransportStep, SurfaceTransportTrajectory
 
-one = FV1TransportStep(hydraulics, tracer, remaining_time=0.01)
-window = FV1TransportTrajectory(
+one = SurfaceTransportStep(hydraulics, tracer, remaining_time=0.01)
+window = SurfaceTransportTrajectory(
     hydraulics, tracer, end_time=hydraulics.time + 0.15, checkpoint_budget=3
 )
 direction = {"manning": np.full(window.n, 1.e-4)}
@@ -126,7 +126,7 @@ from floodwarp.transport_adjoint import Observation
 
 rows = [Observation(0.012, [1, 4], "concentration"),
         Observation(0.065, [5], "q"), Observation(0.065, [2], "volume_x")]
-op = FV1TransportTrajectory(hydraulics, tracer, end_time=0.065, observations=rows)
+op = SurfaceTransportTrajectory(hydraulics, tracer, end_time=0.065, observations=rows)
 gradient = op.vjp([1., 0., 0., 0.])
 grid = op.sample([Observation(0.012, np.arange(op.n), "q")])
 depth_response = grid.jvp(direction)
@@ -168,14 +168,37 @@ the retained paired states. Inspect `transport_steps`, `transport_prefix_replays
 counts and peak additional checkpoint storage. Use the trajectory for
 subcycling. The standalone step requires one accepted tracer update.
 
-The live chain supports plain FV1 on a coarse grid, one solute or sediment
-consumer, no constituent boundary tables and no hydraulic structures.
-Soil feedback, sediment-driven bed changes, FV2/Hancock receipt derivatives and
+For time-dependent prescribed stages on FV1, supply `stage_series={"x":
+(times, levels)}` to the trajectory. The axis can be `x`, `y` or both.
+FV1 interpolates at each step start and stops at each knot. On Hancock and
+FV2, call the hydraulic solver's `set_stage_series` before creating the
+trajectory. Those methods sample the midpoint or the Runge–Kutta stages.
+Use `levels_x` and `levels_y` for knot directions. Static stage fields are
+`stages_x` and `stages_y`. Pass `inflow_concentrations` by physical side.
+The `inflow` direction and adjoint use flattened face order. For example,
+
+```python
+direction = np.zeros(window.face_count)
+direction[window.side_face_indices["xmin"]] = 1.
+response = window.jvp({"inflow": direction})
+```
+
+Only specify `inflow` when side concentrations were supplied. The trajectory
+replays FV2 stage-reversal retries and verifies the accepted branch. Supply
+a dedicated solver without hydraulic structures or prescribed dispersive
+concentration boundaries. The older `FV1TransportStep` and
+`FV1TransportTrajectory` names are aliases. This path supports one solute
+or sediment consumer. Soil feedback, sediment-driven bed changes and
 particle or random-walk derivatives are outside this chain. This is a
 one-way native water-to-tracer derivative. The generic interval interface
 above remains available for prescribed dispersion stencils.
 
 ## CPU verification
+
+The forced open-channel test compares independent full-forward concentration
+differences and tangent–adjoint products for sparse FV1, sparse and hybrid
+Hancock and dynamic FV2. It perturbs both stage levels and the incoming
+constituent concentration, plus the hydraulic and tracer controls.
 
 Run the three transport test files and the benchmark with the package installed.
 

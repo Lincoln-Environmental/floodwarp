@@ -14,15 +14,52 @@ from ._transport_core.sediment.native import advance_floodwarp_sediment_step, fl
 from ._transport_core.sediment.solver import SedimentTransportSolver
 from ._transport_core.transport.adjoint import NativeProducts, TransportStep
 from ._transport_core.transport.native_floodwarp import (
-    _resident_transport, _validate_native_geometry, advance_floodwarp_step, floodwarp_receipt_interval,
+    _resident_transport, _stage_reversal, _validate_native_geometry, advance_floodwarp_step, floodwarp_receipt_interval,
 )
 from ._transport_core.transport.device_geometry import device_geometry
 from ._transport_core.transport.native_device import _native_field
 from ._surface_transport_products import DispersiveStep, TENSOR, TransportSubcycles
 from .full_swe_solver import FullSWESolver
-from .hydraulic_adjoint import Observation, _Samples, _Step, _split
+from .fv2_solver import FV2Solver, HancockSolver
+from .hydraulic_adjoint import Observation, _PASSIVE, _Samples, _Step, _split
 
-__all__ = ["Observation", "TransportStep", "SedimentStep", "FV1TransportStep", "FV1TransportTrajectory"]
+__all__ = ["Observation", "TransportStep", "SedimentStep", "FV1TransportStep", "FV1TransportTrajectory",
+           "SurfaceTransportStep", "SurfaceTransportTrajectory"]
+
+
+def _capture(h):
+    state = h.capture_device_state()
+    if type(h) is HancockSolver and h._tiles is not None:
+        state["tile_previous"] = wp.clone(h._tiles.previous)
+    return state
+
+
+def _restore(h, state):
+    h.restore_device_state(state=state)
+    if "tile_previous" in state:
+        wp.copy(h._tiles.previous, state["tile_previous"])
+
+
+def _supported(h):
+    if type(h) not in (FullSWESolver, HancockSolver, FV2Solver) or h._flux_mode >= 4:
+        raise NotImplementedError("Requires native FV1, Hancock or FV2 without research fluxes")
+    h._validate_transport_receipts()
+
+
+@wp.kernel
+def _levels(index: int, fraction: wp.float64, knots: wp.array(dtype=wp.float64),
+            stage: wp.array(dtype=wp.float64)):
+    stage[wp.tid()] = (wp.float64(1.0) - fraction) * knots[index] + fraction * knots[index+1]
+
+
+@wp.kernel
+def _inflow(
+    concentration: wp.array(dtype=wp.float64),
+    start: wp.array(dtype=wp.float64), end: wp.array(dtype=wp.float64),
+):
+    i = wp.tid()
+    start[i] = concentration[i]
+    end[i] = concentration[i]
 
 
 @wp.func
@@ -114,8 +151,8 @@ def _add(a: wp.array(dtype=Any), b: wp.array(dtype=Any)):
     a[i] = a[i] + b[i]
 
 
-class FV1TransportStep(NativeProducts):
-    """Linearise one native FV1 water receipt and its one transport consumer.
+class SurfaceTransportStep(NativeProducts):
+    """Linearise one native full-SWE water receipt and its one transport consumer.
 
     Accepted clocks and receipt branches are fixed. Use a dedicated pair of
     solvers with matching initial water. Construction restores native water
@@ -129,10 +166,10 @@ class FV1TransportStep(NativeProducts):
 
     def __init__(self, hydraulics, tracer, *, remaining_time, injection_concentration=0.0,
                  mass_loading_rate=0.0, infiltration_transmission=None, water_density=1000.0,
-                 mass_input=False, dispersion=0.0, _subcycling=None):
+                 mass_input=False, dispersion=0.0, inflow_concentrations=None,
+                 _subcycling=None, _stage_series=None, _retries=0):
         h = hydraulics
-        if type(h) is not FullSWESolver or h._flux_mode >= 4:
-            raise NotImplementedError("Requires the native FV1 solver without research fluxes")
+        _supported(h)
         _validate_native_geometry(h, tracer)
         _resident_transport([tracer], True, h.device)
         self.sediment = isinstance(tracer, SedimentTransportSolver)
@@ -143,12 +180,24 @@ class FV1TransportStep(NativeProducts):
             transmission = 0.0 if infiltration_transmission is None else infiltration_transmission
         self.device = h.device
         self.n = h.q.size
-        saved = h.capture_device_state()
+        saved = _capture(h)
         try:
-            receipt = h.step_with_device_receipt(remaining_time=remaining_time, checkpoint=saved)
+            cap = min(remaining_time, h.maximum_dt)
+            for attempt in range(_retries + 1):
+                receipt = h.step_with_device_receipt(remaining_time=cap, fixed_dt=cap, checkpoint=saved)
+                if type(h) is FV2Solver:
+                    reversal = _stage_reversal(receipt, tracer.water_balance_atol, tracer.water_balance_rtol)
+                    if reversal != (attempt < _retries):
+                        raise ArithmeticError("FV2 stage reversal differs from the accepted transport schedule")
+                if attempt < _retries:
+                    cap = .5 * receipt.duration
+                    _restore(h, saved)
             self.duration = receipt.duration
             options = dict(injection_concentration=injection_concentration,
-                           mass_loading_rate=mass_loading_rate, dispersion=dispersion)
+                           mass_loading_rate=mass_loading_rate, dispersion=dispersion,
+                           inflow_concentrations=inflow_concentrations,
+                           water_balance_atol=tracer.water_balance_atol,
+                           water_balance_rtol=tracer.water_balance_rtol)
             tau = None
             if self.sediment:
                 packet = floodwarp_sediment_interval(
@@ -176,6 +225,7 @@ class FV1TransportStep(NativeProducts):
                 )
             self.step = _Step(h, np.asarray([[receipt.start_time, self.duration]]))
             self.start = {key: saved["arrays"][key] for key in self.step.state}
+            self.previous = saved.get("tile_previous")
             knot = int(np.searchsorted(h._times, receipt.start_time, side="right")) - 1
             fraction = 0.0
             rate = 0.0
@@ -196,12 +246,20 @@ class FV1TransportStep(NativeProducts):
                 wp.float64(h.dry_depth), knot, wp.float64(fraction), wp.float64(rate),
             ]
         finally:
-            h.restore_device_state(state=saved)
+            _restore(h, saved)
         self.values = self.transport.values
         self.inputs = {}
         for key, field in {**self.step.controls, **self.start}.items():
             if key not in ("volume_x", "volume_y"):
                 self.inputs[key] = wp.zeros_like(field, requires_grad=True)
+        self.series = {}
+        for axis, (times, levels) in (_stage_series or {}).items():
+            index = int(np.searchsorted(times, receipt.start_time, side="right")) - 1
+            fraction = (receipt.start_time - times[index]) / (times[index + 1] - times[index])
+            self.inputs.pop("stages_" + axis)
+            self.inputs["levels_" + axis] = wp.zeros(len(levels), dtype=wp.float64, device=h.device,
+                                                     requires_grad=True)
+            self.series[axis] = [index, wp.float64(fraction)]
         for key in ("concentration", "injection_concentration", "mass_loading_rate"):
             self.inputs[key] = wp.zeros_like(tracer.backend.mass, requires_grad=True)
         self.filtration = wp.zeros_like(tracer.backend.mass, requires_grad=True)
@@ -230,6 +288,9 @@ class FV1TransportStep(NativeProducts):
             ["mass", "water", "candidate_water", "start_source", "end_source",
              "start_extraction", "end_extraction", "bed_shear"],
         )
+        if inflow_concentrations:
+            x["inflow"] = wp.zeros_like(self.transport.inputs["end_inflow"], requires_grad=True)
+            self._register(_inflow, x["inflow"].size, [], [x["inflow"]], ["start_inflow", "end_inflow"])
         self._register(_face_receipt, self.transport.inputs["end_water_flow"].size,
                        [wp.float64(self.duration)], [y["volume_x"], y["volume_y"]],
                        ["start_water_flow", "end_water_flow"])
@@ -243,6 +304,8 @@ class FV1TransportStep(NativeProducts):
 
     def _reset(self):
         self.step.restore(self.start)
+        if self.previous is not None:
+            wp.copy(self.step.tiles.previous, self.previous)
         for value in (*self.step.controls.values(), *self.step.state.values()):
             value.grad.zero_()
 
@@ -253,8 +316,13 @@ class FV1TransportStep(NativeProducts):
         for key, value in {**self.step.controls, **self.step.state}.items():
             if key in self.inputs:
                 wp.copy(value.grad, self.inputs[key])
+        for axis, where in self.series.items():
+            stage = self.step.controls["stages_" + axis]
+            wp.launch(_levels, dim=stage.size, device=self.device,
+                      inputs=[*where, self.inputs["levels_" + axis]], outputs=[stage.grad])
         for op in self.step.launches:
-            op.derivative("tangent")
+            if op.kernel not in _PASSIVE:
+                op.derivative("tangent")
         self.step.advance(0, "tangent")
         for key, value in self.step.state.items():
             wp.copy(self.end[key], value.grad)
@@ -289,6 +357,11 @@ class FV1TransportStep(NativeProducts):
             if key in hydraulic_weights:
                 wp.copy(self.step.f[key].grad, hydraulic_weights[key])
         self.step.backward()
+        for axis, where in self.series.items():
+            stage = self.step.controls["stages_" + axis]
+            levels = self.inputs["levels_" + axis]
+            wp.launch(_levels, dim=stage.size, device=self.device, inputs=[*where, levels],
+                      outputs=[stage], adjoint=True, adj_inputs=[None, None, levels.grad], adj_outputs=[stage.grad])
         for key, value in {**self.step.controls, **self.step.state}.items():
             if key in self.inputs:
                 wp.launch(_add, dim=value.size, inputs=[self.inputs[key].grad, value.grad], device=self.device)
@@ -297,8 +370,8 @@ class FV1TransportStep(NativeProducts):
         return {k: field.grad for k, field in self.inputs.items()}
 
 
-class FV1TransportTrajectory(NativeProducts):
-    """Fixed-schedule FV1 products with paired water and tracer checkpoints.
+class SurfaceTransportTrajectory(NativeProducts):
+    """Fixed-schedule full-SWE products with paired water and tracer checkpoints.
 
     By default products use dictionaries of terminal tracer fields. Supply
     Observation rows for a vector of mixed hydraulic and tracer outputs.
@@ -318,13 +391,12 @@ class FV1TransportTrajectory(NativeProducts):
     def __init__(self, hydraulics, tracer, *, end_time, checkpoint_budget=4,
                  injection_concentration=0.0, mass_loading_rate=0.0,
                  infiltration_transmission=None, water_density=1000.0, check_output=None,
-                 observations=None, dispersion=0.0):
+                 observations=None, dispersion=0.0, inflow_concentrations=None, stage_series=None):
         if type(checkpoint_budget) is not int or checkpoint_budget < 1:
             raise ValueError("checkpoint_budget must be a positive integer")
         if not np.isfinite(end_time) or end_time <= hydraulics.time:
             raise ValueError("End time must be finite and later than the entry time")
-        if type(hydraulics) is not FullSWESolver or hydraulics._flux_mode >= 4:
-            raise NotImplementedError("Only production FV1 supports a transport trajectory")
+        _supported(hydraulics)
         _validate_native_geometry(hydraulics, tracer)
         _resident_transport([tracer], True, hydraulics.device)
         if tracer.backend.dtype != np.dtype(np.float64) or not wp.config.enable_backward:
@@ -333,8 +405,21 @@ class FV1TransportTrajectory(NativeProducts):
         self.tracer = tracer
         self.device = hydraulics.device
         self.n = hydraulics.q.size
+        geometry = device_geometry(tracer.grid, self.device)
+        self.side_face_indices = geometry.side_face_indices
+        self.face_count = geometry.n_faces
         self.inventory = ["mass"]
-        self.options = dict(injection_concentration=injection_concentration, mass_loading_rate=mass_loading_rate, dispersion=dispersion)
+        self.options = dict(injection_concentration=injection_concentration, mass_loading_rate=mass_loading_rate,
+                            dispersion=dispersion, inflow_concentrations=inflow_concentrations)
+        self.series = {}
+        for axis, series in (stage_series or {}).items():
+            if type(hydraulics) is not FullSWESolver or axis not in ("x", "y"):
+                raise ValueError("Use x or y series for FV1. Set Hancock and FV2 stage series on the solver.")
+            times, levels = [np.array(v, dtype=float, copy=True) for v in series]
+            if (times.ndim != 1 or times.size < 2 or times.shape != levels.shape or times[0] > hydraulics.time
+                    or times[-1] < end_time or not np.isfinite([times, levels]).all() or np.any(np.diff(times) <= 0)):
+                raise ValueError("FV1 stage series must increase and cover the simulation")
+            self.series[axis] = times, levels
         self.forward = advance_floodwarp_step
         if isinstance(tracer, SedimentTransportSolver):
             self.inventory.append("bed_mass")
@@ -360,6 +445,7 @@ class FV1TransportTrajectory(NativeProducts):
         self.diagnostics = dict(prefix_replays=0, transport_prefix_replays=0, linearised_steps=0,
                                 transport_checkpoints=0, transport_checkpoint_device_bytes=0)
         self.subcycles = {}
+        self.retries = {}
         schedule = []
         try:
             for time in times:
@@ -367,7 +453,12 @@ class FV1TransportTrajectory(NativeProducts):
                     if 0 < len(schedule) < self.budget:
                         self._save(len(schedule), len(schedule))
                     remaining = time - self.h.time
-                    duration, clocks = self._advance(remaining)
+                    for nodes, _ in self.series.values():
+                        next_knot = nodes[np.searchsorted(nodes, self.h.time, side="right")]
+                        remaining = min(remaining, next_knot - self.h.time)
+                    duration, clocks, retries = self._advance(remaining)
+                    if retries:
+                        self.retries[len(schedule)] = retries
                     if len(clocks) > 2:
                         self.subcycles[len(schedule)] = clocks
                     schedule.append((remaining, duration))
@@ -387,6 +478,8 @@ class FV1TransportTrajectory(NativeProducts):
         finally:
             self._restore(0)
         self.diagnostics.update(steps=len(schedule), checkpoints=len(self.slots),
+                                method=self.h.numerical_configuration()["solver_method"],
+                                reversal_retries=sum(self.retries.values()),
                                 transport_steps=len(schedule) + sum(len(t)-2 for t in self.subcycles.values()),
                                 schedule_bytes=self.schedule.nbytes + sum(t.nbytes for t in self.subcycles.values()),
                                 checkpoint_device_bytes=self._checkpoint_bytes())
@@ -439,11 +532,11 @@ class FV1TransportTrajectory(NativeProducts):
             self.slots.append(None)
         else:
             self.slots[slot] = None
-        self.slots[slot] = (index, self.h.capture_device_state(), self.tracer.checkpoint())
+        self.slots[slot] = (index, _capture(self.h), self.tracer.checkpoint())
 
     def _restore(self, slot):
         _, water, tracer = self.slots[slot]
-        self.h.restore_device_state(state=water)
+        _restore(self.h, water)
         self.tracer.restore(tracer)
 
     def _checkpoint_bytes(self):
@@ -455,7 +548,13 @@ class FV1TransportTrajectory(NativeProducts):
                         resident[value.ptr] = value.capacity
         return sum(resident.values())
 
+    def _forcing(self):
+        for axis, (times, levels) in self.series.items():
+            # FV1 accepts one spatially uniform start-of-step stage on each axis.
+            self.h._fields["stages_" + axis].fill_(float(np.interp(self.h.time, times, levels)))
+
     def _advance(self, remaining):
+        self._forcing()
         start = self.h.time
         count = self.tracer.accepted_steps
         kwargs = dict(self.options)
@@ -468,14 +567,14 @@ class FV1TransportTrajectory(NativeProducts):
             raise ArithmeticError("Invalid accepted tracer schedule")
         if not np.isfinite(self.h.time) or self.h.time <= start:
             raise ArithmeticError("Native water receipt did not advance the clock")
-        return result.receipt.duration, clocks
+        return result.receipt.duration, clocks, result.reversal_retries
 
     def _recompute(self, first, last):
         for index in range(first, last):
             remaining, dt = self.schedule[index]
-            duration, clocks = self._advance(remaining)
+            duration, clocks, retries = self._advance(remaining)
             recorded = self.subcycles.get(index)
-            if duration != dt or (recorded is None and len(clocks) != 2) or (
+            if duration != dt or retries != self.retries.get(index, 0) or (recorded is None and len(clocks) != 2) or (
                     recorded is not None and not np.array_equal(recorded, clocks)):
                 raise ArithmeticError(f"Replay changed timestep {index}")
             self.diagnostics["prefix_replays"] += 1
@@ -486,8 +585,10 @@ class FV1TransportTrajectory(NativeProducts):
         subcycling = None
         if index in self.subcycles:
             subcycling = (self.subcycles[index], self.budget, self.diagnostics)
-        step = FV1TransportStep(self.h, self.tracer, remaining_time=remaining, _subcycling=subcycling,
-                                mass_input=True, **self.options)
+        self._forcing()
+        step = SurfaceTransportStep(self.h, self.tracer, remaining_time=remaining, _subcycling=subcycling,
+                                    _stage_series=self.series, _retries=self.retries.get(index, 0),
+                                    mass_input=True, **self.options)
         if step.duration != dt:
             raise ArithmeticError(f"Linearisation changed timestep {index}")
         self.diagnostics["linearised_steps"] += 1
@@ -609,3 +710,8 @@ class FV1TransportTrajectory(NativeProducts):
             return {**result, **current, "q": water["q"], "soil": water["soil"]}
         finally:
             self._restore(0)
+
+
+# Backwards-compatible names for existing FV1 clients.
+FV1TransportStep = SurfaceTransportStep
+FV1TransportTrajectory = SurfaceTransportTrajectory
