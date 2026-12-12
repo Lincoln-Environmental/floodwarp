@@ -315,7 +315,8 @@ class _Step:
         amounts = self.array(s._amounts)
         fields = [a, f["manning"], soil, *[f[key] for key in _RATES], amounts]
         params = [ctrl, s.gravity, s.dry_depth, s._mixed_manning]
-        sources = [q, start, end, inv, flags, *fields, f["rain_sum"], f["maximum"], *params, 0]
+        carry = int(s._routed_contact_infiltration)
+        sources = [q, start, end, inv, flags, *fields, f["rain_sum"], f["maximum"], *params, 0, carry]
         compact = bool(s._donor_count.size)
         if compact:
             self.grid(muscl.begin_sources, n, [q, start, inv, flags, *fields, *params])
@@ -397,7 +398,7 @@ class _Step:
                                       *fluxes[stage], *pressure, ctrl, s.nx, s.dx, s.dy, s.gravity, s.dry_depth, scale])
             stage_in = stage_out
         if compact:
-            self.grid(muscl.end_sources, n, [q, end, *fields, f["rain_sum"], f["maximum"], *params], save=[q, soil])
+            self.grid(muscl.end_sources, n, [q, end, *fields, f["rain_sum"], f["maximum"], *params, carry], save=[q, soil])
         else:
             self.grid(muscl.split_sources, n, [*sources, 1 if rk else 2], save=[q, soil])
         for axis, name, width in ((0, "x", s.dy), (1, "y", s.dx)):
@@ -671,6 +672,7 @@ class HydraulicLinearization:
             slots.append({k: wp.empty_like(v) for k, v in evolving.items()})
             slot_times.append(-1)
         self.diagnostics = dict(method=solver.numerical_configuration()["solver_method"],
+                                forward_execution=solver.execution_mode,
                                 partials="native Warp", steps=len(schedule), step_replays=0,
                                 checkpoint_budget=checkpoint_budget, schedule_bytes=self.step.schedule.capacity,
                                 checkpoint_bytes=sum(a.capacity for d in slots for a in d.values()),

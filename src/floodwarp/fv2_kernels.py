@@ -4,7 +4,7 @@ from typing import Any
 
 import warp as wp
 
-from floodwarp.hancock_tiles import ranged_kernel, scheduled_span, scheduled_index, scheduled_kernel
+from floodwarp.hancock_tiles import channel_kernel, ranged_kernel, scheduled_span, scheduled_index, scheduled_kernel
 from floodwarp.full_swe_kernels import (
     endpoint_hll_speeds, forcing_clock, hll_speeds, low_froude_pressure, stage_boundary_state,
 )
@@ -229,6 +229,16 @@ def water_exchange(
 
 
 @wp.func
+def routed_sink_rate(rate: wp.float64, duration: wp.float64, first_taken: wp.float64,
+                     f0: wp.float64, cond: wp.float64, carry: int):
+    # Incoming face water can fund contact demand that the first source
+    # half-step could not take. Keep the full-step request and positivity.
+    if carry != 0 and f0 == wp.float64(0.0) and cond == wp.float64(0.0):
+        return rate + wp.max(rate - first_taken/duration, wp.float64(0.0))
+    return rate
+
+
+@wp.func
 def wet_inverse(h: wp.float64, dry: wp.float64):
     if h > dry:
         return wp.float64(1.0) / h
@@ -259,6 +269,7 @@ def split_sources(
     dry: wp.float64,
     mixed_manning: int,
     compact: int,
+    carry_contact_sink: int,
     stage: int,
     work: Any,
 ):
@@ -287,7 +298,10 @@ def split_sources(
         depth_scale = fd[k]
         if stage != 0:
             history += amounts[k][1]
-    change = water_exchange(state, history, rate, dt, infil[k], f0[k], depth_scale, cond[k])
+    sink = infil[k]
+    if stage == 2:
+        sink = routed_sink_rate(sink, dt, amounts[k][1], f0[k], cond[k], carry_contact_sink)
+    change = water_exchange(state, history, rate, dt, sink, f0[k], depth_scale, cond[k])
     state = wp.vec3d(change[0], state[1] * change[1], state[2] * change[1])
     if stage == 0:
         start[k] = drag(state, n[k], dt, g, dry, mixed_manning)
@@ -379,6 +393,7 @@ def end_sources(
     g: wp.float64,
     dry: wp.float64,
     mixed_manning: int,
+    carry_contact_sink: int,
     work: Any,
 ):
     if ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0):
@@ -399,7 +414,8 @@ def end_sources(
             if f0[k] != cond[k]:
                 history = soil[k] + first[1]
                 depth_scale = fd[k]
-            change = water_exchange(v, history, rate, dt, infil[k], f0[k], depth_scale, cond[k])
+            sink = routed_sink_rate(infil[k], dt, first[1], f0[k], cond[k], carry_contact_sink)
+            change = water_exchange(v, history, rate, dt, sink, f0[k], depth_scale, cond[k])
         if change[0] <= dry:
             q[k] = wp.vec3d(change[0], wp.float64(0.0), wp.float64(0.0))
         else:
@@ -460,7 +476,7 @@ def stencil_rule(
     return 1
 
 
-@ranged_kernel
+@channel_kernel
 def mark_compressive_stencils(
     q: wp.array(dtype=wp.vec3d),
     active: wp.array(dtype=wp.int32),
@@ -977,7 +993,7 @@ def face_signal(ctrl: wp.array(dtype=wp.float64), speed: wp.float64,
             wp.atomic_min(ctrl, 17, wp.float64(0.5) * spacing * cfl / fastest)
 
 
-@ranged_kernel
+@channel_kernel
 def contact_faces(
     q: wp.array(dtype=wp.vec3d),
     inverse: wp.array(dtype=wp.float64),
@@ -1349,6 +1365,7 @@ def finish(
     previous: wp.array(dtype=wp.float64),
     condition: wp.array(dtype=wp.int32),
     histogram: wp.array(dtype=wp.int64),
+    geometric: int,
 ):
     dt = ctrl[2]
     bound = ctrl[17]
@@ -1356,6 +1373,14 @@ def finish(
     if ctrl[7] != wp.float64(0.0):
         condition[0] = 0
         return
+    # The Hancock midpoint depends on the trial duration. On steep slopes
+    # the inferred CFL limit can vary nearly inversely with that duration.
+    # Dampen large swings in the next proposal, never the acceptance test.
+    if geometric != 0 and (dt > bound or bound > wp.float64(1.2) * dt):
+        product = dt * bound
+        if product > wp.float64(0.0) and wp.isfinite(product):
+            safety = wp.where(dt > bound, wp.float64(0.90), wp.float64(0.95))
+            previous[0] = safety * wp.sqrt(product)
     if dt > bound:
         ctrl[16] += wp.float64(1.0)
         condition[0] = 1

@@ -3,7 +3,7 @@
 from typing import Any
 
 import warp as wp
-from floodwarp.hancock_tiles import ranged_kernel, scheduled_span, scheduled_index, scheduled_kernel
+from floodwarp.hancock_tiles import channel_kernel, scheduled_span, scheduled_index, scheduled_kernel
 from floodwarp.fv2_kernels import (
     DIRECTIONAL_CONTROL_SIZE, X_SIGNAL_RATE, Y_SIGNAL_RATE,
     slope, warp_cfl_extremum, wet_inverse,
@@ -166,7 +166,7 @@ def slopes_predict(
     predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, dx, dy, g, dry, cfl, mixed_predictor)
 
 
-@ranged_kernel
+@channel_kernel
 def adaptive_predict(
     q: wp.array(dtype=wp.vec3d),
     out: wp.array(dtype=wp.vec3d),

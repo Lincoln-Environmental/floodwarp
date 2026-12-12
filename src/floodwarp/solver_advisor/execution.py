@@ -28,14 +28,14 @@ def select(*, shape, scheduled, active_fraction, device_name, free_bytes, policy
 
 
 def configure_hancock_execution(*, solver, execution_mode, distributed_rain_expected=True, policy=None):
-    """Apply dense/sparse/tiles or the frozen GPU rule after setting initial state and rain maps."""
+    """Apply a manual schedule or the frozen GPU rule after setting initial state and rain maps."""
     if solver.method_name!="fv1_hancock":
         raise ValueError("Hancock schedule selection requires a Hancock solver")
-    if execution_mode in ("dense","tiles","sparse"):
+    if execution_mode in ("dense","tiles","sparse","hybrid"):
         solver.configure_execution(mode=execution_mode)
         return dict(requested=execution_mode,selected=execution_mode)
     if execution_mode!="auto":
-        raise ValueError("Choose dense, tiles, sparse or auto")
+        raise ValueError("Choose dense, tiles, sparse, hybrid or auto")
     if policy is None:
         policy=json.loads(Path(__file__).with_name("execution_policy.json").read_text())
     device=wp.get_device(solver.device)

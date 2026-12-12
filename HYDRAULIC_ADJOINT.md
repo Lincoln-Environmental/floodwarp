@@ -219,3 +219,50 @@ example. All measurements are single runs on a shared CPU.
 See [Green–Ampt](GREEN_AMPT_ADJOINT.md) for local-inertial source terms
 and [transport](TRANSPORT_ADJOINT.md) for the separate FV1 tracer and
 sediment derivative interfaces.
+
+## Hybrid scheduling and a month of continuous flow
+
+The opt-in hybrid scheduler and legacy/geometric proposal choice are
+ported from `feature/hancock-hybrid-channel` at eaf3db17. Use compact
+adaptive Hancock with one-sided reconstruction and FP64 contact HLL.
+The hybrid forward schedules channel runs and film cells. Linearisation
+replays the same face equations on sparse Hancock tiles, including release
+history, so a perturbation of film momentum sees the actual flux law.
+This does not require dense execution. The default schedule is unchanged.
+
+`routed_contact_infiltration=True` enables the second half-step recovery
+of unmet constant infiltration from the continuous Hancock work at
+4ce04ccf. A first uptake of U over time h leaves an extra rate
+max(0, r − U/h) for the second half. Routed water can fund either demand.
+The opt-in rule applies to both schedules and is dormant for exponential
+losses. The wet-cell test checks the first uptake derivative through the
+second source update and the subsequent propagation of that change.
+
+Run `python -m benchmarks.hancock_month` from the checkout. This is a
+coarsened lowland test of temporal scaling, 16 by 12 cells at 1 km,
+grade 2e-5, initially dry floodplain, 0.45 m channel, sustained western
+reservoir, open outlet and one 30-minute storm daily. The 10 m benchmark
+in `validation/hancock_channel.py` has a different slope and storm pattern.
+The table uses a 60 s step cap, FP64, one run per mode on shared CPU,
+Warp 1.17. Forward timing is the first independent perturbed run. Gradient
+includes the unperturbed recording and one reverse pass over 192 Manning
+coefficients. Setup and compilation are separate.
+
+| Schedule | Setup s | Forward s | Record s | JVP s | VJP s | Gradient s | Process peak KiB | Checkpoint bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dense | .0745 | 15.95 | 16.90 | 11.39 | 24.60 | 41.50 | 221104 | 1576160 |
+| Hybrid | .0227 | 21.68 | 22.11 | 16.45 | 36.90 | 59.01 | 223252 | 1580256 |
+
+Both completed 43,200 accepted steps with 256 snapshots, 52,992 extra
+recomputations after a tangent and 1,036,800 bytes of device schedule.
+Python time records also grow linearly with steps. The two predictions,
+JVPs and VJPs agreed exactly. The nine depth responses to a common
+roughness scaling gave relative error 6.30e-9 against independent public
+forwards at ±1e-6. This small spatial problem favours dense execution.
+
+The derivatives are conditional on the accepted schedule. A one-day
+hybrid run with the cap raised to 90 s took 1,041 steps. The comparison
+against freely adaptive solves at ±1e-5 gave 1.72% relative discrepancy.
+The one-day 60 s dense control took 1,440 steps and gave 7.99e-9 at
+±1e-6. Do not extrapolate these numbers to a fine-grid catchment.
+
