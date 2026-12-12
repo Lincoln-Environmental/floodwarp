@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from copy import copy
 from typing import Any
 
 import numpy as np
@@ -16,9 +17,9 @@ from ._transport_core.transport.native_floodwarp import (
     _resident_transport, _validate_native_geometry, advance_floodwarp_step, floodwarp_receipt_interval,
 )
 from .full_swe_solver import FullSWESolver
-from .hydraulic_adjoint import _Step, _split
+from .hydraulic_adjoint import Observation, _Samples, _Step, _split
 
-__all__ = ["TransportStep", "SedimentStep", "FV1TransportStep", "FV1TransportTrajectory"]
+__all__ = ["Observation", "TransportStep", "SedimentStep", "FV1TransportStep", "FV1TransportTrajectory"]
 
 
 @wp.func
@@ -265,6 +266,9 @@ class FV1TransportStep(NativeProducts):
             wp.copy(value.grad, self.end[key].grad)
             if key in hydraulic_weights:
                 wp.launch(_add, dim=value.size, device=self.device, inputs=[value.grad, hydraulic_weights[key]])
+        for key in ("flux_x", "flux_y"):
+            if key in hydraulic_weights:
+                wp.copy(self.step.f[key].grad, hydraulic_weights[key])
         self.step.backward()
         for key, value in {**self.step.controls, **self.step.state}.items():
             if key in self.inputs:
@@ -275,19 +279,27 @@ class FV1TransportStep(NativeProducts):
 
 
 class FV1TransportTrajectory(NativeProducts):
-    """Terminal FV1 tracer fields with binomial replay and fixed model controls.
+    """Fixed-schedule FV1 products with paired water and tracer checkpoints.
+
+    By default products use dictionaries of terminal tracer fields. Supply
+    Observation rows for a vector of mixed hydraulic and tracer outputs.
+    Each unique observation time ends a real forward interval. Tracer keys
+    are mass, concentration and (for sediment) bed_mass, indexed by cell.
+    The same physical face can have an instantaneous flux and an integrated
+    volume observation. Hydraulic indices and scales follow Observation.
 
     The initial transport variable is cell mass, which also propagates retained
     inventory through dry events. Water and tracer must share one accepted
     timestep at each update. Use a dedicated pair of solvers throughout the
     lifetime of this object. Their entry states are restored after each call.
-    If provided, check_output(time) runs once with both solvers at the accepted
-    endpoint, before restoration. Replay and products do not invoke it.
+    If provided, check_output(time) runs with both solvers at each accepted
+    output time before restoration. Replay and products do not invoke it.
     """
 
     def __init__(self, hydraulics, tracer, *, end_time, checkpoint_budget=4,
                  injection_concentration=0.0, mass_loading_rate=0.0,
-                 infiltration_transmission=None, water_density=1000.0, check_output=None):
+                 infiltration_transmission=None, water_density=1000.0, check_output=None,
+                 observations=None):
         if type(checkpoint_budget) is not int or checkpoint_budget < 1:
             raise ValueError("checkpoint_budget must be a positive integer")
         if not np.isfinite(end_time) or end_time <= hydraulics.time:
@@ -313,27 +325,81 @@ class FV1TransportTrajectory(NativeProducts):
             self.forward = advance_floodwarp_sediment_step
         elif infiltration_transmission is not None:
             raise ValueError("Filtration applies only to sediment")
+        self.samples = None
+        self.times = {}
+        self.outputs = {}
+        self.volume_keys = set()
+        times = [end_time]
+        if observations is not None:
+            self._bind(observations)
+            times = sorted(self.samples.rows)
+            if times[0] <= hydraulics.time or times[-1] != end_time:
+                raise ValueError("Use future observations ending at end_time")
         self.budget = checkpoint_budget
         self.slots = []
         self._save(0, 0)
         self.diagnostics = dict(prefix_replays=0, linearised_steps=0)
         schedule = []
         try:
-            while self.h.time < end_time:
-                if 0 < len(schedule) < self.budget:
-                    self._save(len(schedule), len(schedule))
-                remaining = end_time - self.h.time
-                duration = self._advance(remaining)
-                schedule.append((remaining, duration))
+            for time in times:
+                while self.h.time < time:
+                    if 0 < len(schedule) < self.budget:
+                        self._save(len(schedule), len(schedule))
+                    remaining = time - self.h.time
+                    duration = self._advance(remaining)
+                    schedule.append((remaining, duration))
+                if not np.isclose(self.h.time, time, atol=1.e-12, rtol=1.e-13):
+                    raise ArithmeticError("Receipt missed a requested output time")
+                self.times[time] = len(schedule)-1
+                if check_output is not None:
+                    check_output(self.h.time)
+                if self.samples is not None:
+                    self.outputs[len(schedule)-1] = time
+                    self.samples.evaluate(self._live_fields(), time)
             self.schedule = np.asarray(schedule, dtype=np.float64)
-            self.values = self._terminal()
-            if check_output is not None:
-                check_output(self.h.time)
+            if self.samples is None:
+                self.values = self._terminal()
+            else:
+                self.predictions = self.samples.data.numpy().copy() + self.samples.offset
         finally:
             self._restore(0)
         self.diagnostics.update(steps=len(schedule), checkpoints=len(self.slots),
                                 schedule_bytes=self.schedule.nbytes,
                                 checkpoint_device_bytes=self._checkpoint_bytes())
+
+    def _live_fields(self):
+        b = self.tracer.backend
+        fields = {key: self.h._fields[key] for key in ("q", "soil", "volume_x", "volume_y", "flux_x", "flux_y")}
+        fields.update(mass=b.mass, concentration=b.accepted)
+        if "bed_mass" in self.inventory:
+            fields["bed_mass"] = b.bed_mass
+        return fields
+
+    def _bind(self, observations):
+        self.samples = _Samples(self._live_fields(), observations, extra_fields=(*self.inventory, "concentration"))
+        self.volume_keys = {key for rows in self.samples.rows.values() for key, *_ in rows
+                            if key in ("volume_x", "volume_y")}
+
+    def sample(self, observations):
+        """Create a serial view of observations on existing accepted output times."""
+        view = copy(self)
+        view._bind(observations)
+        if not view.samples.rows.keys() <= self.times.keys():
+            raise ValueError("Sampling must use registered output times")
+        view.outputs = {self.times[t]: t for t in view.samples.rows}
+        view.predictions = None
+        return view
+
+    def objective_gradient(self, targets, weights):
+        """Weighted least squares in the terminal-field or sampled observation convention."""
+        if self.samples is None:
+            return super().objective_gradient(targets, weights)
+        if self.predictions is None:
+            self.predictions = self.replay()
+        error = self.predictions - np.asarray(targets, float)
+        scale = np.asarray(weights, float)
+        weighted = scale * error
+        return 0.5 * float(weighted @ weighted), self.vjp(weighted * scale)
 
     def _terminal(self):
         b = self.tracer.backend
@@ -403,8 +469,15 @@ class FV1TransportTrajectory(NativeProducts):
         """Re-run native transactions from the checkpoint and verify the clock."""
         self._begin()
         try:
-            self._recompute(0, len(self.schedule))
-            return self._terminal()
+            if self.samples is None:
+                self._recompute(0, len(self.schedule))
+                return self._terminal()
+            start = 0
+            for index, time in sorted(self.outputs.items()):
+                self._recompute(start, index + 1)
+                self.samples.evaluate(self._live_fields(), time)
+                start = index + 1
+            return self.samples.data.numpy().copy() + self.samples.offset
         finally:
             self._restore(0)
 
@@ -412,11 +485,24 @@ class FV1TransportTrajectory(NativeProducts):
         """Propagate state directions chronologically with fixed-rate controls."""
         self._begin()
         current = dict(directions)
+        volumes = {key: wp.zeros_like(self.h._fields[key]) for key in self.volume_keys}
         try:
             for index in range(len(self.schedule)):
                 step = self._linearize(index)
                 tangent = step.jvp(current)
+                # Receipts consume a single face increment. Carry integrated
+                # volumes separately so an earlier increment never re-enters mass.
+                for key, value in volumes.items():
+                    wp.launch(_add, dim=value.size, inputs=[value, step.end[key]], device=self.device)
+                if index in self.outputs:
+                    fields = dict(tangent, **step.end)
+                    fields.update(volumes)
+                    for key in ("flux_x", "flux_y"):
+                        fields[key] = step.step.f[key].grad
+                    self.samples.evaluate(fields, self.outputs[index])
                 if index == len(self.schedule) - 1:
+                    if self.samples is not None:
+                        return self.samples.data.numpy().copy()
                     return {key: tangent[key] for key in self.values}
                 current.update(q=step.end["q"], soil=step.end["soil"])
                 for key in self.inventory:
@@ -450,18 +536,35 @@ class FV1TransportTrajectory(NativeProducts):
                 stack.append((middle, stop, slot + 1))
 
     def vjp(self, weights):
-        """Reverse the terminal observation and sum all time-shared controls."""
-        if set(weights).difference(self.values):
-            raise KeyError("Supply weights for terminal fields only")
+        """Reverse the observation rows and sum all time-shared controls."""
+        if self.samples is None:
+            if set(weights).difference(self.values):
+                raise KeyError("Supply weights for terminal fields only")
+            current = weights
+        else:
+            seed = np.ascontiguousarray(weights, dtype=float)
+            if seed.shape != self.samples.offset.shape or not np.isfinite(seed).all():
+                raise ValueError("Invalid paired observation forcing")
+            self.samples.data.assign(seed)
+            current = {}
         self._begin()
-        current = weights
         water = {}
         result = {}
         try:
             for index in self._reverse_steps():
                 step = self._linearize(index)
+                if index in self.outputs:
+                    time = self.outputs[index]
+                    live = self._live_fields()
+                    for key, *_ in self.samples.rows[time]:
+                        target = current if key in self.inventory or key == "concentration" else water
+                        if key not in target:
+                            target[key] = wp.zeros_like(live[key])
+                    self.samples.evaluate({**water, **current}, time, reverse=True)
                 gradient = step._pullback(current, water)
-                water = {k: gradient[k] for k in ("q", "soil")}
+                # A later cumulative volume depends on every earlier increment.
+                water = {key: water[key] for key in self.volume_keys if key in water}
+                water.update(q=gradient["q"], soil=gradient["soil"])
                 current = {k: gradient[k] for k in self.inventory}
                 for key, value in gradient.items():
                     if key in current or key in water:
@@ -470,6 +573,6 @@ class FV1TransportTrajectory(NativeProducts):
                         result[key] = wp.clone(value)
                     else:
                         wp.launch(_add, dim=value.size, inputs=[result[key], value], device=self.device)
-            return {**result, **current, **water}
+            return {**result, **current, "q": water["q"], "soil": water["soil"]}
         finally:
             self._restore(0)

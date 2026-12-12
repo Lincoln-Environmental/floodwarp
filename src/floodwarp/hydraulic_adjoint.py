@@ -511,13 +511,13 @@ def _sample(data: wp.array(dtype=wp.float64), ids: wp.array(dtype=wp.int32),
 
 
 class _Samples:
-    def __init__(self, fields, observations):
+    def __init__(self, fields, observations, *, extra_fields=()):
         self.rows = {}
         offsets = []
         size = 0
         for row in observations:
             key = "structure_volume" if row.field == "structure_discharge" else row.field
-            if key not in (*_STATE, "flux_x", "flux_y", "structure_volume") or key not in fields:
+            if key not in (*_STATE, "flux_x", "flux_y", "structure_volume", *extra_fields) or key not in fields:
                 raise ValueError(f"Unsupported hydraulic observation {row.field}")
             arr = fields[key]
             width = 3 if arr.dtype == wp.vec3d else 1

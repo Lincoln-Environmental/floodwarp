@@ -115,6 +115,29 @@ throughout the window. Scalar infiltration transmission has one derivative
 per cell, so sum the field for the scalar gradient. The terminal outputs
 are mass, concentration and, for sediment, bed mass.
 
+For mixed observations, use the hydraulic `Observation` interface.
+Supply `mass`, `concentration` and, for sediment, `bed_mass` alongside the
+hydraulic keys `q`, `soil`, `volume_x`, `volume_y`, `flux_x` and `flux_y`.
+Each distinct time ends an actual forward interval. Predictions, tangents
+and reverse weights use the supplied row order, including duplicate rows.
+
+```python
+from floodwarp.transport_adjoint import Observation
+
+rows = [Observation(0.012, [1, 4], "concentration"),
+        Observation(0.065, [5], "q"), Observation(0.065, [2], "volume_x")]
+op = FV1TransportTrajectory(hydraulics, tracer, end_time=0.065, observations=rows)
+gradient = op.vjp([1., 0., 0., 0.])
+grid = op.sample([Observation(0.012, np.arange(op.n), "q")])
+depth_response = grid.jvp(direction)
+```
+
+Sample views reuse the same schedule and checkpoints serially at registered
+times. They gather only the requested cells. Integrated face volumes are
+accumulated separately from the per-step transfers into the tracer equation.
+A CPU regression checks mixed water and tracer rows against independent
+solute and sediment runs at two perturbation sizes.
+
 The trajectory stores the accepted duration and remaining-time cap for each
 step, plus at most the specified number of joint water/transport checkpoint
 pairs. A binomial schedule restores entry states and verifies recomputed

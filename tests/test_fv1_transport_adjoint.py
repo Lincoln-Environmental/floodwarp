@@ -7,10 +7,10 @@ import warp as wp
 from floodwarp.full_swe_solver import FullSWESolver
 from floodwarp.sediment import advance_floodwarp_sediment_step, create_sediment_transport
 from floodwarp.transport import advance_floodwarp_step, create_solute_transport
-from floodwarp.transport_adjoint import FV1TransportStep, FV1TransportTrajectory
+from floodwarp.transport_adjoint import FV1TransportStep, FV1TransportTrajectory, Observation
 
 
-def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False, trajectory=0, device="cpu"):
+def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False, trajectory=0, device="cpu", raw=False):
     rng = np.random.default_rng(320)
     shape = (ny, nx)
     n = nx * ny
@@ -55,6 +55,10 @@ def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False, trajectory=0, device
         )
     else:
         s = create_solute_transport(h, c, **options)
+    if raw:
+        args.pop("remaining_time")
+        fields["mass"] = area * (fields.pop("concentration") * q[:, 0] + c.ravel() * fields["q"][:, 0])
+        return h, s, args, fields
     target_time = 0.073 if trajectory else args["remaining_time"]
     if eps:
         while h.time < target_time:
@@ -177,3 +181,54 @@ def test_fv1_cpu_cuda_parity():
                  (cpu.vjp(weights), cuda.vjp(weights))):
         for key in a:
             np.testing.assert_allclose(a[key].numpy(), b[key].numpy(), rtol=1e-8, atol=1e-10)
+
+@pytest.mark.parametrize("sediment", [False, True])
+def test_mixed_time_observations(sediment):
+    # Two partial steps and an unobserved interior step. Interleave the
+    # observations and repeat a cell to exercise the additive transpose.
+    first, last = .012, .065
+    inventory = "bed_mass" if sediment else "mass"
+    rows = [Observation(last, [5], "volume_y"), Observation(first, [8, 8], "concentration"),
+            Observation(first, [7], "q", scale=1.08), Observation(last, [13], inventory),
+            Observation(first, [12], "volume_x"), Observation(last, [12], "volume_x"),
+            Observation(last, [14], "flux_x"), Observation(first, [17], "soil"),
+            Observation(last, [9], "q", component=1), Observation(last, [10], "concentration")]
+    h, s, options, direction = physical(sediment, raw=True)
+    op = FV1TransportTrajectory(h, s, end_time=last, checkpoint_budget=2, observations=rows, **options)
+    assert len(op.schedule) == 4
+    np.testing.assert_array_equal(op.replay(), op.predictions)
+    weights = np.random.default_rng(57).normal(size=op.predictions.size)
+    tangent = op.jvp(direction)
+    grad = op.vjp(weights)
+    np.testing.assert_allclose(tangent @ weights, sum(np.sum(grad[k].numpy()*v) for k, v in direction.items()),
+                               rtol=1.e-11, atol=1.e-12)
+    grid = op.sample([Observation(first, [8], "concentration"), Observation(last, [9], "q", component=1)])
+    np.testing.assert_array_equal(grid.replay(), op.predictions[[1, 9]])
+    np.testing.assert_allclose(grid.jvp(direction), tangent[[1, 9]], atol=1.e-12)
+    with pytest.raises(ValueError, match="registered"):
+        op.sample([Observation(.013, [0])])
+    assert h.time == s.current_time == 0.
+
+    def forward(eps):
+        water, tracer, kwargs, _ = physical(sediment, eps, raw=True)
+        step = advance_floodwarp_step
+        if sediment:
+            step = advance_floodwarp_sediment_step
+            kwargs["manning_n"] = water._fields["manning"]
+        states = []
+        for time in (first, last):
+            while water.time < time:
+                step(water, tracer, remaining_time=time-water.time, device_resident=True, **kwargs)
+            fields = tracer.snapshot()
+            states.append((water.get_water_depth(), *water.get_momentum(), water.get_qx(),
+                           water.get_cumulative_face_volumes(), water.cumulative_infiltration_m(), fields))
+        a, b = states
+        mass = "bed_mass" if sediment else "solute_mass"
+        return np.array([b[4]["qy"].flat[5], a[6]["concentration"].flat[8], a[6]["concentration"].flat[8],
+                         a[0].flat[7]*1.08, b[6][mass].flat[13], a[4]["qx"].flat[12], b[4]["qx"].flat[12],
+                         b[3].flat[14], a[5].flat[17], b[1].flat[9], b[6]["concentration"].flat[10]])
+
+    np.testing.assert_allclose(op.predictions, forward(0.), rtol=1.e-12, atol=1.e-13)
+    for eps in (2.e-5, 2.e-6):
+        fd = (forward(eps) - forward(-eps))/(2*eps)
+        np.testing.assert_allclose(tangent, fd, rtol=1.e-6, atol=2.e-9)
