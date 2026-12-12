@@ -98,3 +98,22 @@ Run `measure(32, 128, mode, duration=10., checkpoints=12)` from the
 benchmark for the longer example. Extend duration to lengthen the periodic
 rainfall series as well as the simulation. This remains a short channel
 benchmark. It does not reproduce a 30-day catchment run.
+
+## Longer accepted-step check
+
+A 60 s run with 4,096 adjustable Manning values used 1,337 accepted steps
+and 4,788 prefix replays. With 12 checkpoints the snapshot size stayed at
+2,374,656 bytes, the packed schedule grew to 32,088 bytes and the derivative
+workspace took 3,733,228 bytes. Peak process RSS was 228 MiB. The tile
+forward took 3.399 s, forward with recording 3.234 s, JVP 6.986 s and
+reverse 20.427 s. Forward with recording plus the reverse took 23.662 s.
+Preparation took .0084 s. All times are single CPU measurements.
+
+The observation replay was exact. For
+`measure(32, 128, "tiles", duration=60., checkpoints=12, perturbation=1.e-6)`
+the adaptive and frozen differences agreed. The relative discrepancy from
+the tangent was 2.82e-5. Full adaptive differences at 3e-7, 1e-7 and 3e-8
+gave 2.27e-5, 1.69e-5 and 2.64e-6 respectively. This sensitivity to
+perturbation size limits how much precision to assign the local gradient.
+The longer event costs six forward runtimes per reverse sweep on this grid.
+

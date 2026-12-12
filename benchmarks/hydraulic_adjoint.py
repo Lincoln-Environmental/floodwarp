@@ -43,7 +43,8 @@ def elapsed(start, device):
     return perf_counter()-start
 
 
-def measure(ny, nx, mode, *, device="cpu", duration=1., maximum_dt=.05, checkpoints=5):
+def measure(ny, nx, mode, *, device="cpu", duration=1., maximum_dt=.05, checkpoints=5,
+            perturbation=1.e-4):
     node = ny//2*nx+2
     rows = [Observation(duration, [node])]
     t = perf_counter()
@@ -64,7 +65,9 @@ def measure(ny, nx, mode, *, device="cpu", duration=1., maximum_dt=.05, checkpoi
     adjoint = elapsed(t, device)
     np.testing.assert_allclose(grad @ d, jvp, atol=2.e-12)
     results = []
-    eps = 1.e-4
+    eps = float(perturbation)
+    if not np.isfinite(eps) or eps <= 0.:
+        raise ValueError("Use a positive finite perturbation")
     for sign in (-1, 1):
         s, _ = channel(ny, nx, device, mode, sign*eps, maximum_dt, duration)
         frozen = _Step(s, m.schedule)
@@ -83,7 +86,7 @@ def measure(ny, nx, mode, *, device="cpu", duration=1., maximum_dt=.05, checkpoi
                 forward_and_linearise_s=setup, tangent_s=tangent, adjoint_s=adjoint,
                 objective_gradient_s=setup+adjoint, adjoint_over_forward=adjoint/forward,
                 maxrss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-                jvp=float(jvp), adaptive_fd=float(adaptive_fd), frozen_fd=float(frozen_fd),
+                jvp=float(jvp), perturbation=eps, adaptive_fd=float(adaptive_fd), frozen_fd=float(frozen_fd),
                 replay_error=float(np.max(np.abs(m.predictions-m.replay()))), **m.diagnostics)
 
 
