@@ -50,7 +50,7 @@ def _assert_water_balance(solver, receipt):
     np.testing.assert_allclose(residual, 0.0, rtol=0.0, atol=5.0e-16)
 
 
-@pytest.mark.parametrize("execution_mode", ["dense", "tiles"])
+@pytest.mark.parametrize("execution_mode", ["dense", "tiles", "hybrid"])
 def test_default_hancock_receipt_preserves_native_state_and_midpoint_weight(execution_mode):
     # Several completely dry tiles can be omitted after the initial ordinary
     # steps. Receipt-only stage buffers must still contain defined dry depths.

@@ -7,6 +7,7 @@ import warp as wp
 TILE_WIDTH = 32
 TILE_HEIGHT = 4
 TILE_AREA = TILE_WIDTH * TILE_HEIGHT
+RUN_WIDTH = 8
 CPU_BATCH = 256
 HERE = 1
 WEST = 2
@@ -26,11 +27,24 @@ class TileGrid:
     stride: int
 
 
-def scheduled_kernel(function, *, ranged=False):
-    """Register both work layouts before Warp preloads or captures a graph."""
+@wp.struct
+class ChannelGrid:
+    # Channel runs grow from the front, film runs from the back. Each
+    # entry is a horizontal run of up to RUN_WIDTH contiguous cells.
+    starts: wp.array(dtype=wp.int32)
+    counts: wp.array(dtype=wp.int32)
+    width: int
+    stride: int
+    dense_limit: int
+
+
+def scheduled_kernel(function, *, ranged=False, channel=False):
+    """Register work layouts before Warp preloads or captures a graph."""
     kernel = wp.kernel(function, grid_stride=not ranged)
     dense = wp.overload(kernel, {"work": wp.array(dtype=wp.int32)})
     dense.tile_kernel = wp.overload(kernel, {"work": TileGrid})
+    if channel:
+        dense.channel_kernel = wp.overload(kernel, {"work": ChannelGrid})
     dense.ranged = ranged
     return dense
 
@@ -38,6 +52,11 @@ def scheduled_kernel(function, *, ranged=False):
 def ranged_kernel(function):
     """Use the explicit span below in place of Warp's outer grid-stride loop."""
     return scheduled_kernel(function, ranged=True)
+
+
+def channel_kernel(function):
+    """Add the post-source channel layout only to kernels that use it."""
+    return scheduled_kernel(function, ranged=True, channel=True)
 
 
 @wp.func_native("""
@@ -53,7 +72,16 @@ def serial_launch() -> bool:
 
 @wp.func
 def scheduled_span(t: int, count: int, work: TileGrid):
+    if work.count[0] < 0:
+        return wp.vec3i(t, count, work.stride)
     return wp.vec3i(t, work.count[0] * TILE_AREA, work.stride)
+
+
+@wp.func
+def scheduled_span(t: int, count: int, work: ChannelGrid):
+    if work.counts[0] >= work.dense_limit:
+        return wp.vec3i(t, count, work.stride)
+    return wp.vec3i(t, work.counts[0] * RUN_WIDTH, work.stride)
 
 
 @wp.func
@@ -66,6 +94,8 @@ def scheduled_span(t: int, count: int, work: wp.array(dtype=wp.int32)):
 
 @wp.func
 def scheduled_index(thread: int, work: TileGrid):
+    if work.count[0] < 0:
+        return thread
     slot = thread / TILE_AREA
     if slot >= work.count[0]:
         return int(-1)
@@ -75,6 +105,20 @@ def scheduled_index(thread: int, work: TileGrid):
     if x >= work.width or y >= work.height:
         return int(-1)
     return y * work.width + x
+
+
+@wp.func
+def run_index(start: int, lane: int, width: int):
+    if start % width + lane >= width:
+        return int(-1)
+    return start + lane
+
+
+@wp.func
+def scheduled_index(thread: int, work: ChannelGrid):
+    if work.counts[0] >= work.dense_limit:
+        return thread
+    return run_index(work.starts[thread / RUN_WIDTH], thread % RUN_WIDTH, work.width)
 
 
 @wp.func
@@ -318,7 +362,11 @@ class HancockTiles:
     def diagnostics(self):
         grid = self.grids[0]
         count = int(self.count.numpy()[0])
-        tiles = self.tiles.numpy()[:count]
+        if count < 0:
+            count = self.size
+            tiles = np.arange(count)
+        else:
+            tiles = self.tiles.numpy()[:count]
 
         widths = np.minimum(TILE_WIDTH, grid.width - tiles % grid.columns * TILE_WIDTH)
         heights = np.minimum(

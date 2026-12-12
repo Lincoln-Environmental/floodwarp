@@ -4,7 +4,7 @@ from typing import Any
 
 import warp as wp
 
-from floodwarp.hancock_tiles import ranged_kernel, scheduled_span, scheduled_index, scheduled_kernel
+from floodwarp.hancock_tiles import channel_kernel, ranged_kernel, scheduled_span, scheduled_index, scheduled_kernel
 from floodwarp.full_swe_kernels import (
     endpoint_hll_speeds, forcing_clock, hll_speeds, low_froude_pressure, stage_boundary_state,
 )
@@ -460,7 +460,7 @@ def stencil_rule(
     return 1
 
 
-@ranged_kernel
+@channel_kernel
 def mark_compressive_stencils(
     q: wp.array(dtype=wp.vec3d),
     active: wp.array(dtype=wp.int32),
@@ -977,7 +977,7 @@ def face_signal(ctrl: wp.array(dtype=wp.float64), speed: wp.float64,
             wp.atomic_min(ctrl, 17, wp.float64(0.5) * spacing * cfl / fastest)
 
 
-@ranged_kernel
+@channel_kernel
 def contact_faces(
     q: wp.array(dtype=wp.vec3d),
     inverse: wp.array(dtype=wp.float64),

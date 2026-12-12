@@ -110,15 +110,34 @@ class FV2Solver(FullSWESolver):
     def configure_execution(self, *, mode, tile_size=8, dense_fraction=0.65):
         if mode == "tiles" and self.method_name != "fv1_hancock":
             raise ValueError("Tile scheduling requires Hancock")
-        if mode not in ("dense", "sparse", "dynamic", "tiles"):
-            raise ValueError("Unknown execution mode. Choose dense, sparse, dynamic or Hancock tiles.")
-        if tile_size != 8 or dense_fraction != .65:
+        if mode not in ("dense", "sparse", "dynamic", "tiles", "hybrid"):
+            raise ValueError("Unknown execution mode. Choose dense, sparse, dynamic, tiles or hybrid.")
+        hybrid = mode == "hybrid"
+        if hybrid and (self.method_name != "fv1_hancock" or not self.compact_step
+                       or self._flux_mode != 1 or self._mixed_flux or self.limiter != "adaptive"
+                       or self.free_boundary_reconstruction != "one_sided"):
+            raise ValueError("Hybrid execution requires compact adaptive Hancock with FP64 contact_hll "
+                             "and one_sided reconstruction")
+        if hybrid and type(self)._stage_forcing is not FV2Solver._stage_forcing:
+            # A manufactured midpoint residual can change a film after
+            # partitioning. Its faces must be assembled after that residual.
+            raise ValueError("Hybrid execution does not support custom midpoint forcing")
+        if hybrid and not 0.0 < dense_fraction <= 1.0:
+            raise ValueError("Hybrid dense_fraction must be in (0, 1]")
+        if hybrid and tile_size != 8:
+            raise ValueError("Hybrid execution uses fixed 32 by 4 source tiles. Omit tile_size.")
+        if tile_size != 8 or (not hybrid and dense_fraction != .65):
             raise ValueError(f"{self.method_name} does not use FV1 tile_size or dense_fraction tuning. "
                              "Omit these overrides or select solver_method='fv1'.")
-        self._tiles = (
-            hancock_tiles.HancockTiles(nx=self.nx, ny=self.ny, device=self.device)
-            if mode == "tiles" else None
-        )
+        self._hybrid = None
+        if hybrid:
+            from floodwarp.hancock_hybrid import HybridTiles
+
+            self._hybrid = HybridTiles(nx=self.nx, ny=self.ny, device=self.device,
+                                       dense_fraction=dense_fraction)
+        self._tiles = self._hybrid
+        if mode == "tiles":
+            self._tiles = hancock_tiles.HancockTiles(nx=self.nx, ny=self.ny, device=self.device)
         self._omit_dry = int(mode != "dense")
         self._dynamic = mode == "dynamic"
         dense = wp.empty(0, dtype=wp.int32, device=self.device)
@@ -143,16 +162,17 @@ class FV2Solver(FullSWESolver):
             ]
         self._boundary_faces = None
         if (getattr(self, "compact_step", False) and not self._dynamic
-                and self._flux_mode == 1 and not self._mixed_flux and self.q.size >= 4096):
+                and self._flux_mode == 1 and not self._mixed_flux and (hybrid or self.q.size >= 4096)):
             # The active mask is immutable across steps and restarts. On
             # fragmented masks keep the single pass and cap list memory
-            # at one byte per raster cell across the two directions.
+            # at one byte per raster cell across the two directions. The
+            # opt-in hybrid kernels always own interiors, even on small grids.
             edges = []
             remaining = self.q.size // 4
             for axis in (1, 0):
                 exposed = np.diff(self._active, axis=axis, prepend=False, append=False)
                 remaining -= np.count_nonzero(exposed)
-                if remaining < 0:
+                if remaining < 0 and not hybrid:
                     break
                 edges.append(np.flatnonzero(exposed).astype(np.int32))
             else:
@@ -250,6 +270,10 @@ class FV2Solver(FullSWESolver):
 
     def _launch_grid(self, kernel, count, inputs, *, layout):
         ranged = getattr(kernel, "ranged", False)
+        if self._hybrid is not None and hasattr(kernel, "channel_kernel"):
+            runs = self._hybrid.runs
+            self._launch(kernel.channel_kernel, runs.stride, [*inputs, runs])
+            return
         if self._tiles is not None:
             grid = self._tiles.grids[layout]
             self._launch(kernel.tile_kernel, grid.stride if ranged else self._tiles.threads, [*inputs, grid])
@@ -303,6 +327,8 @@ class FV2Solver(FullSWESolver):
             self._launch_grid(k.begin_sources, n, [
                 self.q, self._start, self._inverse, self._shock_flags, *fields, *params,
             ], layout=0)
+            if self._hybrid is not None:
+                self._hybrid.split(self)
         else:
             source_args = [self.q, self._start, self._end, self._inverse, self._shock_flags,
                            *fields, f["rain_sum"], f["maximum"], *params, 0]
@@ -555,6 +581,10 @@ class FV2Solver(FullSWESolver):
             self._load_step_module(hancock_tiles)
             if self.device.is_cuda:
                 wp.load_module(module=hancock_tiles, device=self.device, block_dim=hancock_tiles.TILE_AREA)
+        if self._hybrid is not None:
+            from floodwarp import hancock_hybrid
+
+            self._load_step_module(hancock_hybrid)
         if self._structures is not None:
             from floodwarp import hancock_structures
 

@@ -96,7 +96,8 @@ def test_accepted_capacity(kind, reverse):
 
 
 @pytest.mark.parametrize("device", ("cpu", "cuda:0"))
-def test_structure_retry_shared_donor_and_restart(device, tmp_path):
+@pytest.mark.parametrize("mode", ("tiles", "hybrid"))
+def test_structure_retry_shared_donor_and_restart(device, mode, tmp_path):
     if device.startswith("cuda") and not wp.is_cuda_available():
         pytest.skip("CUDA unavailable")
     links = [
@@ -104,7 +105,7 @@ def test_structure_retry_shared_donor_and_restart(device, tmp_path):
         link(kind="sharp_crested", end=159, crest_elevation_m=0.8, crest_length_m=80.0),
     ]
     dense = model(links=links, mode="dense", device=device, cap=3.0, rain=1.0e-6)
-    tiled = model(links=links, mode="tiles", device=device, cap=3.0, rain=1.0e-6)
+    tiled = model(links=links, mode=mode, device=device, cap=3.0, rain=1.0e-6)
     # A single excessive trial uses no link volume and changes no physical ledger.
     tiled.solver.ctrl.assign(
         np.r_[

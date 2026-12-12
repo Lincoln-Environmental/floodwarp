@@ -98,7 +98,7 @@ def test_compact_step_matches_two_stage_knots_rain_retries_and_restart(device, m
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("mode", ("sparse", "tiles"))
+@pytest.mark.parametrize("mode", ("sparse", "tiles", "hybrid"))
 def test_split_faces_match_dense_on_masked_rain_front(device, mode):
     # Deliberately cross tile edges, an active-mask hole and a stage boundary.
     # Force several passes through the device work list even on a large GPU.
@@ -111,9 +111,11 @@ def test_split_faces_match_dense_on_masked_rain_front(device, mode):
                    cfl_policy="directional", manning_precision="fp32_power", device=device)
     reference = HancockSolver(**options, compact_step=False)
     candidate = HancockSolver(**options, execution_mode=mode)
-    if mode == "tiles":
+    if mode in ("tiles", "hybrid"):
         for grid in candidate._tiles.grids:
             grid.stride = 256
+        if mode == "hybrid":
+            candidate._hybrid.runs.stride = 256
     expected_count = 2 * (nx + ny) + 2 * (12 + 18)
     assert candidate.execution_diagnostics()["boundary_indices"] == expected_count
     bx = np.zeros((ny, nx + 1), dtype=np.int32)
@@ -137,7 +139,7 @@ def test_split_faces_match_dense_on_masked_rain_front(device, mode):
             np.testing.assert_array_equal(values, b["arrays"][name], err_msg=name)
         np.testing.assert_array_equal(reference.predictor_fallback_cells(), candidate.predictor_fallback_cells())
     report = candidate.execution_diagnostics()
-    if mode == "tiles":
+    if mode in ("tiles", "hybrid"):
         assert 2 < report["work_tiles"] < report["total_tiles"]
     else:
         assert report["scheduled_indices"][0] == mask.sum()

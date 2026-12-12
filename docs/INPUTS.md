@@ -245,6 +245,32 @@ area require neither a host readback nor a new graph. Storage stays dense.
 Dense, static-mask sparse and dynamic face scheduling remain selectable.
 The public Hancock default continues to use dense execution.
 
+Select `solver_method="hancock", execution_mode="hybrid"` to experiment
+with channels crossing an intermittently wet floodplain. This option uses
+compact adaptive Hancock, FP64 contact-HLL fluxes and one-sided reconstruction.
+It accepts both CFL policies and both Manning precision choices. The example
+[channel experiment](../validation/hancock_channel.md) includes a sustained
+inflow, repeated rainfall, infiltration and recession.
+
+Hybrid first schedules source tiles as above. After the first source
+half-step, the device groups cells into horizontal runs of up to eight.
+If any cell or either of its west and south neighbours exceeds
+`dry_depth`, the run uses full reconstruction and prediction. Those
+neighbours matter because each cell owns its west and south interior
+faces. Remaining runs use the zero-velocity form of the same contact
+flux. Positive films still carry water, pressure and a wave speed.
+Boundary faces, donor limiting and the accepted water ledger are shared.
+
+`dense_fraction` (default 0.65, range (0, 1]) switches to direct raster
+indexing when scheduled tile capacity reaches that fraction of the padded
+run capacity. Full reconstruction switches independently when the same
+fraction of runs needs it. The lists are rebuilt on each trial, including
+retries, inside the existing device loop. There is no channel mask to
+maintain. After a run, `solver.execution_diagnostics()` reports the last
+trial's `dense_sources`, `dense_fallback`, `full_cells` and
+`film_or_dry_cells`. Counts include scheduled cells inside mask holes.
+The extra run list uses four bytes per eight-cell run plus two counters.
+
 Native Hancock uses `compact_step=True` on both Warp devices. This is
 independent of the execution mode. One device kernel sets the trial time,
 limits the step at rainfall and stage knots, and samples the midpoint
@@ -260,7 +286,8 @@ the axis maxima separate. Exposed edges use the boundary solver. Edge indices
 cost four bytes per face and include holes in the mask. The solver keeps
 the general face kernel for grids below 4096 cells, masks requiring more
 than one byte per raster cell for the indices, dynamic face scheduling
-and other flux configurations. `solver.execution_diagnostics()` reports
+and other flux configurations. Hybrid always uses the boundary lists,
+including on small or fragmented masks. `solver.execution_diagnostics()` reports
 the number of indices as `boundary_indices` and includes their storage in
 `scheduling_bytes`. Query these diagnostics outside the timed loop.
 
