@@ -68,12 +68,38 @@ CUDA uses the same Warp kernels but has not been timed or verified here.
 Replay requests CUDA graph capture by default after warm-up.
 Set `use_cuda_graph=False` to disable it. The full reverse schedule
 remains host controlled, with host synchronisation per forward step.
-Transport, sediment, enhanced geometry, local-inertial hydraulics, FV1
-culverts and research fluxes are outside this full-SWE interface.
+Transport, sediment, enhanced geometry, local-inertial hydraulics and
+research fluxes are outside this full-SWE interface.
 The full-SWE exponential infiltration law is supported. Hancock's mixed
 Manning, wet contact flux and predictor arithmetic use real-arithmetic
 derivatives of the casts. Quantisation sets a floor on finite-difference
 accuracy. These are Hancock's selectable arithmetic modes with FP64 state.
+
+### FV1 circular culverts
+
+Use the native disjoint circular links with FP64 state. In input order,
+`structure_volume` measures the signed transfer over the last accepted
+step and `structure_discharge` measures the corresponding rate. For a
+hydrograph, sample the rate at each required accepted time. Controls
+per culvert are `structure_diameter`, `structure_invert_a` (inlet),
+`structure_invert_b` (outlet), `structure_length`, `structure_manning`,
+`structure_entrance`, `structure_exit_loss` and `structure_capacity`.
+One-way flags, connectivity and the bed grid are fixed. Keep perturbations
+on the selected opening, flow-direction and limiting branches.
+
+Replay runs the production exchange after the FV1 update. The same
+opening law and limits determine available donor water, discharge
+capacity, equalisation, momentum withdrawal and drying. Only the last
+accepted rate enters the observations. Cumulative ledgers stay private
+and have no effect on later derivatives. The transfer has no independent
+dynamic state, so checkpoints require no extra culvert arrays.
+
+A four-culvert sparse CPU case includes a partially filled barrel,
+reversed full flow, one-way closure and capped discharge. A second case
+activates the equalisation limit. Public full-forward perturbations at
+1e−5 gave relative errors 1.05e−10 and 1.21e−10 for combined depth,
+momentum, transfer and discharge. Absolute transpose discrepancies were
+below 3.3e−17. Run `python -m pytest tests/test_fv1_culvert_adjoint.py -s`.
 
 ### Hancock links
 

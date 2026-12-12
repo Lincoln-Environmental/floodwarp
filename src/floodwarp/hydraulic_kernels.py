@@ -14,6 +14,7 @@ import inspect
 import warp as wp
 
 from . import full_swe_kernels as fv1
+from . import full_swe_culverts as culverts
 from .hancock_tiles import TileGrid
 
 
@@ -202,7 +203,11 @@ def _active_arguments(fn):
     args = inspect.signature(fn.func, eval_str=True).parameters
     for i, (key, arg) in enumerate(args.items()):
         if isinstance(arg.annotation, wp.array):
-            if key == "openings" or (key not in _FIXED and arg.annotation.dtype in
+            if fn is culverts.exchange and key == "previous":
+                continue  # The pre-step maximum never enters the exchange.
+            if fn is culverts.exchange and key == "records":
+                yield i  # Column zero supplies the signed accepted discharge.
+            elif key == "openings" or (key not in _FIXED and arg.annotation.dtype in
                                      (wp.float64, wp.vec2d, wp.vec3d, wp.vec4d)):
                 yield i
         elif isinstance(fn, wp.Function) and arg.annotation in (wp.float64, wp.float32, wp.vec2d,
@@ -309,6 +314,11 @@ class _Direction:
                        "wp.vec2d", "wp.vec3d", "wp.vec4d"):
                 zero = "wp.float32(0.0)" if key.endswith("f") else _ZERO
                 return key + "(" + ", ".join(self.diff(a) or zero for a in expr.args) + ")"
+            if key == "wp.clamp":
+                x, low, high = args
+                dx, left, right = [self.diff(arg) or _ZERO for arg in expr.args]
+                return (f"wp.where(({x}) < ({low}), {left}, "
+                        f"wp.where(({x}) > ({high}), {right}, {dx}))")
             if key in ("wp.min", "wp.max"):
                 dl, dr = self.diff(expr.args[0]), self.diff(expr.args[1])
                 if not dl and not dr:

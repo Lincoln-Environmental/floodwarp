@@ -64,6 +64,14 @@ def _link_discharge(actual: wp.array(dtype=wp.float64), ctrl: wp.array(dtype=wp.
     discharge[k] = actual[k] / ctrl[2]
 
 
+@wp.kernel
+def _culvert_receipt(ledger: wp.array2d(dtype=wp.float64), ctrl: wp.array(dtype=wp.float64),
+                     volume: wp.array(dtype=wp.float64), discharge: wp.array(dtype=wp.float64)):
+    k = wp.tid()
+    discharge[k] = ledger[k, 0]
+    volume[k] = ledger[k, 0] * ctrl[2]
+
+
 _PASSIVE = (muscl.mark_compressive_stencils, muscl.reset_tiles, muscl.schedule_faces)
 
 
@@ -152,6 +160,11 @@ _STATE = ("q", "soil", "volume_x", "volume_y")
 _LINK_FIELDS = ("manning", "length", "entrance", "exit_loss", "weir_factor", "crest_length", "capacity")
 
 
+def _culvert_column(array, column):
+    return wp.array(ptr=array.ptr + array.strides[1]*column, dtype=wp.float64, shape=(array.shape[0],),
+                    strides=(array.strides[0],), device=array.device)
+
+
 def _opening_field(openings, name):
     # Each link owns one native Opening. Borrow a typed strided view of an
     # independent coefficient without copying the records to or from host.
@@ -208,6 +221,8 @@ class _Step:
         self.add(_clock, 1, [s._rain_times, self.controls["rain_rates"], self.schedule, self.index, self.ctrl])
         if type(s) is FullSWESolver:
             self.fv1()
+            if s._culverts is not None:
+                self.culverts()
         else:
             self.higher_order()
             if s._structures is not None:
@@ -408,6 +423,37 @@ class _Step:
                       axis, width, int(compact)], axis + 1)
 
 
+    def culverts(self):
+        from .full_swe_culverts import exchange
+
+        solver = self.solver
+        links = solver._culverts
+        self.openings = self.control(links.parameters)
+        # FV1Culverts stores each surveyed link as a row. Direction
+        # constraints are discrete, so column seven is not a control.
+        columns = ("diameter", "invert_a", "invert_b", "length", "manning",
+                   "entrance", "exit_loss", None, "capacity")
+        for column, name in enumerate(columns):
+            if name is not None:
+                field = _culvert_column(self.openings, column)
+                field.grad = _culvert_column(self.openings.grad, column)
+                self.controls["structure_" + name] = field
+
+        # Only signed discharge from this step enters the observations.
+        # Maximum depth and cumulative volume summaries are private scratch.
+        previous = wp.zeros_like(links.previous)
+        self.link_scratch = [previous]
+        ledger = self.array(links.records)
+        q = self.f["q"]
+        self.add(exchange, links.count, [q, self.f["bed"], self.f["maximum"], links.cells,
+                    self.openings, previous, ledger, self.ctrl, solver.dx*solver.dy,
+                    solver.dry_depth, solver.gravity], [q])
+        volume = wp.zeros(links.count, dtype=wp.float64, device=self.device, requires_grad=True)
+        self.scratch.append(volume)
+        self.f["structure_volume"] = volume
+        discharge = self.f["structure_discharge"] = self.array(volume)
+        self.add(_culvert_receipt, links.count, [ledger, self.ctrl, volume, discharge])
+
     def structures(self):
         from copy import copy
 
@@ -487,7 +533,7 @@ class Observation:
     flux per metre. Multiply component zero by face width for discharge.
     volume_x/y is the cumulative signed volume through each face.
     structure_volume is the signed transfer in the last accepted step,
-    indexed in Hancock structure input order. structure_discharge is
+    indexed in Hancock or FV1 structure input order. structure_discharge is
     the same transfer divided by the exact accepted step duration.
     Use scale=dx*dy on depth for water volume and offset=bed for stage.
     """
@@ -595,9 +641,8 @@ class HydraulicLinearization:
     def __init__(self, solver, observations, *, checkpoint_budget=8, check_output=None, use_cuda_graph=None,
                  device_loop=False):
         if (type(solver) not in (FullSWESolver, HancockSolver, MUSCLEulerSolver, FV2Solver)
-                or solver._culverts is not None
                 or solver._flux_mode >= 4 or solver._transport_recording):
-            raise ValueError("Hydraulic derivatives require uniform full SWE without FV1 culverts or research fluxes")
+            raise ValueError("Hydraulic derivatives require uniform full SWE without research fluxes")
         if use_cuda_graph is True and not solver.device.is_cuda:
             raise ValueError("CUDA graph replay requires a CUDA device")
         if type(checkpoint_budget) is not int or checkpoint_budget < 1:
@@ -610,6 +655,9 @@ class HydraulicLinearization:
             if np.diff(links.offsets.numpy()).max() > MAX_INCIDENT:
                 raise ValueError(f"At most {MAX_INCIDENT} hydraulic links per endpoint are differentiable")
             fields["structure_volume"] = links.actual
+        if solver._culverts is not None:
+            fields["structure_volume"] = wp.empty(solver._culverts.count, dtype=wp.float64, device=solver.device)
+            fields["structure_discharge"] = wp.empty_like(fields["structure_volume"])
         self.samples = _Samples(fields, observations)
         self.times = {}
         schedule = []
@@ -658,6 +706,10 @@ class HydraulicLinearization:
             if check_output is not None:
                 check_output(t)
             self.times[t] = len(schedule)
+            if solver._culverts is not None:
+                wp.launch(_culvert_receipt, dim=solver._culverts.count, device=solver.device,
+                          inputs=[solver._culverts.records, solver.ctrl, fields["structure_volume"],
+                                  fields["structure_discharge"]])
             self.samples.evaluate(fields, t)
         self.predictions = self.samples.data.numpy().copy() + self.samples.offset
         self.schedule = np.array(schedule)
