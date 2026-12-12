@@ -1,0 +1,85 @@
+"""Independent fixed-schedule native FV1 plus transport forward runs."""
+
+import numpy as np
+import pytest
+
+from floodwarp.full_swe_solver import FullSWESolver
+from floodwarp.sediment import advance_floodwarp_sediment_step, create_sediment_transport
+from floodwarp.transport import advance_floodwarp_step, create_solute_transport
+from floodwarp.transport_adjoint import FV1TransportStep
+
+
+def physical(sediment, eps=0.0, nx=8, ny=4):
+    rng = np.random.default_rng(320)
+    shape = (ny, nx)
+    n = nx * ny
+    area = 1.20 * 0.90
+    bed = rng.uniform(-0.01, 0.01, shape)
+    q = np.column_stack([rng.uniform(0.10, 0.22, n), rng.uniform(-0.03, 0.03, n),
+                         rng.uniform(-0.02, 0.02, n)])
+    fields = {
+        "q": rng.normal(size=q.shape) * 0.04, "rain_rates": rng.normal(size=3) * 0.01,
+        "manning": rng.normal(size=n) * 0.015, "multiplier": rng.normal(size=n) * 0.3,
+        "infil": rng.normal(size=n) * 0.002, "concentration": rng.normal(size=n) * 0.2,
+        "mass_loading_rate": rng.normal(size=n) * 0.002,
+        "injection_concentration": rng.normal(size=n) * 0.15,
+    }
+    manning = 0.04 + eps * fields["manning"].reshape(shape)
+    h = FullSWESolver(nx=nx, ny=ny, dx=1.20, dy=0.90, active_mask=np.ones(shape),
+                      bed_elevation=bed, manning_n=manning, maximum_dt=0.02,
+                      device="cpu", execution_mode="sparse")
+    h.q.assign(q + eps * fields["q"])
+    h.set_rainfall_hyetograph(times_s=[0.0, 0.08, 1.0],
+                             rates_m_s=np.array([0.003, 0.008, 0.004]) + eps * fields["rain_rates"])
+    h.set_rainfall_spatial_multiplier(multiplier=1.0 + eps * fields["multiplier"].reshape(shape))
+    h.set_source_rates(infil=0.002 + eps * fields["infil"].reshape(shape))
+    c = (rng.uniform(0.1, 0.7, n) + eps * fields["concentration"]).reshape(1, ny, nx)
+    args = dict(remaining_time=0.012,
+                injection_concentration=0.4 + eps * fields["injection_concentration"].reshape(shape),
+                mass_loading_rate=0.005 + eps * fields["mass_loading_rate"].reshape(shape))
+    if sediment:
+        fields["infiltration_transmission"] = np.full(n, 0.2)
+        fields["settling_volume_rate"] = rng.normal(size=n) * 0.02 * area
+        fields["erosion_coefficient"] = rng.normal(size=n) * 0.01
+        fields["critical_shear_stress"] = rng.normal(size=n) * 0.01
+        fields["bed_mass"] = rng.normal(size=n) * area * 0.05
+        args["infiltration_transmission"] = 0.4 + eps * 0.2
+        s = create_sediment_transport(
+            h, c, bed_inventory=0.2 + eps * fields["bed_mass"].reshape(shape) / area,
+            settling_velocity=0.02 + eps * fields["settling_volume_rate"].reshape(shape) / area,
+            erosion_coefficient=0.03 + eps * fields["erosion_coefficient"].reshape(shape),
+            critical_shear_stress=0.1 + eps * fields["critical_shear_stress"].reshape(shape),
+        )
+    else:
+        s = create_solute_transport(h, c)
+    if eps:
+        if sediment:
+            advance_floodwarp_sediment_step(h, s, manning_n=manning, device_resident=True, **args)
+        else:
+            advance_floodwarp_step(h, s, device_resident=True, **args)
+        assert s.accepted_steps == 1 and h.steps == 1
+        return s.snapshot()
+    op = FV1TransportStep(h, s, **args)
+    assert h.time == 0.0 and s.current_time == 0.0
+    return op, fields
+
+
+@pytest.mark.parametrize("sediment", [False, True])
+def test_live_fv1_transport_derivative(sediment):
+    op, fields = physical(sediment)
+    rng = np.random.default_rng(55)
+    weights = {k: rng.normal(size=v.shape) for k, v in op.values.items()}
+    grad = op.vjp(weights)
+    tangent = op.jvp(fields)
+    np.testing.assert_allclose(
+        sum(v.numpy() @ weights[k] for k, v in tangent.items()),
+        sum(np.sum(grad[k].numpy() * d) for k, d in fields.items()), atol=2e-12, rtol=2e-12,
+    )
+    names = {"mass": "solute_mass", "bed_mass": "bed_mass", "concentration": "concentration",
+             "erosion": "eroded_mass", "deposition": "deposited_mass"}
+    for h in (2e-5, 2e-6):
+        plus, minus = physical(sediment, h), physical(sediment, -h)
+        for key in tangent:
+            field = names[key]
+            reference = (plus[field] - minus[field]).ravel() / (2 * h)
+            np.testing.assert_allclose(tangent[key].numpy(), reference, atol=1e-9, rtol=5e-7)
