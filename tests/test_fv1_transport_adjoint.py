@@ -137,6 +137,37 @@ def test_checkpointed_terminal_inventory(sediment, budget):
         reference = (plus[field] - minus[field]).ravel() / (2 * h)
         np.testing.assert_allclose(value.numpy(), reference, atol=2e-9, rtol=1e-6)
 
+
+def test_trajectory_checks_live_terminal_state_once_and_restores_on_error():
+    initial, directions = physical(True, trajectory=2)
+    h, tracer = initial.h, initial.tracer
+    entry_q = h.q.numpy().copy()
+    entry_mass = tracer.backend.mass.numpy().copy()
+    endpoint = 0.073
+    checked = []
+
+    def check_output(time):
+        assert time == h.time == tracer.current_time == endpoint
+        np.testing.assert_array_equal(tracer.backend.mass.numpy(), initial.values["mass"].numpy())
+        checked.append(time)
+
+    def reject_output(time):
+        check_output(time)
+        raise ValueError("Failed terminal check")
+
+    op = FV1TransportTrajectory(h, tracer, end_time=endpoint, check_output=check_output, **initial.options)
+    op.replay()
+    op.jvp(directions)
+    op.vjp({"mass": np.ones(op.n)})
+    assert checked == [endpoint]
+    with pytest.raises(ValueError, match="Failed terminal check"):
+        FV1TransportTrajectory(h, tracer, end_time=endpoint, check_output=reject_output, **initial.options)
+    assert checked == [endpoint, endpoint]
+    assert h.time == tracer.current_time == 0.0
+    np.testing.assert_array_equal(h.q.numpy(), entry_q)
+    np.testing.assert_array_equal(tracer.backend.mass.numpy(), entry_mass)
+
+
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Requires CUDA hardware")
 def test_fv1_cpu_cuda_parity():
     cpu, direction = physical(True)

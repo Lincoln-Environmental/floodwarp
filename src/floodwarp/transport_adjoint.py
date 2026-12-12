@@ -281,11 +281,13 @@ class FV1TransportTrajectory(NativeProducts):
     inventory through dry events. Water and tracer must share one accepted
     timestep at each update. Use a dedicated pair of solvers throughout the
     lifetime of this object. Their entry states are restored after each call.
+    If provided, check_output(time) runs once with both solvers at the accepted
+    endpoint, before restoration. Replay and products do not invoke it.
     """
 
     def __init__(self, hydraulics, tracer, *, end_time, checkpoint_budget=4,
                  injection_concentration=0.0, mass_loading_rate=0.0,
-                 infiltration_transmission=None, water_density=1000.0):
+                 infiltration_transmission=None, water_density=1000.0, check_output=None):
         if type(checkpoint_budget) is not int or checkpoint_budget < 1:
             raise ValueError("checkpoint_budget must be a positive integer")
         if not np.isfinite(end_time) or end_time <= hydraulics.time:
@@ -325,6 +327,8 @@ class FV1TransportTrajectory(NativeProducts):
                 schedule.append((remaining, duration))
             self.schedule = np.asarray(schedule, dtype=np.float64)
             self.values = self._terminal()
+            if check_output is not None:
+                check_output(self.h.time)
         finally:
             self._restore(0)
         self.diagnostics.update(steps=len(schedule), checkpoints=len(self.slots),
