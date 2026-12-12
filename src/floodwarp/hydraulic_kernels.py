@@ -14,6 +14,7 @@ import inspect
 import warp as wp
 
 from . import full_swe_kernels as fv1
+from .hancock_tiles import TileGrid
 
 
 @wp.func
@@ -22,6 +23,27 @@ def _root(x: wp.float64):
     if x == wp.float64(0.0):
         return wp.float64(0.0)
     return wp.sqrt(x)
+
+
+@wp.func
+def _bounded_acos(x: wp.float64):
+    # A full circular barrel bypasses the segment formula. Avoid a singular
+    # local derivative on that discarded branch in reverse arithmetic.
+    if x <= wp.float64(-1.0):
+        return wp.float64(3.141592653589793)
+    if x >= wp.float64(1.0):
+        return wp.float64(0.0)
+    return wp.acos(x)
+
+
+@wp.func
+def _arc_direction(x: wp.float64, dx: wp.float64):
+    if wp.abs(x) < wp.float64(1.0):
+        return -dx / wp.sqrt(wp.float64(1.0) - x*x)
+    return wp.float64(0.0)
+
+
+MAX_INCIDENT = 8
 
 
 def _source(fn):
@@ -39,6 +61,15 @@ def _source(fn):
         if not isinstance(guard, ast.If) or "left[0] == right[0]" not in ast.unparse(guard.test):
             raise RuntimeError("Review the changed contact flux before differentiating it")
         node.body.pop(1)
+    if node.name == "accept_faces":
+        # The forward ledger skips adding zero. The derivative of the
+        # signed volume increment need not vanish at a stationary wet face.
+        guards = [stmt for stmt in ast.walk(node) if isinstance(stmt, ast.If)
+                  and ast.unparse(stmt.test) ==
+                  "first_flux[0] == wp.float64(0.0) and last_flux[0] == wp.float64(0.0)"]
+        if len(guards) != 1 or ast.unparse(guards[0].body[0]) != "continue":
+            raise RuntimeError("Review changed zero-flux ledger before differentiating")
+        guards[0].test = ast.Constant(False)
     if node.name == "trace":
         # Zero wet velocity is a fast path for the same velocity formula.
         for guard in node.body:
@@ -49,6 +80,15 @@ def _source(fn):
 
 class _SingleThread(ast.NodeTransformer):
     def visit_For(self, node):
+        if (ast.unparse(node.target) == "i" and
+                ast.unparse(node.iter) == "range(offsets[slot], offsets[slot + 1])"):
+            # Keep prefix totals on the Warp tape. Dynamic control-flow
+            # replay alone loses the intermediate donor and receiver sums.
+            loop = ast.parse(f"for edge in range({MAX_INCIDENT}):\n"
+                             "    i = offsets[slot] + edge\n"
+                             "    if i < offsets[slot + 1]: pass").body[0]
+            loop.body[1].body = [self.visit(statement) for statement in node.body]
+            return loop
         if ast.unparse(node.target) != "thread":
             raise NotImplementedError("Unexpected SWE loop")
         return ast.parse("thread = wp.tid()").body + [self.visit(v) for v in node.body]
@@ -57,7 +97,7 @@ class _SingleThread(ast.NodeTransformer):
         return ast.Return()
 
     def visit_AugAssign(self, node):
-        if isinstance(node.target, ast.Subscript) and ast.unparse(node.target.value) == "v":
+        if isinstance(node.target, ast.Subscript) and ast.unparse(node.target.value) in {"v", "state"}:
             return self.visit_Assign(ast.Assign([node.target], ast.BinOp(node.target, node.op, node.value)))
         return self.generic_visit(node)
 
@@ -83,13 +123,16 @@ class _SingleThread(ast.NodeTransformer):
         return self.generic_visit(node)
 
 
-def _compile(fn, mode):
+def _compile(fn, mode, tiled):
     node = _SingleThread().visit(_source(fn))
     kernel = isinstance(fn, wp.Kernel)
     family = fn.func.__module__.split(".")[-1]
     name = mode + "_" + family + "_" + node.name
     scope = dict(fn.func.__globals__)
-    scope["_root"] = _root
+    scope.update(_root=_root, _bounded_acos=_bounded_acos, _arc_direction=_arc_direction)
+    if tiled:
+        name += "_tiled"
+        scope["TileGrid"] = TileGrid
     # These predicates only govern the accepted schedule and diagnostics.
     # The controls and primal hydraulic state remain identical.
     for call in ast.walk(node):
@@ -97,6 +140,8 @@ def _compile(fn, mode):
             continue
         ref = ast.unparse(call.func)
         dep = fn.func.__globals__.get(ref)
+        if ref == "wp.acos":
+            call.func = ast.Name("_bounded_acos", ast.Load())
         if ref == "wp.sqrt" and node.name != "primitive_contact32":
             call.func = ast.Name("_root", ast.Load())
         if isinstance(dep, wp.Function) and ref not in {
@@ -106,7 +151,8 @@ def _compile(fn, mode):
     node.name = name
     for arg in node.args.args:
         if arg.arg == "work":
-            arg.annotation = ast.parse("wp.array(dtype=wp.int32)", mode="eval").body
+            layout = "TileGrid" if tiled else "wp.array(dtype=wp.int32)"
+            arg.annotation = ast.parse(layout, mode="eval").body
     if mode == "tangent":
         node = _Direction(node, scope, fn).transform()
     source = ast.unparse(ast.fix_missing_locations(node))
@@ -125,12 +171,12 @@ def _compile(fn, mode):
 
 
 @lru_cache(maxsize=None)
-def _specialise(fn, mode):
-    return _compile(fn, mode)
+def _specialise(fn, mode, tiled=False):
+    return _compile(fn, mode, tiled)
 
 
-def derivative_kernel(fn, mode):
-    return _specialise(fn, mode)
+def derivative_kernel(fn, mode, *, tiled=False):
+    return _specialise(fn, mode, tiled)
 
 
 @wp.func
@@ -148,14 +194,16 @@ def _norm_direction(v: wp.vec2d, dv: wp.vec2d):
     return wp.float64(0.0)
 
 
-_FIXED = {"bed", "schedule", "times", "rain_sum", "maximum", "inflow", "outflow", "step_scale"}
+_FIXED = {"bed", "schedule", "times", "rain_sum", "maximum", "inflow", "outflow", "step_scale",
+          "old", "sill", "records"}
 
 
 def _active_arguments(fn):
-    args = inspect.signature(fn.func).parameters
+    args = inspect.signature(fn.func, eval_str=True).parameters
     for i, (key, arg) in enumerate(args.items()):
         if isinstance(arg.annotation, wp.array):
-            if key not in _FIXED and arg.annotation.dtype in (wp.float64, wp.vec2d, wp.vec3d, wp.vec4d):
+            if key == "openings" or (key not in _FIXED and arg.annotation.dtype in
+                                     (wp.float64, wp.vec2d, wp.vec3d, wp.vec4d)):
                 yield i
         elif isinstance(fn, wp.Function) and arg.annotation in (wp.float64, wp.float32, wp.vec2d,
                                                                wp.vec3d, wp.vec4d, wp.vec2f, wp.vec3f):
@@ -202,7 +250,14 @@ class _Direction:
         p = ast.unparse
         if isinstance(expr, ast.Name):
             return "d_" + expr.id if expr.id in self.active else None
+        if isinstance(expr, ast.Attribute) and p(expr.value) == "p" and "p" in self.active:
+            return "d_p." + expr.attr
         if isinstance(expr, (ast.Constant, ast.BoolOp, ast.Compare, ast.Attribute)):
+            return None
+        if isinstance(expr, ast.IfExp):
+            a, b = self.diff(expr.body), self.diff(expr.orelse)
+            if a or b:
+                return f"(({a or _ZERO}) if {p(expr.test)} else ({b or _ZERO}))"
             return None
         if isinstance(expr, ast.Subscript):
             if p(expr.value) == "step_scale":
@@ -250,7 +305,7 @@ class _Direction:
                 if not dl and not dr:
                     return None
                 return f"wp.where({args[0]}, {dl or _ZERO}, {dr or _ZERO})"
-            if key in ("wp.float64", "wp.float32", "wp.vec2f", "wp.vec3f",
+            if key in ("wp.float64", "WP_FLOAT", "wp.float32", "wp.vec2f", "wp.vec3f",
                        "wp.vec2d", "wp.vec3d", "wp.vec4d"):
                 zero = "wp.float32(0.0)" if key.endswith("f") else _ZERO
                 return key + "(" + ", ".join(self.diff(a) or zero for a in expr.args) + ")"
@@ -260,7 +315,7 @@ class _Direction:
                     return None
                 cmp = "<" if key == "wp.min" else ">"
                 return f"wp.where(({args[0]}) {cmp} ({args[1]}), {dl or _ZERO}, {dr or _ZERO})"
-            if key in ("_root", "wp.sqrt", "wp.abs", "wp.length", "wp.pow", "wp.exp", "wp.log"):
+            if key in ("_root", "_bounded_acos", "wp.sqrt", "wp.abs", "wp.length", "wp.pow", "wp.exp", "wp.log"):
                 x = args[0]
                 dx = self.diff(expr.args[0])
                 if not dx:
@@ -269,6 +324,7 @@ class _Direction:
                     typ = "wp.float32" if "wp.float32" in args[1] else "wp.float64"
                     return f"(({args[1]}) * wp.pow({x}, ({args[1]}) - {typ}(1.0)) * ({dx}))"
                 return {"_root": f"_root_direction({x}, {dx})",
+                        "_bounded_acos": f"_arc_direction({x}, {dx})",
                         "wp.sqrt": f"(wp.float32(0.5) * ({dx}) / wp.sqrt({x}))",
                         "wp.abs": f"(wp.sign({x}) * ({dx}))",
                         "wp.length": f"_norm_direction({x}, {dx})",
@@ -311,6 +367,8 @@ class _Direction:
                 body, other = self.block(stmt.body), self.block(stmt.orelse)
                 if body or other:
                     result.append(ast.If(stmt.test, body or [ast.Pass()], other))
+            elif isinstance(stmt, ast.For):
+                result.append(ast.For(stmt.target, stmt.iter, self.block(stmt.body), []))
             elif isinstance(stmt, ast.While):
                 result.append(ast.While(stmt.test, self.block(stmt.body), []))
             elif isinstance(stmt, ast.Assign):

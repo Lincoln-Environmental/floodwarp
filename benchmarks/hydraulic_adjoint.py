@@ -10,7 +10,7 @@ from floodwarp.fv2_solver import HancockSolver
 from floodwarp.hydraulic_adjoint import HydraulicLinearization, Observation, _Step
 
 
-def channel(ny, nx, device, mode, perturb=0., maximum_dt=.05, duration=1.):
+def channel(ny, nx, device, mode, perturb=0., maximum_dt=.05, duration=1., channel_rain=False):
     y, x = np.indices((ny, nx))
     offset = np.abs(y - ny//2)
     wet = offset <= ny//8
@@ -30,6 +30,8 @@ def channel(ny, nx, device, mode, perturb=0., maximum_dt=.05, duration=1.):
     knots = max(11, int(np.ceil(4*duration))+1)
     s.set_rainfall_hyetograph(times_s=np.arange(knots)*.25,
                               rates_m_s=np.resize([0., .00002], knots))
+    if channel_rain:
+        s.set_rainfall_spatial_multiplier(multiplier=wet.astype(float))
     return s, direction.ravel()
 
 
@@ -44,32 +46,36 @@ def elapsed(start, device):
 
 
 def measure(ny, nx, mode, *, device="cpu", duration=1., maximum_dt=.05, checkpoints=5,
-            perturbation=1.e-4):
+            perturbation=1.e-4, channel_rain=False):
     node = ny//2*nx+2
     rows = [Observation(duration, [node])]
     t = perf_counter()
-    s, d = channel(ny, nx, device, mode, maximum_dt=maximum_dt, duration=duration)
+    s, d = channel(ny, nx, device, mode, maximum_dt=maximum_dt, duration=duration,
+                   channel_rain=channel_rain)
     preparation = elapsed(t, device)
     t = perf_counter()
     simulate(s, duration)
     forward = elapsed(t, device)
-    s, d = channel(ny, nx, device, mode, maximum_dt=maximum_dt, duration=duration)
+    s, d = channel(ny, nx, device, mode, maximum_dt=maximum_dt, duration=duration,
+                   channel_rain=channel_rain)
     t = perf_counter()
     m = HydraulicLinearization(s, rows, checkpoint_budget=checkpoints)
     setup = elapsed(t, device)
     t = perf_counter()
-    jvp = m.jvp({"manning": d})[0]
-    tangent = elapsed(t, device)
-    t = perf_counter()
+    # Time a stand-alone gradient first. A JVP can initialise checkpoints
+    # for a subsequent transpose product and would bias this measurement.
     grad = m.vjp([1.], fields=["manning"])["manning"]
     adjoint = elapsed(t, device)
+    t = perf_counter()
+    jvp = m.jvp({"manning": d})[0]
+    tangent = elapsed(t, device)
     np.testing.assert_allclose(grad @ d, jvp, atol=2.e-12)
     results = []
     eps = float(perturbation)
     if not np.isfinite(eps) or eps <= 0.:
         raise ValueError("Use a positive finite perturbation")
     for sign in (-1, 1):
-        s, _ = channel(ny, nx, device, mode, sign*eps, maximum_dt, duration)
+        s, _ = channel(ny, nx, device, mode, sign*eps, maximum_dt, duration, channel_rain)
         frozen = _Step(s, m.schedule)
         for key, field in frozen.state.items():
             wp.copy(field, s._fields[key])
@@ -81,7 +87,7 @@ def measure(ny, nx, mode, *, device="cpu", duration=1., maximum_dt=.05, checkpoi
         simulate(s, duration)
         results.append([s.q.numpy()[node, 0], frozen.f["q"].numpy()[node, 0]])
     adaptive_fd, frozen_fd = (np.array(results[1])-results[0])/(2*eps)
-    return dict(device=device, mode=mode, duration=duration, maximum_dt=maximum_dt,
+    return dict(device=device, mode=mode, channel_rain=channel_rain, duration=duration, maximum_dt=maximum_dt,
                 cells=nx*ny, parameters=nx*ny, prepare_s=preparation, forward_s=forward,
                 forward_and_linearise_s=setup, tangent_s=tangent, adjoint_s=adjoint,
                 objective_gradient_s=setup+adjoint, adjoint_over_forward=adjoint/forward,

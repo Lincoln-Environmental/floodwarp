@@ -6,6 +6,7 @@ for reverse mode. Branch decisions are those of the unperturbed simulation.
 """
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import numpy as np
 import warp as wp
@@ -14,7 +15,7 @@ from . import full_swe_kernels as fv1
 from . import fv1_plus_kernels as hancock
 from . import fv2_kernels as muscl
 from . import hancock_tiles
-from .hydraulic_kernels import derivative_kernel, tangent_arguments
+from .hydraulic_kernels import MAX_INCIDENT, derivative_kernel, tangent_arguments
 from .fv2_solver import FV2Solver, HancockSolver, MUSCLEulerSolver
 from .full_swe_solver import FullSWESolver
 
@@ -56,6 +57,16 @@ def _stage(times: wp.array(dtype=wp.float64), levels: wp.array(dtype=wp.float64)
     )
 
 
+@wp.kernel
+def _link_discharge(actual: wp.array(dtype=wp.float64), ctrl: wp.array(dtype=wp.float64),
+                    discharge: wp.array(dtype=wp.float64)):
+    k = wp.tid()
+    discharge[k] = actual[k] / ctrl[2]
+
+
+_PASSIVE = (muscl.mark_compressive_stencils, muscl.reset_tiles, muscl.schedule_faces)
+
+
 @dataclass
 class _Launch:
     kernel: object
@@ -63,36 +74,59 @@ class _Launch:
     args: list
     device: object
     copies: list
+    tile_threads: int = 0
 
     def __post_init__(self):
         self.primal = list(self.args)
         self.forward_cmd = self.tangent_cmd = self.reverse_cmd = None
+
+    def resize(self, threads):
+        # CPU count is already in host memory. A CUDA launch always uses a
+        # padded grid and rejects threads beyond the device-side work count.
+        if not self.tile_threads or self.tile_threads == threads:
+            return
+        self.tile_threads = threads
+        if not getattr(self.kernel, "ranged", False):
+            self.dim = threads
+            if self.forward_cmd is not None:
+                self.forward_cmd.set_dim(threads)
+        for command in (self.tangent_cmd, self.reverse_cmd):
+            if command is not None:
+                command.set_dim(threads)
+
+    def derivative(self, mode):
+        return derivative_kernel(self.kernel, mode, tiled=bool(self.tile_threads))
+
+    def derivative_dim(self):
+        if self.tile_threads:
+            return self.tile_threads
+        if getattr(self.kernel, "ranged", False):
+            return self.primal[-1].size or self.primal[0].size
+        return self.dim
 
     def run(self, reverse=False):
         if reverse:
             for original, saved in self.copies:
                 wp.copy(saved, original)
         if self.forward_cmd is None:
-            self.forward_cmd = wp.launch(self.kernel, dim=self.dim, inputs=self.primal,
+            kernel = self.kernel.tile_kernel if self.tile_threads else self.kernel
+            self.forward_cmd = wp.launch(kernel, dim=self.dim, inputs=self.primal,
                                          device=self.device, record_cmd=True)
         self.forward_cmd.launch()
 
     def tangent(self):
-        if self.kernel is muscl.mark_compressive_stencils:
+        if self.kernel in _PASSIVE:
             return
         if self.tangent_cmd is not None:
             self.tangent_cmd.launch()
             return
-        dim = self.dim
-        if getattr(self.kernel, "ranged", False):
-            dim = self.primal[-1].size or self.primal[0].size
         args = [self.primal[i].grad for i in tangent_arguments(self.kernel)]
-        self.tangent_cmd = wp.launch(derivative_kernel(self.kernel, "tangent"), dim=dim,
+        self.tangent_cmd = wp.launch(self.derivative("tangent"), dim=self.derivative_dim(),
                                      inputs=[*self.primal, *args], device=self.device, record_cmd=True)
         self.tangent_cmd.launch()
 
     def reverse(self):
-        if self.kernel is muscl.mark_compressive_stencils:
+        if self.kernel in _PASSIVE:
             return
         if self.reverse_cmd is not None:
             self.reverse_cmd.launch()
@@ -103,11 +137,11 @@ class _Launch:
                 if value is original:
                     inputs[i] = saved
         grads = [v.grad if isinstance(v, wp.array) else None for v in inputs]
-        kernel = derivative_kernel(self.kernel, "reverse")
-        dim = self.dim
-        if getattr(self.kernel, "ranged", False):
-            dim = inputs[-1].size or inputs[0].size
-        self.reverse_cmd = wp.launch(kernel, dim=dim, inputs=inputs, adj_inputs=grads,
+        if self.tile_threads:
+            # Warp requires an adjoint struct even for this integer-only layout.
+            grads[-1] = hancock_tiles.TileGrid()
+        self.reverse_cmd = wp.launch(self.derivative("reverse"), dim=self.derivative_dim(),
+                                     inputs=inputs, adj_inputs=grads,
                                      adjoint=True, device=self.device, record_cmd=True)
         self.reverse_cmd.launch()
 
@@ -115,6 +149,15 @@ class _Launch:
 _RATES = ("rain", "multiplier", "infil", "f0", "fd", "conductivity")
 _FIELDS = (*_RATES, "manning", "stages_x", "stages_y")
 _STATE = ("q", "soil", "volume_x", "volume_y")
+_LINK_FIELDS = ("manning", "length", "entrance", "exit_loss", "weir_factor", "crest_length", "capacity")
+
+
+def _opening_field(openings, name):
+    # Each link owns one native Opening. Borrow a typed strided view of an
+    # independent coefficient without copying the records to or from host.
+    offset = getattr(openings.dtype.ctype, name).offset
+    return wp.array(ptr=openings.ptr + offset, dtype=wp.float64, shape=openings.shape,
+                    strides=openings.strides, device=openings.device)
 
 
 class _Step:
@@ -135,6 +178,8 @@ class _Step:
         self.scratch = []
         self.intervals = {}
         self.controls = {}
+        self.openings = None
+        self.link_scratch = []
         self.state = {}
         self.f = f = dict(s._fields)
         for key in _FIELDS:
@@ -147,19 +192,59 @@ class _Step:
         for key in ("flux_x", "flux_y", "theta", "pressure_x", "pressure_y"):
             f[key] = self.array(f[key])
         self.ctrl = self.array(s.ctrl)
+        self.tiles = None
+        self.dynamic_work = []
+        self.snapshot = dict(self.state)
+        if type(s) is HancockSolver and s._tiles is not None:
+            self.tiles = hancock_tiles.HancockTiles(nx=s.nx, ny=s.ny, device=s.device)
+            self.snapshot["tile_previous"] = self.tiles.previous
+            self.tile_solver = SimpleNamespace(
+                q=f["q"], _fields=f, ctrl=self.ctrl, device=s.device, nx=s.nx, ny=s.ny,
+                compact_step=False, _structures=None, _launch=s._launch,
+            )
+            if self.device.is_cpu:
+                self.tile_count = self.tiles.count.numpy()
+        self.reset_on_seek = []
         self.add(_clock, 1, [s._rain_times, self.controls["rain_rates"], self.schedule, self.index, self.ctrl])
         if type(s) is FullSWESolver:
             self.fv1()
         else:
             self.higher_order()
+            if s._structures is not None:
+                self.structures()
         for op in self.launches:
-            if op.kernel is not muscl.mark_compressive_stencils:
-                derivative_kernel(op.kernel, "reverse")
+            if op.kernel not in _PASSIVE:
+                op.derivative("reverse")
         arrays = [*self.scratch, *self.state.values(), *self.intervals.values(), self.index]
-        arrays.extend(a.grad for a in (*self.scratch, *self.state.values(), *self.controls.values()))
+        arrays.extend(a.grad for a in (*self.scratch, *self.state.values()))
+        arrays.extend(a.grad for k, a in self.controls.items() if not k.startswith("structure_"))
+        if self.openings is not None:
+            arrays.extend([self.openings.grad, *self.link_scratch])
         arrays.extend(saved for op in self.launches for _, saved in op.copies)
         arrays.extend(f[key] for key in ("maximum", "rain_sum", "inflow", "outflow"))
+        if self.tiles is not None:
+            t = self.tiles
+            arrays.extend([t.seed, t.previous, t.current, t.tiles, t.count])
+        arrays.extend(self.dynamic_work)
         self.storage = sum(a.capacity for a in arrays)
+
+    def restore(self, source):
+        for key, field in source.items():
+            wp.copy(self.snapshot[key], field)
+        if self.tiles is not None:
+            # A random seek can leave a wet, out-of-window scratch value
+            # across a tile edge. Restore the release mask, clear stale
+            # stencils and regenerate the trial list from the new state.
+            for field in self.reset_on_seek:
+                field.zero_()
+
+    def schedule_tiles(self):
+        self.tiles.enqueue(solver=self.tile_solver, distributed_forcing=False)
+        wp.copy(self.tiles.previous, self.tiles.current)
+        if self.device.is_cpu:
+            threads = max(1, int(self.tile_count[0]) * hancock_tiles.TILE_AREA)
+            for op in self.launches:
+                op.resize(threads)
 
     def control(self, a):
         # The original solver's arrays and grad attributes remain untouched.
@@ -186,8 +271,16 @@ class _Step:
         self.launches.append(_Launch(kernel, count, args, self.device, copies))
 
     def grid(self, kernel, count, args, layout=0, save=()):
+        if self.tiles is not None:
+            work = self.tiles.grids[layout]
+            dim = work.stride if getattr(kernel, "ranged", False) else self.tiles.threads
+            self.add(kernel, dim, [*args, work], save)
+            self.launches[-1].tile_threads = self.tiles.threads
+            return
         indices = self.solver._work_indices[layout]
         threads = indices.size or count
+        if kernel is muscl.faces and self.solver._dynamic:
+            threads = (args[-1].size - 1) * muscl.TILE_FACES
         if getattr(kernel, "ranged", False) and self.device.is_cpu:
             threads = (threads + hancock_tiles.CPU_BATCH - 1) // hancock_tiles.CPU_BATCH
         self.add(kernel, threads, [*args, indices], save)
@@ -264,6 +357,12 @@ class _Step:
             fluxes.append([self.array(v) for v in s._flux[stage]])
             pressure = [self.array(f["pressure_" + name]) for name in ("x", "y")] if stage else [
                 f["pressure_x"], f["pressure_y"]]
+            face_tiles = [empty, empty]
+            if s._dynamic:
+                # Each Runge-Kutta stage owns its compact list until reverse.
+                face_tiles = [wp.empty_like(v) for v in s._face_tiles]
+                self.dynamic_work.extend(face_tiles)
+                self.add(muscl.reset_tiles, 1, face_tiles)
             for axis, name, width in ((0, "x", s.dx), (1, "y", s.dy)):
                 sample = self.array(s._samples[axis])
                 if s._stage_identity[name] is not None:
@@ -278,10 +377,16 @@ class _Step:
                     self.add(_stage, 1, [times, self.controls[key], self.intervals[name], self.index,
                                          sample, ctrl, 2 if midpoint else stage])
                 raw = fluxes[stage][axis]
+                if s._dynamic:
+                    self.add(muscl.schedule_faces, face_tiles[axis].size - 1,
+                             [trace, a, types[axis], raw, pressure[axis], face_tiles[axis], s.nx, s.ny, axis])
                 self.grid(muscl.faces, raw.size, [trace, face_inv, f["bed"], a, slopes[axis],
                           types[axis], f["stages_" + name], sample, ctrl, raw, pressure[axis],
                           s.nx, s.ny, axis, width, s.gravity, s.dry_depth, s.cfl, s._stage_momentum_mode,
-                          s._flux_mode, int(compact or s._omit_dry), s._mixed_flux, empty], axis + 1)
+                          s._flux_mode, int(compact or s._omit_dry), s._mixed_flux, face_tiles[axis]], axis + 1)
+            if self.tiles is not None:
+                self.reset_on_seek.extend([start, inv, flags, trace, face_inv, *slopes, *fluxes[stage],
+                                           *pressure, f["flux_x"], f["flux_y"]])
             theta = self.array(f["theta"]) if stage else f["theta"]
             self.grid(muscl.donor_budget, n, [stage_in, theta, *fluxes[stage], ctrl, s.nx,
                                              s.dx, s.dy, a, donors, empty])
@@ -302,6 +407,38 @@ class _Step:
                       axis, width, int(compact)], axis + 1)
 
 
+    def structures(self):
+        from copy import copy
+
+        solver = self.solver
+        links = copy(solver._structures)
+        self.openings = links.openings = self.control(links.openings)
+        for name in _LINK_FIELDS:
+            field = _opening_field(self.openings, name)
+            field.grad = _opening_field(self.openings.grad, name)
+            self.controls["structure_" + name] = field
+        for key in ("request", "head_room", "actual", "scale"):
+            setattr(links, key, self.array(getattr(links, key)))
+        # Maximum depth and link summaries never feed the hydraulic update.
+        # Keep their writes private without adding these ledgers to snapshots.
+        links.old = wp.zeros_like(links.old)
+        links.records = wp.zeros_like(links.records)
+        self.link_scratch = [links.old, links.records]
+        self.f["structure_volume"] = links.actual
+        view = SimpleNamespace(q=self.f["q"], ctrl=self.ctrl, dx=solver.dx, dy=solver.dy,
+                               gravity=solver.gravity, dry_depth=solver.dry_depth,
+                               _fields=self.f, _launch=self._link_launch)
+        links.enqueue(solver=view)
+        discharge = self.array(links.actual)
+        self.f["structure_discharge"] = discharge
+        self.add(_link_discharge, discharge.size, [links.actual, self.ctrl, discharge])
+
+    def _link_launch(self, kernel, count, inputs):
+        from .hancock_structures import update_endpoints
+
+        save = [self.f["q"]] if kernel is update_endpoints else []
+        self.add(kernel, count, inputs, save)
+
     def _commands(self, mode):
         if mode == "backward":
             for op in reversed(self.launches):
@@ -314,6 +451,8 @@ class _Step:
             if mode == "tangent":
                 op.tangent()
             op.run(mode == "reverse")
+            if self.tiles is not None and op.kernel is _clock:
+                self.schedule_tiles()
 
     def _dispatch(self, mode):
         if not self.capture:
@@ -346,6 +485,9 @@ class Observation:
     q gives h, hu or hv by component. flux_x/y gives mass or momentum
     flux per metre. Multiply component zero by face width for discharge.
     volume_x/y is the cumulative signed volume through each face.
+    structure_volume is the signed transfer in the last accepted step,
+    indexed in Hancock structure input order. structure_discharge is
+    the same transfer divided by the exact accepted step duration.
     Use scale=dx*dy on depth for water volume and offset=bed for stage.
     """
 
@@ -374,9 +516,10 @@ class _Samples:
         offsets = []
         size = 0
         for row in observations:
-            if row.field not in (*_STATE, "flux_x", "flux_y"):
+            key = "structure_volume" if row.field == "structure_discharge" else row.field
+            if key not in (*_STATE, "flux_x", "flux_y", "structure_volume") or key not in fields:
                 raise ValueError(f"Unsupported hydraulic observation {row.field}")
-            arr = fields[row.field]
+            arr = fields[key]
             width = 3 if arr.dtype == wp.vec3d else 1
             ids = np.atleast_1d(row.nodes)
             if (ids.ndim != 1 or not len(ids) or ids.dtype.kind not in "iu"
@@ -400,9 +543,17 @@ class _Samples:
 
     def evaluate(self, fields, t, *, grad=False, reverse=False):
         for key, ids, factors, start in self.rows[t]:
-            field = fields[key].grad if grad else fields[key]
-            wp.launch(_sample, dim=ids.size, device=field.device,
-                      inputs=[field.view(dtype=wp.float64).flatten(), ids, factors, self.data, start, int(reverse)])
+            if key == "structure_discharge" and key not in fields:
+                # The public solver stores signed discharge in the first
+                # column of its native per-link diagnostic ledger.
+                records = fields["structure_records"]
+                data = wp.array(ptr=records.ptr, shape=(records.shape[0],), strides=(records.strides[0],),
+                                dtype=wp.float64, device=records.device)
+            else:
+                field = fields[key].grad if grad else fields[key]
+                data = field.view(dtype=wp.float64).flatten()
+            wp.launch(_sample, dim=ids.size, device=data.device,
+                      inputs=[data, ids, factors, self.data, start, int(reverse)])
 
 
 def _copy(to, source):
@@ -420,6 +571,18 @@ def _split(length, slots):
     return max(1, min(comb(slots + r - 1, slots), length - comb(slots + r - 2, slots - 1)))
 
 
+def _frontier(length, budget):
+    """Entry times along the first descent of the reverse schedule."""
+    result = {}
+    start = 0
+    for slot in range(1, budget):
+        if length <= start + 1:
+            break
+        start += _split(length - start, budget - slot + 1)
+        result[start] = slot
+    return result
+
+
 class HydraulicLinearization:
     """Advance a dedicated full-SWE solver and retain a bounded replay state.
 
@@ -428,63 +591,106 @@ class HydraulicLinearization:
     JVP/VJP condition on the accepted grid and the executed active branches.
     """
 
-    def __init__(self, solver, observations, *, checkpoint_budget=8, check_output=None, use_cuda_graph=None):
+    def __init__(self, solver, observations, *, checkpoint_budget=8, check_output=None, use_cuda_graph=None,
+                 device_loop=False):
         if (type(solver) not in (FullSWESolver, HancockSolver, MUSCLEulerSolver, FV2Solver)
-                or solver._culverts is not None or getattr(solver, "_structures", None) is not None
+                or solver._culverts is not None
                 or solver._flux_mode >= 4 or solver._transport_recording):
-            raise ValueError("Hydraulic derivatives require uniform full SWE without structures or research fluxes")
+            raise ValueError("Hydraulic derivatives require uniform full SWE without FV1 culverts or research fluxes")
         if use_cuda_graph is True and not solver.device.is_cuda:
             raise ValueError("CUDA graph replay requires a CUDA device")
         if type(checkpoint_budget) is not int or checkpoint_budget < 1:
             raise ValueError("checkpoint_budget must be a positive integer")
         if not wp.config.enable_backward:
             raise RuntimeError("Warp reverse kernels are disabled")
-        if getattr(solver, "_mixed_predictor", False) or getattr(solver, "_mixed_flux", False):
-            raise ValueError("Mixed predictor and mixed face flux derivatives are unverified")
-        self.samples = _Samples(solver._fields, observations)
+        fields = dict(solver._fields)
+        if getattr(solver, "_structures", None) is not None:
+            links = solver._structures
+            if np.diff(links.offsets.numpy()).max() > MAX_INCIDENT:
+                raise ValueError(f"At most {MAX_INCIDENT} hydraulic links per endpoint are differentiable")
+            fields["structure_volume"] = links.actual
+        self.samples = _Samples(fields, observations)
         self.times = {}
         schedule = []
-        initial = {k: wp.clone(solver._fields[k]) for k in _STATE}
+        # Cumulative volumes are passive sums. Their initial values are
+        # needed to replay predictions. No subsequent primal volume enters
+        # a hydraulic operation or its derivative, even for a volume gauge.
+        evolving = {k: solver._fields[k] for k in ("q", "soil")}
+        if type(solver) is HancockSolver and solver._tiles is not None:
+            evolving["tile_previous"] = solver._tiles.previous
+        initial = {k: wp.clone(v) for k, v in evolving.items()}
+        for key in ("volume_x", "volume_y"):
+            initial[key] = wp.clone(solver._fields[key])
         slots = [initial]
+        slot_times = [0]
+        # A CFL-limited solve may take more steps. Use a conservative lower
+        # bound to place the first snapshots and tag each with its real index.
+        span = max(self.samples.rows) - solver.time
+        estimate = int(np.floor(span / solver.maximum_dt))
+        frontier = _frontier(estimate, checkpoint_budget) if estimate > checkpoint_budget else None
         previous_steps = solver.steps
+
+        def record(before, dt, end):
+            if not end > before or not np.isfinite(end) or dt <= 0.:
+                raise ArithmeticError("Invalid accepted full-SWE step")
+            schedule.append((before, dt))
+            if (len(slots) < checkpoint_budget and end < last
+                    and (frontier is None or len(schedule) in frontier)):
+                slots.append({k: wp.clone(v) for k, v in evolving.items()})
+                slot_times.append(len(schedule))
+
+        last = max(self.samples.rows)
         for t in sorted(self.samples.rows):
             if t <= solver.time:
                 raise ValueError("Each observation must follow the initial time")
-            while solver.time < t:
-                # If the window fits in the budget, retain all entry states
-                # during the original run and skip binomial prefix replays.
-                if 0 < len(schedule) < checkpoint_budget:
-                    slots.append({k: wp.clone(solver._fields[k]) for k in _STATE})
-                before = solver.time
-                dt = solver.step(remaining_time=t-before)
-                if not solver.time > before or not np.isfinite(solver.time) or dt <= 0.:
-                    raise ArithmeticError("Invalid accepted full-SWE step")
-                schedule.append((before, dt))
+            if device_loop:
+                # SHANZ specifies a single interval target. Step-wise time
+                # caps can round differently, changing limiter decisions.
+                solver.run_device_loop(duration=t-solver.time, use_cuda_graph=False, on_accepted_step=record)
+            else:
+                while solver.time < t:
+                    before = solver.time
+                    dt = solver.step(remaining_time=t-before)
+                    record(before, dt, solver.time)
             if not np.isclose(solver.time, t, rtol=1.e-13, atol=1.e-12):
                 raise ArithmeticError("The forward solver missed a requested time")
             if check_output is not None:
                 check_output(t)
             self.times[t] = len(schedule)
-            self.samples.evaluate(solver._fields, t)
+            self.samples.evaluate(fields, t)
         self.predictions = self.samples.data.numpy().copy() + self.samples.offset
         self.schedule = np.array(schedule)
         if len(schedule) != solver.steps - previous_steps:
             raise ArithmeticError("Incomplete accepted time grid")
         self.step = _Step(solver, self.schedule, use_cuda_graph=use_cuda_graph)
         self.slots = slots
+        self.slot_times = slot_times
         self.fully_saved = len(slots) == len(schedule)
         self.budget = min(checkpoint_budget, len(schedule))
+        while len(slots) < self.budget:
+            slots.append({k: wp.empty_like(v) for k, v in evolving.items()})
+            slot_times.append(-1)
         self.diagnostics = dict(method=solver.numerical_configuration()["solver_method"],
                                 partials="native Warp", steps=len(schedule), step_replays=0,
                                 checkpoint_budget=checkpoint_budget, schedule_bytes=self.step.schedule.capacity,
                                 checkpoint_bytes=sum(a.capacity for d in slots for a in d.values()),
-                                cuda_graphs=self.step.capture,
+                                cuda_graphs=self.step.capture, tiled_replay=self.step.tiles is not None,
                                 workspace_bytes=self.step.storage, time_derivative="accepted schedule")
         self._bind()
 
     def _bind(self):
         self.outputs = {self.times[t]: t for t in self.samples.rows}
         self.length = max(self.outputs)
+        self.frontier = {} if self.fully_saved else _frontier(self.length, self.budget)
+
+    def _cache(self, index):
+        # The initial forward length was uncertain. A replay or JVP knows
+        # the exact grid and can fill the optimal right-hand branch for free
+        # in hydraulic work. Views share both the slots and their time tags.
+        slot = self.frontier.get(index)
+        if slot is not None and self.slot_times[slot] != index:
+            _copy(self.slots[slot], self.step.snapshot)
+            self.slot_times[slot] = index
 
     def sample(self, observations):
         """Share the same linearisation for new rows at recorded times (serial use)."""
@@ -499,16 +705,22 @@ class HydraulicLinearization:
 
     def replay(self):
         """Deterministically reconstruct observations without perturbing the original solver."""
-        _copy(self.step.state, self.slots[0])
+        self.step.restore(self.slots[0])
         for i in range(self.length):
             self.step.advance(i)
+            self._cache(i+1)
             if i+1 in self.outputs:
                 self.samples.evaluate(self.step.f, self.outputs[i+1])
         return self.samples.data.numpy().copy() + self.samples.offset
 
     def _reset(self):
-        for a in (*self.step.controls.values(), *self.step.state.values()):
-            a.grad.zero_()
+        if self.step.openings is not None:
+            self.step.openings.grad.zero_()
+        for name, field in self.step.controls.items():
+            if not name.startswith("structure_"):
+                field.grad.zero_()
+        for field in self.step.state.values():
+            field.grad.zero_()
 
     def jvp(self, direction):
         """Map native field perturbations to a flat observation vector."""
@@ -530,11 +742,12 @@ class HydraulicLinearization:
                     raise ValueError(f"Invalid direction for {key}")
                 arr.assign(v)
         for op in step.launches:
-            if op.kernel is not muscl.mark_compressive_stencils:
-                derivative_kernel(op.kernel, "tangent")
-        _copy(step.state, self.slots[0])
+            if op.kernel not in _PASSIVE:
+                op.derivative("tangent")
+        step.restore(self.slots[0])
         for i in range(self.length):
             step.advance(i, "tangent")
+            self._cache(i+1)
             if i+1 in self.outputs:
                 self.samples.evaluate(step.f, self.outputs[i+1], grad=True)
         self.diagnostics["tangent_steps"] = self.length
@@ -548,7 +761,7 @@ class HydraulicLinearization:
         step = self.step
         while end > start:
             if slot + 1 == self.budget or end == start + 1:
-                _copy(step.state, self.slots[slot])
+                step.restore(self.slots[slot])
                 for i in range(start, end - 1):
                     step.advance(i)
                 self.replays += end - start
@@ -559,13 +772,18 @@ class HydraulicLinearization:
                 end -= 1
                 continue
             cut = start + _split(end - start, self.budget - slot)
-            _copy(step.state, self.slots[slot])
-            for i in range(start, cut):
-                step.advance(i)
-            self.replays += cut - start
-            if len(self.slots) == slot + 1:
-                self.slots.append({key: wp.empty_like(v) for key, v in self.slots[0].items()})
-            _copy(self.slots[slot + 1], step.state)
+            cached = self.slot_times[slot + 1]
+            if cached != cut:
+                base = slot + 1 if start < cached < cut else slot
+                step.restore(self.slots[base])
+                for i in range(self.slot_times[base], cut):
+                    step.advance(i)
+                self.replays += cut - self.slot_times[base]
+                self.reused += self.slot_times[base] - start
+                _copy(self.slots[slot + 1], step.snapshot)
+                self.slot_times[slot + 1] = cut
+            else:
+                self.reused += cut - start
             self._reverse(cut, end, slot + 1)
             end = cut
 
@@ -581,6 +799,7 @@ class HydraulicLinearization:
         self._reset()
         self.samples.data.assign(weights)
         self.replays = 0
+        self.reused = 0
         if self.fully_saved:
             for t in range(self.length-1, -1, -1):
                 self._reverse(t, t+1, t)
@@ -588,6 +807,7 @@ class HydraulicLinearization:
             self._reverse(0, self.length, 0)
         self.diagnostics.update(checkpoints=len(self.slots), adjoint_steps=self.length,
                                 checkpoint_recomputations=self.replays-self.length,
+                                checkpoint_replays_saved=self.reused,
                                 checkpoint_bytes=sum(a.capacity for d in self.slots for a in d.values()))
         self.diagnostics["step_replays"] += self.replays
         if device:

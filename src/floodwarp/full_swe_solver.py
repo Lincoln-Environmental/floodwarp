@@ -364,7 +364,8 @@ class FullSWESolver(NativeTransportAPI):
     def _extra_loop_statistics(self, *, control):
         return {}
 
-    def run_device_loop(self, *, duration, use_cuda_graph=None, max_steps=10000000, track_flux=False):
+    def run_device_loop(self, *, duration, use_cuda_graph=None, max_steps=10000000, track_flux=False,
+                        on_accepted_step=None):
         """Run to an exact requested time; CUDA uses a device conditional loop.
 
         No CFL/state readback occurs inside a CUDA graph. CPU fallback steps
@@ -372,6 +373,10 @@ class FullSWESolver(NativeTransportAPI):
         threshold, never a floor that overrides the stability bound. Tracking
         counts nonzero-depth Roe/HLLC face evaluations in this call only and
         adds device atomics. Leave it disabled when measuring runtime.
+
+        on_accepted_step(start_time, dt, end_time) observes committed states
+        in the host loop, including the final step. Solver clock attributes
+        are only published on return. A Python callback precludes graph capture.
         """
         if not np.isfinite(duration) or duration < 0 or max_steps < 1:
             raise ValueError("Finite nonnegative duration and positive step budget required")
@@ -402,7 +407,9 @@ class FullSWESolver(NativeTransportAPI):
         self._load_extra_step_modules()
         compilation = perf_counter() - began
         capture_seconds = 0.
-        graph = use_cuda_graph is not False and self.device.is_cuda
+        if on_accepted_step is not None and use_cuda_graph is True:
+            raise ValueError("Step callbacks require the host loop")
+        graph = on_accepted_step is None and use_cuda_graph is not False and self.device.is_cuda
         if graph:
             with wp.ScopedDevice(device=self.device):
                 supported=wp.is_conditional_graph_supported()
@@ -426,10 +433,16 @@ class FullSWESolver(NativeTransportAPI):
             ctrl = self.ctrl.numpy()
         else:
             syncs = 0
+            accepted = self.steps
+            start = self.time
             while True:
                 self._enqueue_step()
                 ctrl = self.ctrl.numpy()
                 syncs += 1
+                if on_accepted_step is not None and ctrl[3] > accepted and not ctrl[7]:
+                    end = float(ctrl[0])
+                    on_accepted_step(start, float(ctrl[2]), end)
+                    start, accepted = end, int(ctrl[3])
                 if ctrl[0] >= target or ctrl[3] >= ctrl[13] or ctrl[7]:
                     break
         elapsed = perf_counter() - began

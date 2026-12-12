@@ -8,7 +8,7 @@ from floodwarp.full_swe_solver import FullSWESolver
 from floodwarp.fv2_solver import FV2Solver, HancockSolver, MUSCLEulerSolver
 
 
-def case(method, *, perturb=0., device="cpu", mode="sparse", mixed=False):
+def case(method, *, perturb=0., device="cpu", mode="sparse", mixed=False, predictor=None):
     ny, nx = 5, 12
     rng = np.random.default_rng(3424)
     n = ny*nx
@@ -22,6 +22,9 @@ def case(method, *, perturb=0., device="cpu", mode="sparse", mixed=False):
     opts = {}
     if mixed:
         opts["manning_precision"] = "fp32_power"
+    if predictor is not None:
+        opts["flux_precision"] = "fp32_wet"
+        opts["predictor_precision"] = predictor
     s = method(nx=nx, ny=ny, dx=1., dy=.9, bed_elevation=bed, active_mask=np.ones_like(h),
                manning_n=.03+perturb*d["manning"].reshape(h.shape), maximum_dt=.02,
                device=device, execution_mode=mode, **opts)
@@ -128,3 +131,133 @@ def test_saved_window_and_budget_agree():
         assert (path.diagnostics["checkpoint_recomputations"] == 0) == (budget == 32)
     for key in d:
         np.testing.assert_array_equal(answers[0][key], answers[1][key])
+
+
+@pytest.mark.parametrize("predictor", ["fp64", "fp32_advection"])
+def test_mixed_wet_contact(predictor):
+    def build(delta):
+        return case(HancockSolver, mode="tiles", perturb=delta, mixed=True, predictor=predictor)
+
+    solver, rows, direction, weights = build(0.)
+    m = HydraulicLinearization(solver, rows, checkpoint_budget=3)
+    np.testing.assert_array_equal(m.replay(), m.predictions)
+    tangent = m.jvp(direction)
+    grad = m.vjp(weights, fields=direction)
+    product = sum(np.sum(v * grad[key]) for key, v in direction.items())
+    np.testing.assert_allclose(product, tangent @ weights, rtol=2.e-7, atol=1.e-9)
+    # Smaller perturbations are dominated by the FP32 rounding staircase.
+    eps = 3.e-5
+    fd = (forward(build(eps)[0]) - forward(build(-eps)[0])) / (2 * eps)
+    assert np.linalg.norm(fd - tangent) / np.linalg.norm(tangent) < 2.e-4
+
+
+def test_stationary_wet_volume():
+    def build(momentum):
+        bed = np.zeros((5, 11))
+        solver = HancockSolver(nx=11, ny=5, dx=1., dy=.9, bed_elevation=bed,
+                               active_mask=np.ones_like(bed), manning_n=np.full_like(bed, .03),
+                               maximum_dt=.02, device="cpu", execution_mode="tiles")
+        q = np.zeros((55, 3))
+        q[:, 0] = .3
+        q[:, 1] = momentum
+        solver.q.assign(q)
+        return solver
+
+    m = HydraulicLinearization(build(0.), [Observation(.015, [29], "volume_x")])
+    d = np.zeros((55, 3))
+    d[:, 1] = 1.
+    np.testing.assert_allclose(m.jvp({"q": d}), [.015 * .9], rtol=1.e-12)
+    grad = m.vjp([1.], fields=["q"])
+    eps = 1.e-6
+    values = []
+    for delta in (-eps, eps):
+        solver = build(delta)
+        solver.step(remaining_time=.015)
+        values.append(solver._fields["volume_x"].numpy()[29])
+    np.testing.assert_allclose(np.sum(grad["q"] * d), (values[1] - values[0]) / (2 * eps), rtol=1.e-8)
+
+
+def test_tiled_channel_checkpoint_reuse():
+    from benchmarks.hydraulic_adjoint import channel, simulate
+
+    # Misaligned tile edges and an unforced dry floodplain.
+    def build(delta):
+        return channel(32, 79, "cpu", "tiles", perturb=delta, channel_rain=True)
+
+    solver, d = build(0.)
+    row = Observation(.52, [16 * 79 + 2, 0])
+    m = HydraulicLinearization(solver, [row], checkpoint_budget=3)
+    assert m.diagnostics["tiled_replay"]
+    first = m.vjp([1., .5], fields=["manning"])["manning"]
+    initial_cost = m.diagnostics["checkpoint_recomputations"]
+    tangent = m.jvp({"manning": d})
+    assert m.step.tiles.diagnostics()["evaluated_cells"] < solver.q.size
+    second = m.vjp([1., .5], fields=["manning"])["manning"]
+    np.testing.assert_array_equal(first, second)
+    assert m.diagnostics["checkpoint_recomputations"] <= initial_cost
+    assert m.diagnostics["checkpoint_replays_saved"] > 0
+    np.testing.assert_array_equal(m.predictions, m.replay())
+    np.testing.assert_allclose(first @ d, tangent @ [1., .5], atol=1.e-13)
+    eps = 1.e-4
+    values = []
+    for delta in (-eps, eps):
+        solver, _ = build(delta)
+        simulate(solver, .52)
+        values.append(solver.q.numpy()[row.nodes, 0])
+    np.testing.assert_allclose(tangent, (values[1] - values[0]) / (2 * eps), rtol=1.e-6, atol=1.e-11)
+
+
+@pytest.mark.parametrize("limited", [False, True])
+def test_hancock_shared_structure_endpoint(limited):
+    # A sharp-crested weir and circular barrel share a donor. The wide
+    # openings exercise head limits independently of the open-flow test.
+    def build(delta):
+        rng = np.random.default_rng(134)
+        bed = rng.normal(0., .01, (5, 11))
+        records = [
+            dict(id="weir", type="weir", weir_type="sharp_crested",
+                 inlet_row=1, inlet_col=2, outlet_row=1, outlet_col=6,
+                 crest_elevation_m=.06, crest_length_m=(70. if limited else 1.) + delta * .2,
+                 discharge_coefficient=.6),
+            dict(id="pipe", type="culvert", shape="circular",
+                 inlet_row=1, inlet_col=2, outlet_row=2, outlet_col=8,
+                 diameter_m=1.4 if limited else .52, inlet_invert_m=.02,
+                 outlet_invert_m=.01, length_m=1.2, manning_n=.03 + delta * .01),
+            dict(id="bridge", type="bridge", opening_width_m=30. if limited else 1.,
+                 opening_height_m=.4, opening_invert_m=.01,
+                 inlet_row=2, inlet_col=2, outlet_row=3, outlet_col=7,
+                 length_m=1.2 + delta * .35, manning_n=.03),
+        ]
+        solver = HancockSolver(nx=11, ny=5, dx=1., dy=.9, bed_elevation=bed,
+                               active_mask=np.ones_like(bed), manning_n=np.full_like(bed, .03),
+                               maximum_dt=.02, device="cpu", execution_mode="tiles", structures=records)
+        q = rng.uniform(-.02, .02, (55, 3))
+        q[:, 0] = np.tile(np.linspace(.3, .1, 11), 5) + rng.normal(size=55) * .01
+        d = rng.normal(size=q.shape) * .05
+        solver.q.assign(q + delta * d)
+        return solver, d
+
+    end = .019 if limited else .115
+    gauges = [13, 17, 24, 30, 40]
+    rows = [Observation(end, gauges), Observation(end, [0, 1, 2], "structure_discharge"),
+            Observation(end, [1], "structure_volume")]
+    solver, d = build(0.)
+    m = HydraulicLinearization(solver, rows, checkpoint_budget=2)
+    np.testing.assert_array_equal(m.replay(), m.predictions)
+    direction = dict(q=d, structure_crest_length=np.array([.2, 0., 0.]),
+                     structure_manning=np.array([0., .01, 0.]), structure_length=np.array([0., 0., .35]))
+    t = m.jvp(direction)
+    w = np.arange(1., 10.)
+    g = m.vjp(w, fields=direction, device=True)
+    np.testing.assert_allclose(sum(np.sum(g[k].numpy() * v) for k, v in direction.items()),
+                               t @ w, rtol=1.e-11, atol=1.e-13)
+    eps = 1.e-5
+    values = []
+    for delta in (-eps, eps):
+        solver, _ = build(delta)
+        while solver.time < end:
+            solver.step(remaining_time=end - solver.time)
+        links = solver._structures
+        values.append(np.concatenate([solver.q.numpy()[gauges, 0],
+                                      links.records.numpy()[:, 0], links.actual.numpy()[[1]]]))
+    np.testing.assert_allclose(t, (values[1] - values[0]) / (2 * eps), rtol=1.e-7, atol=1.e-9)

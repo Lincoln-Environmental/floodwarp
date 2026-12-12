@@ -39,26 +39,58 @@ Use finite perturbations on both sides and examine the resulting active set.
 The forward physics and timestep controller are unchanged.
 
 Storage is one working step, at most B device snapshots of h, hu, hv, soil
-and cumulative face volumes, scalar schedule data per step and requested
-outputs. A binomial subdivision replays prefixes. B=1 incurs quadratic work.
+and the tile release mask, scalar schedule data per step and requested
+outputs. Cumulative face volumes are passive sums. Only the initial snapshot
+needs these primal values. Their adjoints still propagate through every
+increment, including at stationary wet faces. A binomial subdivision replays
+prefixes. The original run estimates the number of steps from maximum_dt,
+tags snapshots with actual accepted indices and reuses them on descent.
+A JVP or replay can refresh these slots from the exact schedule. Check
+`checkpoint_recomputations` and `checkpoint_replays_saved` separately.
+B=1 incurs quadratic work.
 No step matrix is constructed. The previous CFL predictor, rejection counters
 and transient scheduling metadata do not enter the hydraulic update once
 the accepted times are given. The schedule uses exact start times, durations
 and forcing intervals. This is a derivative replay, not a general simulation
 restart. Do not change forcings or topology on a retained solver.
 
-The public forward path can use sparse, dynamic or tiled scheduling. The
-replay uses the regular per-face limiter, static active index lists where
-available and regular full-grid dispatch for FV1 and tiled work. It has no
-active-tile speedup. CUDA uses the same Warp kernels but has not been timed
-or verified here. Accepted-step replay batches request CUDA graph capture by default after
-warm-up. Set `use_cuda_graph=False` to disable it. Graph execution needs
-hardware validation. The full reverse schedule remains host controlled.
-Host synchronisation remains per forward step. No structure, transport,
-sediment, enhanced geometry, local-inertial, Green–Ampt or research-flux
-derivative is provided. The full-SWE exponential law is supported. Mixed
-Manning arithmetic follows the differentiable real-arithmetic approximation
-to the casts. Mixed flux and predictor options are rejected.
+The public forward path can use sparse, dynamic or tiled scheduling.
+Replay uses the regular face limiter, static active-index lists where
+available, per-stage dynamic face lists and the original Hancock tile
+scheduler. A random restart clears stale stencils before building the
+next work list. CPU launches use the active tile count. CUDA retains a
+padded launch with device-side rejection of out-of-range threads. FV1
+replay uses a full grid. To match an interval started with
+`run_device_loop`, pass `device_loop=True` so that the final time cap
+rounds the same way. That option records individual accepted durations.
+
+CUDA uses the same Warp kernels but has not been timed or verified here.
+Replay requests CUDA graph capture by default after warm-up.
+Set `use_cuda_graph=False` to disable it. The full reverse schedule
+remains host controlled, with host synchronisation per forward step.
+Transport, sediment, enhanced geometry, local-inertial hydraulics, FV1
+culverts and research fluxes are outside this full-SWE interface.
+The full-SWE exponential infiltration law is supported. Hancock's mixed
+Manning, wet contact flux and predictor arithmetic use real-arithmetic
+derivatives of the casts. Quantisation sets a floor on finite-difference
+accuracy. These are Hancock's selectable arithmetic modes with FP64 state.
+
+### Hancock links
+
+For a solver configured with hydraulic structures, `structure_volume`
+measures signed transfer during the last accepted step and
+`structure_discharge` measures this transfer divided by its duration.
+Indices follow the original link order. Native controls are
+`structure_manning`, `structure_length`, `structure_entrance`,
+`structure_exit_loss`, `structure_weir_factor`, `structure_crest_length`
+and `structure_capacity`. The weir factor includes the forward solver's
+gravity-dependent multiplier. Use its chain rule to optimise the input
+discharge coefficient. Only applicable controls on active branches have
+a hydraulic effect. Opening dimensions, inverts, sill ordering, connectivity
+and one-way flags are fixed. The derivative reuses the request, shared
+endpoint budget, acceptance and momentum updates. Endpoint loops unroll
+up to eight incident links to retain all intermediate prefix sums for
+reverse mode. More highly connected nodes fail explicitly before running.
 
 ## Verification record
 
@@ -117,3 +149,39 @@ gave 2.27e-5, 1.69e-5 and 2.64e-6 respectively. This sensitivity to
 perturbation size limits how much precision to assign the local gradient.
 The longer event costs six forward runtimes per reverse sweep on this grid.
 
+
+## Verification after scheduling and structure changes
+
+Run `python -m pytest -q tests/test_hydraulic_adjoint.py`. Warp 1.17 on
+CPU passed 13 cases and skipped the CUDA case. The seven-step mixed
+Manning and wet contact test gave relative errors 8.57e-5 and 8.73e-5
+with FP64 and FP32 predictors at perturbation 3e-5. At 1e-5 these rose
+to 2.63e-4 and 2.57e-4. At 1e-4 a limiter transition increased both
+to about .0028. Inner products agreed within 4.3e-9 relative.
+The derivative of signed volume for a stationary wet face was .0135
+for unit momentum perturbation, verified by full forward differences.
+A shared sharp-crested weir, circular culvert and bridge test perturbed
+initial conditions, crest length, barrel Manning coefficient and bridge
+length together. The six-step discharge and depth vector differed from
+a central difference by 5.24e-11 relative at 1e-5. A separate wide-opening
+case exercises the head limits. Recheck near switching surfaces.
+
+Warm CPU runs with 12 checkpoints. Gradient timing starts before recording
+and includes a stand-alone VJP before the JVP. The table reports one run
+per configuration. CPU load and compilation caches vary between runs.
+
+|Cells and rain extent|Steps|Build s|Forward s|JVP s|VJP s|Full gradient s|Extra steps|Snapshot bytes|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+|16,384 dense, channel|41|.0244|.0968|.4051|.7461|.8708|38|6,556,160|
+|16,384 tiled, channel|41|.0038|.1294|.2789|.5952|.7105|38|6,563,504|
+|4,096 tiled, full grid|1,337|.0024|2.5148|7.6249|20.4342|23.2079|3,808|1,641,840|
+
+Reproduce the channel-only cases with
+`measure(64, 256, mode, duration=2., channel_rain=True, checkpoints=12, perturbation=1.e-5)`.
+Both gave 1.20e-9 relative directional error. The 60 s case used
+`measure(32, 128, "tiles", duration=60., checkpoints=12, perturbation=3.e-8)`.
+It gave 2.64e-6 relative directional error. All three replayed exactly.
+Peak process RSS across the three runs was 281.4 MiB. The long case saved
+980 prefix replays and 30.9% of checkpoint storage relative to the earlier
+1,337-step run. A fully rain-forced grid gives little opportunity for
+tile savings. The observed VJP took 8.13 forward runtimes on that case.
