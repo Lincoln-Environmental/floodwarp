@@ -148,9 +148,9 @@ def _product(s: _Step, v: _Inputs, d: _Inputs, e: _Outputs, reverse: int):
             e.cumulative_infiltration[j, i] = d.cumulative_infiltration[j, i]
             e.infiltration_cap_remaining_m[j, i] = d.infiltration_cap_remaining_m[j, i]
         else:
-            d.water_depth[j, i] = e.water_depth[j, i]
-            d.cumulative_infiltration[j, i] = e.cumulative_infiltration[j, i]
-            d.infiltration_cap_remaining_m[j, i] = e.infiltration_cap_remaining_m[j, i]
+            d.water_depth[j, i] += e.water_depth[j, i]
+            d.cumulative_infiltration[j, i] += e.cumulative_infiltration[j, i]
+            d.infiltration_cap_remaining_m[j, i] += e.infiltration_cap_remaining_m[j, i]
         return
     drain = zero
     face = wp.vec4d(zero)
@@ -193,16 +193,18 @@ def _product(s: _Step, v: _Inputs, d: _Inputs, e: _Outputs, reverse: int):
         h = e.water_depth[j, i]
         f = e.cumulative_infiltration[j, i]
         cap = e.infiltration_cap_remaining_m[j, i]
+        # Routing can already have contributed to the entry-state gradient.
+        # Accumulate here, just as for the shared committed face inputs.
         sink = e.applied_infil[j, i] - h + f - use_cap * cap
-        d.water_depth[j, i] = h + state[0] * sink
-        d.cumulative_infiltration[j, i] = f + state[1] * sink
-        d.infiltration_cap_remaining_m[j, i] = cap + state[2] * sink
-        d.rainfall_rate[j, i] = dr * (s.dt * h + source[0] * sink)
-        d.other_source_rate[j, i] = d_other * (s.dt * h + source[1] * sink)
-        d.additional_source_rate[j, i] = dg * (s.dt * h + source[2] * sink)
-        d.green_ampt_ks[j, i] = soil[0] * sink
-        d.green_ampt_psi[j, i] = soil[1] * sink
-        d.green_ampt_delta_theta[j, i] = soil[2] * sink
+        d.water_depth[j, i] += h + state[0] * sink
+        d.cumulative_infiltration[j, i] += f + state[1] * sink
+        d.infiltration_cap_remaining_m[j, i] += cap + state[2] * sink
+        d.rainfall_rate[j, i] += dr * (s.dt * h + source[0] * sink)
+        d.other_source_rate[j, i] += d_other * (s.dt * h + source[1] * sink)
+        d.additional_source_rate[j, i] += dg * (s.dt * h + source[2] * sink)
+        d.green_ampt_ks[j, i] += soil[0] * sink
+        d.green_ampt_psi[j, i] += soil[1] * sink
+        d.green_ampt_delta_theta[j, i] += soil[2] * sink
         if s.committed != 0 and state[3] != zero:
             force = state[3] * sink
             wp.atomic_add(d.committed_qx, j, i, face[0] * force)
