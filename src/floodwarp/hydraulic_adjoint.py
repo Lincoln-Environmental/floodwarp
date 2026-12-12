@@ -15,6 +15,7 @@ from . import full_swe_kernels as fv1
 from . import fv1_plus_kernels as hancock
 from . import fv2_kernels as muscl
 from . import hancock_tiles
+from .hancock_structures import Opening
 from .hydraulic_kernels import MAX_INCIDENT, derivative_kernel, tangent_arguments
 from .fv2_solver import FV2Solver, HancockSolver, MUSCLEulerSolver
 from .full_swe_solver import FullSWESolver
@@ -70,6 +71,53 @@ def _culvert_receipt(ledger: wp.array2d(dtype=wp.float64), ctrl: wp.array(dtype=
     k = wp.tid()
     discharge[k] = ledger[k, 0]
     volume[k] = ledger[k, 0] * ctrl[2]
+
+
+@wp.kernel(enable_backward=False)
+def _opening_chain(openings: wp.array(dtype=Opening), width: wp.array(dtype=wp.float64),
+                   height: wp.array(dtype=wp.float64), inlet: wp.array(dtype=wp.float64),
+                   outlet: wp.array(dtype=wp.float64), crest: wp.array(dtype=wp.float64),
+                   reverse: int):
+    # Match hancock_structures.opening. One surveyed parameter can own
+    # several entries of a packed opening.
+    i = wp.tid()
+    kind = openings[i].kind
+    if kind == 0:
+        if reverse == 0:
+            height[i] = width[i]
+        else:
+            width[i] += height[i]
+            height[i] = wp.float64(0.)
+    elif kind == 4:
+        if reverse == 0:
+            outlet[i] = inlet[i]
+        else:
+            inlet[i] += outlet[i]
+            outlet[i] = wp.float64(0.)
+    elif kind == 2 or kind == 3:
+        if reverse == 0:
+            inlet[i] = crest[i]
+            outlet[i] = crest[i]
+        else:
+            crest[i] += inlet[i]+outlet[i]
+            inlet[i] = wp.float64(0.)
+            outlet[i] = wp.float64(0.)
+
+
+@wp.kernel(enable_backward=False)
+def _sill_chain(incident: wp.array(dtype=wp.int32), inlet: wp.array(dtype=wp.float64),
+                outlet: wp.array(dtype=wp.float64), sill: wp.array(dtype=wp.float64), reverse: int):
+    # Within the fixed incident ordering, each link contributes exactly
+    # one inlet sill and one outlet sill, even at shared endpoints.
+    i = wp.tid()
+    side = incident[i]
+    j = wp.abs(side)-1
+    if reverse == 0:
+        sill[i] = wp.where(side > 0, inlet[j], outlet[j])
+    elif side > 0:
+        inlet[j] += sill[i]
+    else:
+        outlet[j] += sill[i]
 
 
 _PASSIVE = (muscl.mark_compressive_stencils, muscl.reset_tiles, muscl.schedule_faces)
@@ -157,7 +205,8 @@ class _Launch:
 _RATES = ("rain", "multiplier", "infil", "f0", "fd", "conductivity")
 _FIELDS = (*_RATES, "manning", "stages_x", "stages_y")
 _STATE = ("q", "soil", "volume_x", "volume_y")
-_LINK_FIELDS = ("manning", "length", "entrance", "exit_loss", "weir_factor", "crest_length", "capacity")
+_GEOMETRY = ("width", "height", "invert_a", "invert_b", "crest")
+_LINK_FIELDS = (*_GEOMETRY, "manning", "length", "entrance", "exit_loss", "weir_factor", "crest_length", "capacity")
 
 
 def _culvert_column(array, column):
@@ -192,6 +241,7 @@ class _Step:
         self.intervals = {}
         self.controls = {}
         self.openings = None
+        self.sill = None
         self.link_scratch = []
         self.state = {}
         self.f = f = dict(s._fields)
@@ -470,7 +520,9 @@ class _Step:
         # Keep their writes private without adding these ledgers to snapshots.
         links.old = wp.zeros_like(links.old)
         links.records = wp.zeros_like(links.records)
-        self.link_scratch = [links.old, links.records]
+        links.sill = self.sill = self.control(links.sill)
+        self.incident = links.incident
+        self.link_scratch = [links.old, links.records, links.sill.grad]
         self.f["structure_volume"] = links.actual
         view = SimpleNamespace(q=self.f["q"], ctrl=self.ctrl, dx=solver.dx, dy=solver.dy,
                                gravity=solver.gravity, dry_depth=solver.dry_depth,
@@ -479,6 +531,18 @@ class _Step:
         discharge = self.array(links.actual)
         self.f["structure_discharge"] = discharge
         self.add(_link_discharge, discharge.size, [links.actual, self.ctrl, discharge])
+
+    def map_openings(self, reverse):
+        if self.sill is None:
+            return
+        geometry = [self.controls["structure_"+key].grad for key in _GEOMETRY]
+        sill_inputs = [self.incident, geometry[2], geometry[3], self.sill.grad, int(reverse)]
+        if reverse:
+            wp.launch(_sill_chain, dim=self.sill.size, inputs=sill_inputs, device=self.device)
+        wp.launch(_opening_chain, dim=self.openings.size,
+                  inputs=[self.openings, *geometry, int(reverse)], device=self.device)
+        if not reverse:
+            wp.launch(_sill_chain, dim=self.sill.size, inputs=sill_inputs, device=self.device)
 
     def _link_launch(self, kernel, count, inputs):
         from .hancock_structures import update_endpoints
@@ -770,6 +834,8 @@ class HydraulicLinearization:
     def _reset(self):
         if self.step.openings is not None:
             self.step.openings.grad.zero_()
+            if self.step.sill is not None:
+                self.step.sill.grad.zero_()
         for name, field in self.step.controls.items():
             if not name.startswith("structure_"):
                 field.grad.zero_()
@@ -795,6 +861,8 @@ class HydraulicLinearization:
                 if v.shape != shape or not np.isfinite(v).all():
                     raise ValueError(f"Invalid direction for {key}")
                 arr.assign(v)
+        if step.openings is not None:
+            step.map_openings(False)
         for op in step.launches:
             if op.kernel not in _PASSIVE:
                 op.derivative("tangent")
@@ -859,6 +927,8 @@ class HydraulicLinearization:
                 self._reverse(t, t+1, t)
         else:
             self._reverse(0, self.length, 0)
+        if self.step.openings is not None:
+            self.step.map_openings(True)
         self.diagnostics.update(checkpoints=len(self.slots), adjoint_steps=self.length,
                                 checkpoint_recomputations=self.replays-self.length,
                                 checkpoint_replays_saved=self.reused,

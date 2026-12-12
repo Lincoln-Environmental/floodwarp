@@ -112,9 +112,22 @@ Indices follow the original link order. Native controls are
 and `structure_capacity`. The weir factor includes the forward solver's
 gravity-dependent multiplier. Use its chain rule to optimise the input
 discharge coefficient. Only applicable controls on active branches have
-a hydraulic effect. Opening dimensions, inverts, sill ordering, connectivity
-and one-way flags are fixed. The derivative reuses the request, shared
-endpoint budget, acceptance and momentum updates. Endpoint loops unroll
+a hydraulic effect. The geometry controls follow the surveyed inputs.
+
+| Control | Applies to |
+| --- | --- |
+| `structure_width` | Circular diameter, box width or bridge width |
+| `structure_height` | Box or bridge height |
+| `structure_invert_a` | Culvert inlet or the shared bridge invert |
+| `structure_invert_b` | Culvert outlet |
+| `structure_crest` | Sharp or broad weir crest elevation |
+
+The tangent maps one circular diameter to width and height, a bridge
+invert to both ends, and a weir crest to the two sills and discharge
+crest. The transpose sums these effects. The endpoint availability
+budget also differentiates its sorted sill entries. Sill ordering,
+connectivity and one-way flags stay fixed. The derivative reuses the
+request, shared endpoint budget, acceptance and momentum updates. Endpoint loops unroll
 up to eight incident links to retain all intermediate prefix sums for
 reverse mode. More highly connected nodes fail explicitly before running.
 
@@ -292,3 +305,11 @@ against freely adaptive solves at ±1e-5 gave 1.72% relative discrepancy.
 The one-day 60 s dense control took 1,440 steps and gave 7.99e-9 at
 ±1e-6. Do not extrapolate these numbers to a fine-grid catchment.
 
+
+
+Run `python -m pytest tests/test_hancock_opening_adjoint.py -s` to
+check all five geometry controls against full public solver perturbations.
+A broad weir, circular barrel, high-invert box and reverse-flow bridge
+gave relative error 1.42e−10 at step 1e−5. The donor depth derivative at
+the box matched the imposed change in inlet elevation under the active
+supply limit.

@@ -196,7 +196,7 @@ def _norm_direction(v: wp.vec2d, dv: wp.vec2d):
 
 
 _FIXED = {"bed", "schedule", "times", "rain_sum", "maximum", "inflow", "outflow", "step_scale",
-          "old", "sill", "records"}
+          "old", "records"}
 
 
 def _active_arguments(fn):
