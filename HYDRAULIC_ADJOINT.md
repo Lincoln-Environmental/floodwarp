@@ -24,6 +24,32 @@ and boundary types are fixed. Use `vjp(weights, fields=..., device=True)` for
 device gradients. `sample(rows)` shares the step workspace for grid JVPs and
 VJPs at recorded times. Use views serially.
 
+## Optional FV1 surface evaporation
+
+For first-order FV1 with `contact_hll` and `velocity_extrapolation`, enable
+`surface_evaporation=True` and call `solver.set_evaporation_rate(rate_m_s=rate)`.
+The standalone finite-supply kernel from the continuous-Hancock development
+branch removes the smaller of available depth and demand times the accepted
+step length. It acts after rain and infiltration, before face fluxes. Both
+momentum components decrease in proportion to the remaining depth. The
+default stays disabled and allocates no evaporation fields.
+
+Use `evaporation` as the differentiable rate field in m/s. The cumulative
+realised loss `evaporation_sum` in metres is a separate observation and
+initial-state control. Its passive ledger needs only an initial checkpoint.
+The optional FV1 `align_step_clock=True` mode uses representable clock
+increments for sources and fluxes without rounding above the CFL limit.
+As with the rest of the sweep, derivatives condition on that accepted clock
+and on the executed supply branch. Transport receipts with a separate
+evaporation ledger and compensated-water arithmetic are unsupported.
+
+Run `python -m pytest -q tests/test_full_swe_evaporation.py` to check
+finite supply, reservoir balances, momentum, disabled defaults, disk and
+device rollback, and the elapsed time of a 10-second run starting on day
+33. Dense and sparse CPU tests gave relative directional errors below
+1.12e-10 against public forward perturbations, including a drying cell and
+two observation times. CUDA tests were skipped on the CPU host.
+
 ## Discretisation and storage
 
 The solver remains the sole forward model. The derivative module specialises

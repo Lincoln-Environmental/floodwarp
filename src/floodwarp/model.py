@@ -183,7 +183,7 @@ def diagnostics(*, model):
     storage = float(np.sum(solver.get_water_depth()[model.terrain.active])*model.terrain.dx*model.terrain.dy)
     residual = (solver.initial_volume + ledger['rain'] + ledger.get('other_sources', 0.) +
         ledger.get('additional_sources', 0.) + ledger['boundary_inflow'] -
-        ledger['infiltration'] - ledger['boundary_outflow'] - storage)
+        ledger['infiltration'] - ledger.get('evaporation', 0.) - ledger['boundary_outflow'] - storage)
     result = dict(time_s=model_time(model=model), storage_m3=storage, residual_m3=residual,
                   numerical=solver.numerical_configuration(), **ledger)
     if isinstance(solver, FullSWESolver):

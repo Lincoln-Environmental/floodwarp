@@ -30,7 +30,8 @@ class FullSWESolver(NativeTransportAPI):
                  flux_scheme=DEFAULT_FULL_SWE_FLUX, execution_mode='sparse', tile_size=8,
                  dense_fraction=.65, structures=(), bed_reconstruction="constant",
                  cfl_depth_bound=None, cfl_trace_revision=None,
-                 thin_film_flux_revision=THIN_FILM_FLUX_REVISION):
+                 thin_film_flux_revision=THIN_FILM_FLUX_REVISION, surface_evaporation=False,
+                 align_step_clock=False):
         """Prescribed stages use an explicitly selected ghost momentum closure.
 
         Finite-velocity extrapolation is the default. Historical discharge
@@ -67,6 +68,10 @@ class FullSWESolver(NativeTransportAPI):
             checkpoint. New trace envelopes include the dry-side fan (2).
         :param thin_film_flux_revision: Assert the recorded surface flux
             revision when reconstructing a solver from its configuration.
+        :param surface_evaporation: Offer finite-supply evaporation after
+            infiltration and before FV1 flux assembly. Disabled by default.
+        :param align_step_clock: Use representable clock increments for
+            source and hydraulic updates. Opt in for long FV1 runs.
         """
         require_thin_film_flux_revision(recorded=thin_film_flux_revision, expected=THIN_FILM_FLUX_REVISION)
         modes = ('discharge_extrapolation','velocity_extrapolation','characteristic')
@@ -77,6 +82,19 @@ class FullSWESolver(NativeTransportAPI):
         flux_schemes = ('legacy_hll','contact_hll','star_hll','star_contact_hll','roe','hllc','low_froude_hll')
         if flux_scheme not in flux_schemes:
             raise ValueError('flux_scheme must be one of '+', '.join(flux_schemes))
+        if not isinstance(surface_evaporation, bool):
+            raise ValueError("surface_evaporation must be an explicit boolean")
+        if surface_evaporation and (type(self) is not FullSWESolver or flux_scheme != "contact_hll"
+                                    or stage_boundary_momentum != "velocity_extrapolation"):
+            raise ValueError("Surface evaporation currently qualifies FV1 contact_hll with velocity_extrapolation only")
+        self.surface_evaporation = surface_evaporation
+        if not isinstance(align_step_clock, bool) or (align_step_clock and type(self) is not FullSWESolver):
+            raise ValueError("align_step_clock must be a boolean and requires FV1")
+        self.align_step_clock = align_step_clock
+        if self.align_step_clock:
+            from floodwarp.fv1_evaporation import align_source_clock
+
+            self._clock_kernel = align_source_clock
         self.flux_scheme = flux_scheme
         self._flux_mode = -1 if flux_scheme == "low_froude_hll" else flux_schemes.index(flux_scheme)
         if bed_reconstruction not in ("constant", "limited_linear"):
@@ -122,6 +140,12 @@ class FullSWESolver(NativeTransportAPI):
         self._allocate(name="manning", values=self._field(values=manning_n))
         for name in ("maximum", "soil", "rain_sum", "inflow", "outflow", "rain", "infil", "f0", "conductivity"):
             self._allocate(name=name, values=np.zeros(shape))
+        if self.surface_evaporation:
+            from floodwarp.fv1_evaporation import evaporate
+
+            self._evaporation_kernel = evaporate
+            for name in ("evaporation", "evaporation_sum"):
+                self._allocate(name=name, values=np.zeros(shape))
         for name in ("fd", "multiplier", "theta"):
             self._allocate(name=name, values=np.ones(shape))
         self.q = wp.zeros(self.nx * self.ny, dtype=wp.vec3d, device=self.device)
@@ -185,6 +209,17 @@ class FullSWESolver(NativeTransportAPI):
 
     def set_uniform_rainfall_rate(self, *, rainfall_rate):
         self.set_rainfall_hyetograph(times_s=np.array([0., 1.e100]), rates_m_s=np.full(2, rainfall_rate))
+
+    def set_evaporation_rate(self, *, rate_m_s):
+        """Offer nonnegative surface demand; actual removal is supply limited."""
+        if not self.surface_evaporation:
+            raise ValueError('construct with surface_evaporation=True before staging evaporation')
+        self._assign(name='evaporation', values=self._field(values=rate_m_s))
+
+    def cumulative_evaporation_m(self):
+        if not self.surface_evaporation:
+            return np.zeros(self._shape)
+        return self._fields['evaporation_sum'].numpy().reshape(self._shape).copy()
 
     def set_rainfall_spatial_multiplier(self, *, multiplier):
         self._assign(name="multiplier", values=self._field(values=multiplier))
@@ -301,6 +336,8 @@ class FullSWESolver(NativeTransportAPI):
                 inputs=[self.q, f['active'], f['rain'], f['multiplier'], f['infil'], f['f0'], f['fd'],
                     f['conductivity'], f['soil'], f['bed'], f['types_x'], f['types_y'], f['stages_x'],
                     f['stages_y'], self.nx, self.ctrl, self.gravity, self.dry_depth], device=self.device)
+        if self.align_step_clock:
+            wp.launch(kernel=self._clock_kernel, dim=1, inputs=[self.ctrl], device=self.device)
         if self._transport_recording:
             wp.launch(kernels.apply_sources_recorded, dim=self.nx * self.ny,
                 inputs=[self.q, f["active"], f["rain"], f["multiplier"], f["infil"], f["f0"],
@@ -320,6 +357,11 @@ class FullSWESolver(NativeTransportAPI):
         else:
             wp.launch(kernels.apply_sources, dim=self.nx * self.ny,
                 inputs=[self.q, f["active"], f["rain"], f["multiplier"], f["infil"], f["f0"], f["fd"], f["conductivity"], f["soil"], f["rain_sum"], self.ctrl], device=self.device)
+
+        if self.surface_evaporation:
+            wp.launch(kernel=self._evaporation_kernel, dim=self.nx*self.ny,
+                      inputs=[self.q, f["active"], f["evaporation"], f["evaporation_sum"], self.ctrl],
+                      device=self.device)
 
     def _enqueue_hydraulics(self):
         if self._sparse_execution is not None:
@@ -508,6 +550,8 @@ class FullSWESolver(NativeTransportAPI):
                     hydraulic_geometry="coarse", row_order="south_to_north")
 
     def _validate_transport_receipts(self):
+        if self.surface_evaporation:
+            raise ValueError("Transport receipts do not yet account for separate surface evaporation")
         configuration = self.numerical_configuration()
         if configuration.get("spatial_discretisation") == "experimental_static_block_fv1":
             raise ValueError("Static-block hydraulics require separate accepted transport links.")
@@ -704,6 +748,9 @@ class FullSWESolver(NativeTransportAPI):
             (("rain", "rain_sum", area), ("infiltration", "soil", area), ("boundary_inflow", "inflow", 1.), ("boundary_outflow", "outflow", 1.))}
         result["storage"] = float(self.get_water_depth().sum() * area)
         result["residual"] = self.initial_volume + result["rain"] + result["boundary_inflow"] - result["infiltration"] - result["boundary_outflow"] - result["storage"]
+        if self.surface_evaporation:
+            result["evaporation"] = float(self.cumulative_evaporation_m().sum()*area)
+            result["residual"] -= result["evaporation"]
         return result
 
     def get_cumulative_face_volumes(self):
@@ -725,6 +772,11 @@ class FullSWESolver(NativeTransportAPI):
             configuration['culverts'] = dict(version='fv1_disjoint_circular_v1', sha256=self._culverts.identity,
                 momentum='proportional_withdrawal_zero_jet_mixing', splitting='after_surface',
                 accepted_maximum='composed_step')
+        if self.align_step_clock:
+            configuration["align_step_clock"] = True
+        if self.surface_evaporation:
+            configuration["surface_evaporation"] = dict(version=1, source_order="rain_infiltration_evaporation",
+                                                         momentum="proportional_withdrawal")
         return configuration
 
     def get_structure_diagnostics(self):
@@ -767,6 +819,9 @@ class FullSWESolver(NativeTransportAPI):
         for name, array in state["arrays"].items():
             if array.shape != self._fields[name].numpy().shape or not np.isfinite(array).all():
                 raise ValueError("Checkpoint shape/nonfinite field: " + name)
+        if self.surface_evaporation and any(np.any(state["arrays"][name] < 0.)
+                                            for name in ("evaporation", "evaporation_sum")):
+            raise ValueError("Invalid checkpoint evaporation demand/loss")
         q = state["arrays"]["q"]
         if np.any(q[:, 0] < 0) or not np.array_equal(state["arrays"]["active"].astype(bool), self._active.ravel()):
             raise ValueError("Invalid checkpoint depths/mask")

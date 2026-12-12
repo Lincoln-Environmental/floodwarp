@@ -260,6 +260,10 @@ class _Step:
         self.controls["rain_rates"] = self.control(s._rain_rates)
         for key in _STATE:
             self.state[key] = f[key] = wp.zeros_like(f[key], requires_grad=True)
+        if s.surface_evaporation:
+            self.controls["evaporation"] = f["evaporation"] = self.control(f["evaporation"])
+            loss = wp.zeros_like(f["evaporation_sum"], requires_grad=True)
+            self.state["evaporation_sum"] = f["evaporation_sum"] = loss
         for key in ("maximum", "rain_sum", "inflow", "outflow"):
             f[key] = wp.zeros_like(f[key])
         for key in ("flux_x", "flux_y", "theta", "pressure_x", "pressure_y"):
@@ -365,6 +369,8 @@ class _Step:
         q, a, soil = f["q"], f["active"], f["soil"]
         self.add(fv1.apply_sources, q.size, [q, a, *[f[key] for key in _RATES], soil,
                                             f["rain_sum"], ctrl], [q, soil])
+        if s.surface_evaporation:
+            self.add(s._evaporation_kernel, q.size, [q, a, f["evaporation"], f["evaporation_sum"], ctrl], [q])
         for axis, name in enumerate(("x", "y")):
             flux = f["flux_" + name]
             self.add(fv1.faces, flux.size, [q, f["bed"], a, f["types_" + name], f["stages_" + name],
@@ -606,6 +612,8 @@ class Observation:
     q gives h, hu or hv by component. flux_x/y gives mass or momentum
     flux per metre. Multiply component zero by face width for discharge.
     volume_x/y is the cumulative signed volume through each face.
+    evaporation_sum is the cumulative accepted loss in metres when
+    surface evaporation is enabled on FV1.
     structure_volume is the signed transfer in the last accepted step,
     indexed in Hancock or FV1 structure input order. structure_discharge is
     the same transfer divided by the exact accepted step duration.
@@ -638,7 +646,7 @@ class _Samples:
         size = 0
         for row in observations:
             key = "structure_volume" if row.field == "structure_discharge" else row.field
-            if key not in (*_STATE, "flux_x", "flux_y", "structure_volume", *extra_fields) or key not in fields:
+            if key not in (*_STATE, "flux_x", "flux_y", "structure_volume", "evaporation_sum", *extra_fields) or key not in fields:
                 raise ValueError(f"Unsupported hydraulic observation {row.field}")
             arr = fields[key]
             width = 3 if arr.dtype == wp.vec3d else 1
@@ -742,6 +750,9 @@ class HydraulicLinearization:
         initial = {k: wp.clone(v) for k, v in evolving.items()}
         for key in ("volume_x", "volume_y"):
             initial[key] = wp.clone(solver._fields[key])
+        if solver.surface_evaporation:
+            # A passive additive ledger, like cumulative face volumes.
+            initial["evaporation_sum"] = wp.clone(solver._fields["evaporation_sum"])
         slots = [initial]
         slot_times = [0]
         # A CFL-limited solve may take more steps. Use a conservative lower
