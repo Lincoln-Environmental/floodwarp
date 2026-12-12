@@ -149,3 +149,59 @@ def test_routed_cuda():
         g = m.vjp(np.ones(187), fields=["green_ampt_ks"])
         results.append(np.concatenate([m.predictions, m.jvp(d), g["green_ampt_ks"].ravel()]))
     np.testing.assert_allclose(*results, atol=1.e-10, rtol=1.e-8)
+
+
+@pytest.mark.parametrize("drained", [False, True])
+def test_shared_donor_links(drained):
+    def run(delta):
+        rng = np.random.default_rng(186)
+        shape = 6, 11
+        bed = rng.uniform(.004, .02, shape)
+        d = dict(water_depth=rng.normal(0., .008, shape), bed_elevation=rng.normal(0., .001, shape),
+                 structure_crest_length=np.array([.1, 0., 0.]),
+                 structure_width=np.array([0., .03, .02]), structure_invert_a=np.array([0., .002, .003]))
+        stage = np.tile(np.linspace(.25, .09, 11), (6, 1))
+        h = stage - bed + rng.normal(0., .002, shape)
+        records = [
+            dict(id="weir", type="weir", weir_type="sharp_crested", discharge_coefficient=.56,
+                 crest_elevation_m=.078, crest_length_m=(200. if drained else .65)+delta*.1,
+                 inlet_row=1, inlet_col=1, outlet_row=1, outlet_col=8),
+            dict(id="pipe", type="culvert", shape="circular", diameter_m=.38+delta*.03,
+                 inlet_invert_m=.02+delta*.002, outlet_invert_m=.01, length_m=1., manning_n=.03,
+                 inlet_row=1, inlet_col=1, outlet_row=3, outlet_col=9),
+            dict(id="bridge", type="bridge", opening_width_m=.78+delta*.02, opening_height_m=.2,
+                 opening_invert_m=.09+delta*.003, inlet_row=3, inlet_col=8, outlet_row=4, outlet_col=2,
+                 length_m=1., manning_n=.03),
+        ]
+        s = LocalInertialSolver(*shape, 1., .85, bed+delta*d["bed_elevation"],
+                                np.full(shape, .03), np.ones(shape, int), device="cpu",
+                                maximum_dt=.022, structures=records)
+        s.set_water_depth(h+delta*d["water_depth"])
+        return s, d
+
+    end = .021 if drained else .123
+    rows = [Observation(end, np.arange(66)), Observation(end, np.arange(3), "structure_volume"),
+            Observation(end, np.arange(3), "structure_requested_discharge")]
+    s, d = run(0.)
+    with pytest.raises(ValueError, match="host stepping"):
+        LocalInertialLinearization(s, rows, device_loop=True)
+    model = LocalInertialLinearization(s, rows, checkpoint_budget=2)
+    assert bool(s.get_structure_diagnostics()[0]["limiter_activations"]) == drained
+    np.testing.assert_array_equal(model.replay(), model.predictions)
+    tangent = model.jvp(d)
+    w = np.sin(np.arange(tangent.size))
+    reverse = model.vjp(w, fields=d)
+    dual = sum(np.vdot(value, reverse[name]) for name, value in d.items())
+    np.testing.assert_allclose(tangent @ w, dual, atol=1.e-11, rtol=1.e-11)
+    for eps in (1.e-4, 2.e-5):
+        runs = []
+        for delta in (eps, -eps):
+            perturbed, _ = run(delta)
+            while perturbed.simulation_time < end:
+                perturbed.step(remaining_time=end-perturbed.simulation_time)
+            runs.append(np.concatenate([perturbed.get_water_depth().ravel(),
+                        perturbed._structure_actual.numpy(), perturbed._structure_q.numpy()]))
+        reference = (runs[0] - runs[1])/(2*eps)
+        error = np.linalg.norm(tangent-reference)/np.linalg.norm(reference)
+        print(drained, eps, error)
+        assert error < 1.e-7

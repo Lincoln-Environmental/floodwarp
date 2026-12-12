@@ -8,9 +8,10 @@ import warp as wp
 
 from . import green_ampt_adjoint as ga
 from . import local_inertial_kernels as k
+from . import structure_kernels as links
 from .config import PRECISION_MODE
 from .hydraulic_adjoint import HydraulicLinearization, Observation as _Observation, _Samples, _frontier
-from .local_inertial_derivatives import Operation, differentiated, exchange, factors, forcing
+from .local_inertial_derivatives import Operation, differentiated, exchange, factors, forcing, physical_openings
 from .local_inertial_solver import LocalInertialSolver
 
 
@@ -35,7 +36,10 @@ def _volumes(solver):
 
 
 def _fields(solver):
-    return {name: getattr(solver, name) for name in (*_STATE, "applied_infil", *_volumes(solver))}
+    fields = {name: getattr(solver, name) for name in (*_STATE, "applied_infil", *_volumes(solver))}
+    if solver.structures:
+        fields.update(structure_volume=solver._structure_actual, structure_requested_discharge=solver._structure_q)
+    return fields
 
 
 class _Rows(_Samples):
@@ -165,12 +169,21 @@ class _RoutingStep:
         control = wp.zeros_like(s.lisflood_step_control)
         totals = wp.zeros_like(s.cumulative_totals)
         self.passive.extend([control, totals])
+        routed = self.f["water_depth"]
+        if s.structures:
+            # The endpoint snapshot reads the depth before link transfers.
+            # Depth receives only additive increments from the last kernel.
+            routed = wp.empty_like(h, requires_grad=False)
+            routed.grad = self.f["water_depth"].grad
+            self.passive.append(routed)
         self.add(k.continuity_update_and_check_kernel, self.shape, [
-            self.f["water_depth"], a, b, s.active_mask, s.dx, s.dy, 1.,
+            routed, a, b, s.active_mask, s.dx, s.dy, 1.,
             s.negative_depth_tolerance, control, 0, bx, by, totals,
             s._mass_rain_sum, s._mass_infil_sum, s._mass_other_sum,
             float(s.dx) * float(s.dy), 0,
         ], overwrite=mid)
+        if s.structures:
+            self.structures(s, routed)
         work = [*self.state.values(), *self.f.values(), *self.temps]
         arrays = [*work, raw_x, raw_y, mid, *self.passive]
         arrays.extend(field.grad for field in (*work, *self.controls.values()))
@@ -179,6 +192,58 @@ class _RoutingStep:
 
     def add(self, kernel, shape, args, *, overwrite=None):
         self.ops.append(Operation(kernel, shape, args, self.device, overwrite=overwrite))
+
+    def structures(self, solver, routed):
+        s = solver
+        area = float(s.dx) * float(s.dy)
+        cells = s._structure_endpoint_cells
+        ia, ib = s._structure_slot_a, s._structure_slot_b
+        n = s._structure_count
+        kind = s._structure_kind
+        order = ("width", "height", "invert_a", "invert_b", "length", "manning",
+                 "entrance", "exit", "crest", "weir_length", "weir_factor", "max_q")
+        mapping = {"exit": "exit_loss", "weir_length": "crest_length", "max_q": "capacity"}
+        params = {}
+        for name in order:
+            field = s._structure_params[name].view(dtype=wp.float64)
+            field.requires_grad = True
+            self.controls["structure_" + mapping.get(name, name)] = field
+            params[name] = field
+        height, second, requested = [wp.empty(n, dtype=wp.float64, requires_grad=True,
+                                                device=self.device) for _ in range(3)]
+        stage, available, total = [wp.empty(cells.size, dtype=wp.float64, requires_grad=True,
+                                            device=self.device) for _ in range(3)]
+        self.temps.extend((height, second, requested, stage, available, total))
+        self.add(physical_openings, n, [kind, params["width"], params["height"],
+                                      params["invert_a"], params["invert_b"], height, second])
+        params.update(height=height, invert_b=second)
+        self.add(links.snapshot_structure_endpoints, cells.size, [
+            routed, self.controls["bed_elevation"], s.active_mask, s._structure_stage_placeholder,
+            cells, stage, available, total, s.nx, area, 0,
+        ])
+        # The maximum head, cumulative gross ledgers and limiter count do
+        # not feed any hydraulic operation. Keep replay writes private.
+        head, pos, neg, net, peak = [wp.zeros(n, dtype=wp.float64, device=self.device) for _ in range(5)]
+        count = wp.zeros(n, dtype=wp.int32, device=self.device)
+        self.passive.extend((head, pos, neg, net, peak, count))
+        q = self.f["structure_requested_discharge"]
+        self.add(links.calculate_structure_requests, n, [
+            stage, available, cells, ia, ib, kind, s._structure_one_way, *[params[key] for key in order],
+            1., total, requested, q, head,
+        ])
+        transferred = wp.empty_like(routed, requires_grad=False)
+        transferred.grad = routed.grad
+        errors = wp.zeros_like(s.error_flag)
+        self.passive.extend((transferred, errors))
+        self.add(links.apply_structure_requests, n, [
+            transferred, cells, ia, ib, available, total, requested, pos, neg, net, peak, q,
+            count, self.f["structure_volume"], s.nx, area,
+        ], overwrite=routed)
+        # The accepted solver clamps roundoff-negative storage after
+        # applying links. Retain the pre-clamp value for reverse mode.
+        self.add(k.check_negative_depth_kernel, self.shape, [
+            self.f["water_depth"], s.active_mask, s.negative_depth_tolerance, errors,
+        ], overwrite=transferred)
 
     def series(self, v, key, control, times, values, base, types, axis, end=None):
         # Freeze interpolation intervals from the accepted times. Stage uses
@@ -296,9 +361,9 @@ class LocalInertialLinearization(HydraulicLinearization):
     def __init__(self, solver, observations, *, checkpoint_budget=8, check_output=None,
                  device_loop=False, rainfall_hyetograph=None, stage_series_qx=None, stage_series_qy=None):
         if (type(solver) is not LocalInertialSolver or PRECISION_MODE != "fp64"
-                or solver.hydraulic_geometry_mode != "coarse" or solver.structures
+                or solver.hydraulic_geometry_mode != "coarse"
                 or solver._source_subgrid_infiltration_enabled):
-            raise ValueError("Local-inertial derivatives require coarse FP64 without structures")
+            raise ValueError("Local-inertial derivatives require coarse FP64")
         if type(checkpoint_budget) is not int or checkpoint_budget < 1:
             raise ValueError("checkpoint_budget must be a positive integer")
         if not wp.config.enable_backward:
@@ -306,6 +371,8 @@ class LocalInertialLinearization(HydraulicLinearization):
         self.samples = _Rows(_fields(solver), observations)
         device_loop = device_loop or any(v is not None for v in
                                          (rainfall_hyetograph, stage_series_qx, stage_series_qy))
+        if solver.structures and device_loop:
+            raise ValueError("Local-inertial structures require host stepping without series forcing")
         deferred = solver._deferred_mass_accounting or (device_loop and solver.use_reduced_mass_accounting)
         if deferred and any(row[0] == "applied_infil"
                 for rows in self.samples.rows.values() for row in rows):
@@ -378,6 +445,12 @@ class LocalInertialLinearization(HydraulicLinearization):
         view._bind()
         view.predictions = None
         return view
+
+    def _reset(self):
+        super()._reset()
+        for key, field in self.step.controls.items():
+            if key.startswith("structure_"):
+                field.grad.zero_()
 
     def jvp(self, direction):
         self._reset()

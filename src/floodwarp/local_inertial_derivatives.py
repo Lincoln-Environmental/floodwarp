@@ -12,9 +12,10 @@ import inspect
 import warp as wp
 
 from . import local_inertial_kernels as li
+from . import structure_kernels as links
 from .local_inertial_kernels import _apply_source_state, _outflow_limiter_alphas
 from .hydraulic_kernels import (
-    _Direction, _ZERO, _root, _source, tangent_arguments,
+    _Direction, _ZERO, _arc_direction, _bounded_acos, _root, _source, tangent_arguments,
 )
 
 
@@ -124,7 +125,55 @@ def exchange(
     uptake[j, i] = sink
 
 
+@wp.kernel
+def physical_openings(
+    kind: wp.array(dtype=wp.int32),
+    width: wp.array(dtype=wp.float64), height: wp.array(dtype=wp.float64),
+    invert_a: wp.array(dtype=wp.float64), invert_b: wp.array(dtype=wp.float64),
+    effective_height: wp.array(dtype=wp.float64), effective_b: wp.array(dtype=wp.float64),
+):
+    idx = wp.tid()
+    # The solver stores circular diameter twice, and uses one bridge
+    # opening elevation at both ends. Differentiate one surveyed value.
+    effective_height[idx] = width[idx] if kind[idx] == 0 else height[idx]
+    effective_b[idx] = invert_a[idx] if kind[idx] == 4 else invert_b[idx]
+
+
+@lru_cache(maxsize=None)
+def _arguments(fn):
+    if fn is links.snapshot_structure_endpoints:
+        # This kernel names its adjustable elevation argument "bed".
+        # Full SWE holds bed fixed, the local-inertial path does not.
+        return (0, 1, 5, 6, 7)
+    if fn is links.calculate_structure_requests:
+        return (0, 1, *range(7, 19), 20, 21, 22)
+    if fn is links.apply_structure_requests:
+        return (0, 4, 5, 6, 11, 13)
+    return tangent_arguments(fn)
+
+
 class _Fields(_Direction):
+    def __init__(self, node, scope, fn):
+        super().__init__(node, scope, fn)
+        self.indices = _arguments(fn)
+
+    def block(self, statements):
+        # Structure requests and donor/receiver depth updates are the only
+        # active atomic sums. Diagnostic ledger atomics remain passive.
+        result = []
+        for stmt in statements:
+            if (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)
+                    and ast.unparse(stmt.value.func) == "wp.atomic_add"):
+                args = stmt.value.args
+                target = ast.unparse(args[0])
+                if target in {"donor_requested", "depth"}:
+                    indices = ", ".join(ast.unparse(index) for index in args[1:-1])
+                    value = self.diff(args[-1])
+                    result.extend(ast.parse(f"wp.atomic_add(d_{target}, {indices}, {value})").body)
+                    continue
+            result.extend(super().block([stmt]))
+        return result
+
     def diff(self, expr):
         if isinstance(expr, ast.Tuple):
             return "(" + ", ".join(self.diff(v) or _ZERO for v in expr.elts) + ")"
@@ -163,6 +212,8 @@ class _Freeze(ast.NodeTransformer):
             return ast.parse(_ZERO, mode="eval").body
         if ref in ("BED_FLOAT", "STAGE_FLOAT"):
             node.func = ast.Name("WP_FLOAT", ast.Load())
+        if ref == "wp.acos":
+            node.func = ast.Name("_bounded_acos", ast.Load())
         if ref == "wp.sqrt":
             node.func = ast.Name("_root", ast.Load())
         return self.generic_visit(node)
@@ -172,7 +223,7 @@ class _Freeze(ast.NodeTransformer):
 def differentiated(fn, mode):
     node = _Freeze().visit(_source(fn))
     scope = dict(fn.func.__globals__)
-    scope["_root"] = _root
+    scope.update(_root=_root, _bounded_acos=_bounded_acos, _arc_direction=_arc_direction)
     for call in ast.walk(node):
         if not isinstance(call, ast.Call):
             continue
@@ -220,7 +271,7 @@ class Operation:
             options["adjoint"] = True
             options["adj_inputs"] = [a.grad if isinstance(a, wp.array) else None for a in inputs]
         elif mode == "tangent":
-            inputs.extend(self.args[i].grad for i in tangent_arguments(self.kernel))
+            inputs.extend(self.args[i].grad for i in _arguments(self.kernel))
         self.commands[mode] = wp.launch(kernel, dim=self.shape, device=self.device,
                                         inputs=inputs, record_cmd=True, **options)
 

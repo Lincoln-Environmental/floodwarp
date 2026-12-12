@@ -36,6 +36,26 @@ solver's multiplier. Prescribed stages use midpoint interpolation, retaining
 the solver's separate FREE-face values. The recording run synchronises
 once per accepted step for exact schedule capture.
 
+## Host-step hydraulic links
+
+Use `device_loop=False` and fixed forcing arrays for a solver with native
+structures. The production local-inertial device loop does not implement
+these transfers. Signed `structure_volume` is the accepted transfer in
+the last step, after sharing available storage among all outgoing links.
+`structure_requested_discharge` is the signed pre-limit rate reported by
+the solver. Link observations and controls use input order.
+
+Prefix each continuous control with `structure_`. Use `width` for a
+circular diameter and `invert_a` for a bridge's shared opening level.
+Other applicable fields are `height`, `invert_b`, `length`, `manning`,
+`entrance`, `exit_loss`, `crest`, `crest_length`, `weir_factor` and
+`capacity`. The weir factor includes the gravity-dependent multiplier.
+Use zero directions for inapplicable record fields. Endpoint indices,
+opening type and one-way constraints are fixed. Under a binding donor
+limit the available volume and all outgoing requests affect the transfer.
+The reverse sweep preserves the routed depth and pre-clamp depth for the
+same roundoff correction as the accepted solver.
+
 ## Discrete derivative
 
 Replay reuses the installed momentum functions, outflow factors, staggered
@@ -59,16 +79,18 @@ Products condition on accepted time steps, interpolation segments, masks
 and active branches. Time-step selection, controller state and topology are
 fixed. Check both sides of near ties in face elevation, flow sign, free
 outflow and storage availability. No physical acceptance check is relaxed.
-This path excludes subgrid geometry, local time stepping, local-inertial
-structures, non-FP64 arithmetic and custom closures. CUDA is unverified.
+This path excludes subgrid geometry, local time stepping,
+non-FP64 arithmetic and custom closures. CUDA is unverified.
 
 ## Verification
 
 Run `python -m pytest -q tests/test_local_inertial_adjoint.py tests/test_green_ampt_adjoint.py`
 and `python benchmarks/local_inertial_adjoint.py`. Warp 1.17 CPU passed
-11 tests, with two CUDA skips. Cases include a masked domain, strongly
+13 tests, with two CUDA skips. Cases include a masked domain, strongly
 draining faces, stage boundaries, multi-interval volume observations and
-four infiltration laws. Replay was exact. Repeated reverse sweeps remained
+four infiltration laws. A pipe and weir sharing a donor plus a reverse-flow
+bridge gave 1.14e-10 maximum relative directional error across two perturbations
+and limited/unlimited cases. Replay was exact. Repeated reverse sweeps remained
 identical after a shorter view refreshed shared checkpoints.
 
 A variable rain and boundary-stage case took 35 steps with the default
