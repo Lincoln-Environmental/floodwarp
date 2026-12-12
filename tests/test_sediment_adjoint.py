@@ -1,12 +1,13 @@
 """Full accepted mass and diagnostic tests across smooth finite-bed regimes."""
 import numpy as np
+import pytest
 
 from floodwarp.sediment import SedimentTransportSolver
 from floodwarp.transport import FlowInterval, StructuredGrid3D
-from floodwarp._transport_core.sediment.adjoint import SedimentStep
+from floodwarp.transport_adjoint import SedimentStep
 
 
-def system(eps=0.0):
+def system(method, eps=0.0):
     grid = StructuredGrid3D(6, 1, 1)
     shape = grid.shape
     dt = 0.08
@@ -25,7 +26,8 @@ def system(eps=0.0):
     )
     velocity = np.array([0.2, 0.0, 0.3, 0.2, 0.00001, 0.4]) + eps * directions["settling_volume_rate"]
     solver = SedimentTransportSolver(
-        grid, backend="warp", settling_velocity=velocity,
+        grid, backend="warp", settling_velocity=velocity, method=method, advection="upwind",
+        linear_relative_tolerance=1e-13, linear_absolute_tolerance=1e-14,
         erosion_coefficient=0.7 + eps * directions["erosion_coefficient"],
         critical_shear_stress=1.0 + eps * directions["critical_shear_stress"],
     )
@@ -44,8 +46,9 @@ def system(eps=0.0):
     return op, directions
 
 
-def test_exchange_and_transport():
-    op, directions = system()
+@pytest.mark.parametrize("method", ["ssprk2", "backward_euler"])
+def test_exchange_and_transport(method):
+    op, directions = system(method)
     assert np.count_nonzero(op.values["bed_mass"].numpy() == 0.0) == 2
     rng = np.random.default_rng(12)
     weights = {k: rng.normal(size=v.shape) for k, v in op.outputs.items()}
@@ -58,7 +61,7 @@ def test_exchange_and_transport():
     names = {"mass": "solute_mass", "bed_mass": "bed_mass", "concentration": "concentration",
              "erosion": "eroded_mass", "deposition": "deposited_mass"}
     for h in (1e-5, 1e-6):
-        plus, minus = system(h), system(-h)
+        plus, minus = system(method, h), system(method, -h)
         for key, field in names.items():
             reference = (plus[field] - minus[field]).ravel() / (2 * h)
             np.testing.assert_allclose(tangent[key].numpy(), reference, atol=2e-9, rtol=5e-7)

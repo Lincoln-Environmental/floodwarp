@@ -11,7 +11,7 @@ import warp as wp
 from ._transport_core.sediment.adjoint import SedimentStep
 from ._transport_core.sediment.native import floodwarp_sediment_interval
 from ._transport_core.sediment.solver import SedimentTransportSolver
-from ._transport_core.transport.adjoint import TransportStep
+from ._transport_core.transport.adjoint import NativeProducts, TransportStep
 from ._transport_core.transport.native_floodwarp import (
     _resident_transport, _validate_native_geometry, floodwarp_receipt_interval,
 )
@@ -110,8 +110,8 @@ def _add(a: wp.array(dtype=Any), b: wp.array(dtype=Any)):
     a[i] = a[i] + b[i]
 
 
-class FV1TransportStep:
-    """Linearise one native FV1 water receipt and its one SSPRK2 consumer.
+class FV1TransportStep(NativeProducts):
+    """Linearise one native FV1 water receipt and its one transport consumer.
 
     Accepted clocks and receipt branches are fixed. Use a dedicated pair of
     solvers with matching initial water. Construction restores native water
@@ -203,7 +203,7 @@ class FV1TransportStep:
             ["mass", "water", "candidate_water", "start_source", "end_source",
              "start_extraction", "end_extraction", "bed_shear"],
         )
-        self._register(_face_receipt, self.transport.inputs["start_water_flow"].size,
+        self._register(_face_receipt, self.transport.inputs["end_water_flow"].size,
                        [wp.float64(self.duration)], [y["volume_x"], y["volume_y"]],
                        ["start_water_flow", "end_water_flow"])
 
@@ -222,7 +222,7 @@ class FV1TransportStep:
     def jvp(self, directions):
         """Map entering native field directions to transported endpoint fields."""
         self._reset()
-        self.transport._assign(self.inputs, directions)
+        self._assign(self.inputs, directions)
         for key, value in {**self.step.controls, **self.step.state}.items():
             if key in self.inputs:
                 wp.copy(value.grad, self.inputs[key])

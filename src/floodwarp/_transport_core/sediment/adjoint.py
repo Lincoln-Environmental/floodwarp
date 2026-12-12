@@ -3,10 +3,8 @@
 
 from __future__ import annotations
 
-import numpy as np
-
 from ..transport.adjoint import TransportStep
-from ..transport.warp_transient import _mass_blend
+from ..transport.warp_transient import _implicit_inventory, _mass_blend
 from .warp_backend import (
     WarpSedimentBackend, _exchange, _expm1, _log1p, wp,
 )
@@ -110,7 +108,7 @@ def _sum(a: wp.array(dtype=wp.float64), b: wp.array(dtype=wp.float64),
 
 
 class SedimentStep(TransportStep):
-    """Differentiate both simultaneous settling/erosion half-steps and SSPRK2.
+    """Differentiate the settling/erosion half-steps and interposed transport.
 
     The settling control is velocity times near-bed factor times horizontal
     area. Bed inventory is cell mass. Erosion uses the prescribed shear law,
@@ -159,8 +157,16 @@ class SedimentStep(TransportStep):
 
     def _after(self, b, mass, water, dm, dw):
         before = wp.empty_like(mass)
-        wp.launch(_mass_blend, dim=self.n, device=self.device,
-                  inputs=[mass, b.stage_two_mass], outputs=[before])
+        if self.method == "backward_euler":
+            # The exchange kernel overwrote candidate mass. Reapply only
+            # the production inventory extraction, with the solved auxiliary.
+            wp.launch(_implicit_inventory, dim=self.n, device=self.device,
+                      inputs=[b._krylov.solution, mass, water, b.active, b.retained_rows,
+                              b.cell_faces, b.source, b.extraction, b.flux, b.timestep],
+                      outputs=[before])
+        else:
+            wp.launch(_mass_blend, dim=self.n, device=self.device,
+                      inputs=[mass, b.stage_two_mass], outputs=[before])
         ds, db, eroded, deposited = self._op(
             _exchange_direction, self.n,
             [before, wp.clone(b.intermediate_bed), water,
