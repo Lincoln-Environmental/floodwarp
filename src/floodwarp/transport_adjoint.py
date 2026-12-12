@@ -27,10 +27,12 @@ __all__ = ["Observation", "TransportStep", "SedimentStep", "FV1TransportStep", "
            "SurfaceTransportStep", "SurfaceTransportTrajectory"]
 
 
-def _capture(h):
-    state = h.capture_device_state()
+def _capture(h, *, slot=None):
+    state = h.capture_device_state(slot=slot)
     if type(h) is HancockSolver and h._tiles is not None:
-        state["tile_previous"] = wp.clone(h._tiles.previous)
+        if "tile_previous" not in state:
+            state["tile_previous"] = wp.empty_like(h._tiles.previous)
+        wp.copy(state["tile_previous"], h._tiles.previous)
     return state
 
 
@@ -167,10 +169,11 @@ class SurfaceTransportStep(NativeProducts):
     def __init__(self, hydraulics, tracer, *, remaining_time, injection_concentration=0.0,
                  mass_loading_rate=0.0, infiltration_transmission=None, water_density=1000.0,
                  mass_input=False, dispersion=0.0, inflow_concentrations=None,
-                 _subcycling=None, _stage_series=None, _retries=0):
+                 _subcycling=None, _stage_series=None, _retries=0,
+                 _hydraulic_step=None, _index=0, _geometry=None):
         h = hydraulics
         _supported(h)
-        _validate_native_geometry(h, tracer)
+        _validate_native_geometry(h, tracer, geometry=_geometry)
         _resident_transport([tracer], True, h.device)
         self.sediment = isinstance(tracer, SedimentTransportSolver)
         if not self.sediment and infiltration_transmission is not None:
@@ -180,7 +183,10 @@ class SurfaceTransportStep(NativeProducts):
             transmission = 0.0 if infiltration_transmission is None else infiltration_transmission
         self.device = h.device
         self.n = h.q.size
-        saved = _capture(h)
+        self.index = _index
+        # A trajectory consumes each local product before preparing the next
+        # receipt. Standalone steps retain independent copies of their states.
+        saved = _capture(h, slot="transport_adjoint" if _hydraulic_step is not None else None)
         try:
             cap = min(remaining_time, h.maximum_dt)
             for attempt in range(_retries + 1):
@@ -223,7 +229,9 @@ class SurfaceTransportStep(NativeProducts):
                     self.transport, prepared, prepared.problem_at(prepared.start_time, role="start"),
                     prepared.problem_at(prepared.end_time, role="end"),
                 )
-            self.step = _Step(h, np.asarray([[receipt.start_time, self.duration]]))
+            self.step = _hydraulic_step
+            if self.step is None:
+                self.step = _Step(h, np.asarray([[receipt.start_time, self.duration]]))
             self.start = {key: saved["arrays"][key] for key in self.step.state}
             self.previous = saved.get("tile_previous")
             knot = int(np.searchsorted(h._times, receipt.start_time, side="right")) - 1
@@ -237,7 +245,7 @@ class SurfaceTransportStep(NativeProducts):
             else:
                 knot = -1
             self.fixed = [
-                self.start["q"], wp.clone(h.q), h._fields["manning"], h._fields["multiplier"],
+                self.start["q"], receipt.q_end, h._fields["manning"], h._fields["multiplier"],
                 h._fields["active"], wp.clone(tracer.backend.accepted), packet.injection_volume,
                 packet.injection_concentration, receipt.extraction_depth, wp.float64(h.dx * h.dy),
                 wp.float64(self.duration),
@@ -323,7 +331,7 @@ class SurfaceTransportStep(NativeProducts):
         for op in self.step.launches:
             if op.kernel not in _PASSIVE:
                 op.derivative("tangent")
-        self.step.advance(0, "tangent")
+        self.step.advance(self.index, "tangent")
         for key, value in self.step.state.items():
             wp.copy(self.end[key], value.grad)
         for kernel, n, fixed, inputs, outputs in self._ops:
@@ -348,7 +356,7 @@ class SurfaceTransportStep(NativeProducts):
             wp.launch(kernel, dim=n, device=self.device, inputs=fixed + inputs, outputs=outputs,
                       adjoint=True, adj_inputs=[None] * len(fixed) + [v.grad for v in inputs],
                       adj_outputs=[v.grad for v in outputs])
-        self.step.advance(0, "reverse")
+        self.step.advance(self.index, "reverse")
         for key, value in self.step.state.items():
             wp.copy(value.grad, self.end[key].grad)
             if key in hydraulic_weights:
@@ -382,8 +390,8 @@ class SurfaceTransportTrajectory(NativeProducts):
 
     The initial transport variable is cell mass, which also propagates retained
     inventory through dry events. Subcycling uses accepted tracer clocks
-    and the same checkpoint budget for transient tracer-only states. Use a dedicated pair of solvers throughout the
-    lifetime of this object. Their entry states are restored after each call.
+    and the same checkpoint budget for transient tracer-only states.
+    Use a dedicated pair of solvers throughout the lifetime of this object. Their entry states are restored after each call.
     If provided, check_output(time) runs with both solvers at each accepted
     output time before restoration. Replay and products do not invoke it.
     """
@@ -397,7 +405,8 @@ class SurfaceTransportTrajectory(NativeProducts):
         if not np.isfinite(end_time) or end_time <= hydraulics.time:
             raise ValueError("End time must be finite and later than the entry time")
         _supported(hydraulics)
-        _validate_native_geometry(hydraulics, tracer)
+        self.geometry = hydraulics.transport_geometry()
+        _validate_native_geometry(hydraulics, tracer, geometry=self.geometry)
         _resident_transport([tracer], True, hydraulics.device)
         if tracer.backend.dtype != np.dtype(np.float64) or not wp.config.enable_backward:
             raise NotImplementedError("Trajectory requires FP64 transport and Warp reverse kernels")
@@ -447,11 +456,13 @@ class SurfaceTransportTrajectory(NativeProducts):
         self.subcycles = {}
         self.retries = {}
         schedule = []
+        starts = []
         try:
             for time in times:
                 while self.h.time < time:
                     if 0 < len(schedule) < self.budget:
                         self._save(len(schedule), len(schedule))
+                    starts.append(self.h.time)
                     remaining = time - self.h.time
                     for nodes, _ in self.series.values():
                         next_knot = nodes[np.searchsorted(nodes, self.h.time, side="right")]
@@ -477,7 +488,12 @@ class SurfaceTransportTrajectory(NativeProducts):
                 self.predictions = self.samples.data.numpy().copy() + self.samples.offset
         finally:
             self._restore(0)
+        # Bind one native hydraulic launch sequence to the complete accepted
+        # clock. It owns reusable scratch, adjoints and optional CUDA graphs.
+        self.hydraulic_step = _Step(self.h, np.column_stack((starts, self.schedule[:, 1])))
         self.diagnostics.update(steps=len(schedule), checkpoints=len(self.slots),
+                                hydraulic_workspace_bytes=self.hydraulic_step.storage,
+                                hydraulic_schedule_bytes=self.hydraulic_step.schedule.capacity,
                                 method=self.h.numerical_configuration()["solver_method"],
                                 reversal_retries=sum(self.retries.values()),
                                 transport_steps=len(schedule) + sum(len(t)-2 for t in self.subcycles.values()),
@@ -588,6 +604,7 @@ class SurfaceTransportTrajectory(NativeProducts):
         self._forcing()
         step = SurfaceTransportStep(self.h, self.tracer, remaining_time=remaining, _subcycling=subcycling,
                                     _stage_series=self.series, _retries=self.retries.get(index, 0),
+                                    _hydraulic_step=self.hydraulic_step, _index=index, _geometry=self.geometry,
                                     mass_input=True, **self.options)
         if step.duration != dt:
             raise ArithmeticError(f"Linearisation changed timestep {index}")

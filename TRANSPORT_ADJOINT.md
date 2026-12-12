@@ -141,7 +141,11 @@ solute and sediment runs at two perturbation sizes.
 The trajectory stores the accepted duration and remaining-time cap for each
 step, plus at most the specified number of joint water/transport checkpoint
 pairs. A binomial schedule restores entry states and verifies recomputed
-durations. The per-step linearisation holds one trial at a time. `replay()`
+durations. One native hydraulic step workspace serves the full clock, including
+serial observation views. The trajectory also reuses a dedicated native
+rollback slot. `hydraulic_schedule_bytes` and `hydraulic_workspace_bytes`
+report the resident device schedule and the step's work arrays separately.
+The tracer linearisation holds one trial at a time. `replay()`
 repeats the native transactions. `prefix_replays` counts additional public
 transactions during reverse propagation, separate from one linearisation
 per accepted step. `checkpoint_device_bytes` covers owned checkpoint arrays,
@@ -229,6 +233,33 @@ includes linearisation, forward, weighted residual and reverse application.
 The eight-step reverse pass used three checkpoints (508,344 bytes), 128
 schedule bytes and 11 extra prefix transactions. Peak process RSS was
 248,516 KiB on Linux, including the runtime and independent forward
-comparisons. Rebuilding one local linearisation per step still incurs
-allocation overhead. These short CPU runs establish correctness and
+comparisons. These FV1 timings predate hydraulic workspace reuse.
+Preparing a local transport linearisation still incurs allocation overhead. These short CPU runs establish correctness and
 illustrate costs. They do not establish long-horizon or GPU throughput.
+
+
+### Hydraulic workspace reuse and tracer subcycling
+
+The following CPU commands use the same wet slope, horizontal dispersion
+0.002 m²/s, 512 cells, 1,024 adjustable values and three paired checkpoints.
+
+```sh
+python benchmarks/transport_adjoint.py --hydraulics hancock --mode hybrid --sediment --nx 32 --ny 16 --repeats 2 --end-time .15 --checkpoint-budget 3 --dispersion .002
+python benchmarks/transport_adjoint.py --hydraulics fv2 --mode dynamic --nx 32 --ny 16 --repeats 3 --end-time .075 --checkpoint-budget 3 --dispersion .002 --tracer-dt .007
+```
+
+| Case | Water / tracer steps | Prepared forward (ms) | JVP (ms) | VJP (ms) | Full gradient (ms) | Directional error |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hybrid Hancock sediment, before reuse | 8 / 8 | 84.7 | 243.4 | 367.1 | 416.6 | 8.10e-9 |
+| Hybrid Hancock sediment, reused | 8 / 8 | 83.9 | 254.6 | 323.1 | 442.8 | 8.10e-9 |
+| Dynamic FV2 solute, reused | 4 / 12 | 91.2 | 250.5 | 280.9 | 362.7 | 5.97e-9 |
+
+The hybrid case previously built eight hydraulic workspaces per product.
+It now shares one 488,224-byte workspace across products. These short runs
+show a lower median VJP time and a higher total gradient time. They provide
+no evidence of an overall speedup. The reverse pass replayed 11 extra
+paired steps and retained 508,560 checkpoint bytes. Linux process peak RSS
+was 255,084 KiB. The FV2 reverse pass replayed one extra paired step and
+11 transport steps in total, including the three in that paired step.
+It used 447,000 paired checkpoint bytes and up to 36,864 additional tracer
+checkpoint bytes. Peak RSS was 306,844 KiB.

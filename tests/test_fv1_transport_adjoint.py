@@ -324,11 +324,20 @@ def test_forced_open_channel(method, mode, sediment):
 
     op, fields = model(0.)
     np.testing.assert_array_equal(op.replay()["concentration"].numpy(), op.values["concentration"].numpy())
-    tangent = op.jvp(fields)["concentration"].numpy()
+    work = op.hydraulic_step
+    tangent = op.jvp(fields)["concentration"].numpy().copy()
     w = np.cos(np.arange(tangent.size))
     grad = op.vjp({"concentration": w})
     np.testing.assert_allclose(tangent @ w, sum(np.sum(grad[k].numpy()*v) for k, v in fields.items()),
                                atol=3.e-11, rtol=3.e-11)
+    # The native kernels and their scratch are reused across directions,
+    # across timesteps, and across tangent and adjoint products.
+    assert op.hydraulic_step is work
+    np.testing.assert_array_equal(op.jvp({})["concentration"].numpy(), 0.)
+    np.testing.assert_array_equal(op.jvp(fields)["concentration"].numpy(), tangent)
+    zero = op.vjp({"concentration": np.zeros_like(w)})
+    for name in fields:
+        np.testing.assert_array_equal(zero[name].numpy(), 0.)
     eps = 2.e-5
     fd = (model(eps) - model(-eps))/(2.*eps)
     np.testing.assert_allclose(tangent, fd, atol=5.e-9, rtol=2.e-6)

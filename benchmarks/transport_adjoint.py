@@ -1,4 +1,4 @@
-"""Native FV1 water receipts with one conservative tracer on a wet slope.
+"""Native full-SWE water receipts with one conservative tracer on a wet slope.
 
 Run from a FloodWarp checkout with its package installed. Construction and
 linearisation timings are separate from repeated JVP/VJP timings. Forward
@@ -15,9 +15,10 @@ import numpy as np
 import warp as wp
 
 from floodwarp.full_swe_solver import FullSWESolver
+from floodwarp.fv2_solver import FV2Solver, HancockSolver
 from floodwarp.sediment import advance_floodwarp_sediment_step, create_sediment_transport
 from floodwarp.transport import advance_floodwarp_step, create_solute_transport
-from floodwarp.transport_adjoint import FV1TransportStep, FV1TransportTrajectory
+from floodwarp.transport_adjoint import SurfaceTransportStep, SurfaceTransportTrajectory
 
 
 def build(args, shape, step=0.0):
@@ -31,10 +32,11 @@ def build(args, shape, step=0.0):
         "concentration": rng.normal(size=shape) * 0.03,
     }
     manning = 0.037 + step * direction["manning"]
-    hydraulic = FullSWESolver(
+    solver = {"fv1": FullSWESolver, "hancock": HancockSolver, "fv2": FV2Solver}[args.hydraulics]
+    hydraulic = solver(
         nx=nx, ny=ny, dx=1.2, dy=0.9, bed_elevation=bed,
         active_mask=np.ones(shape), manning_n=manning, maximum_dt=0.02,
-        device=args.device, execution_mode="sparse",
+        device=args.device, execution_mode=args.mode,
     )
     hydraulic.set_water_depth(depth=depth)
     hydraulic.set_momentum(hu=0.10 * depth, hv=0.01 * depth)
@@ -45,7 +47,9 @@ def build(args, shape, step=0.0):
     method = {}
     if args.implicit:
         method = dict(method="backward_euler", advection="upwind", linear_relative_tolerance=1e-12)
-    packet = dict(remaining_time=0.01, injection_concentration=0.025)
+    if args.tracer_dt:
+        method["maximum_time_step"] = args.tracer_dt
+    packet = dict(remaining_time=0.01, injection_concentration=0.025, dispersion=args.dispersion)
     if args.sediment:
         tracer = create_sediment_transport(
             hydraulic, initial[None], bed_inventory=0.15, settling_velocity=0.001,
@@ -76,7 +80,7 @@ def advance(args, hydraulic, tracer, packet):
             )
         else:
             advance_floodwarp_step(hydraulic, tracer, device_resident=True, **options)
-        if tracer.accepted_steps != hydraulic.steps:
+        if tracer.accepted_steps != hydraulic.steps and not args.end_time:
             raise AssertionError("The timing case must take one tracer step per water step")
 
 
@@ -102,12 +106,12 @@ def run(args, shape):
         options = dict(packet)
         options.pop("remaining_time")
         op, linearisation = timed(
-            args.device, FV1TransportTrajectory, hydraulic, tracer,
+            args.device, SurfaceTransportTrajectory, hydraulic, tracer,
             end_time=args.end_time, checkpoint_budget=args.checkpoint_budget, **options,
         )
         direction["mass"] = direction.pop("concentration").ravel() * tracer.backend.water.numpy()
     else:
-        op, linearisation = timed(args.device, FV1TransportStep, hydraulic, tracer, **packet)
+        op, linearisation = timed(args.device, SurfaceTransportStep, hydraulic, tracer, **packet)
     d = {k: wp.array(v.ravel(), dtype=wp.float64, device=args.device) for k, v in direction.items()}
     values = op.values["concentration"].numpy().copy()
     weights = {"concentration": wp.full(values.size, 1.0, dtype=wp.float64, device=args.device)}
@@ -130,6 +134,7 @@ def run(args, shape):
         raise ArithmeticError(f"Gradient failed. Directional error {error}, duality error {duality}")
     result = dict(
         device=args.device, sediment=args.sediment, cells=int(np.prod(shape)),
+        hydraulics=args.hydraulics, execution_mode=args.mode, dispersion=args.dispersion,
         parameters=2 * int(np.prod(shape)), method=tracer.method, objective=objective,
         construction_ms=construction, linearisation_with_forward_ms=linearisation,
         relative_directional_error=float(error), objective_duality_error=float(duality),
@@ -145,6 +150,8 @@ def run(args, shape):
         result[name] = median(samples)
     if args.end_time:
         result.update(op.diagnostics)
+        result["hydraulic_method"] = op.diagnostics["method"]
+        result["method"] = tracer.method
     result["objective_with_linearisation_ms"] = linearisation + result["objective_gradient_ms"]
     result["adjoint_over_forward"] = result["vjp_ms"] / result["forward_ms"]
     result["process_peak_rss_kib_linux"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -159,10 +166,16 @@ if __name__ == "__main__":
     parser.add_argument("--perturbation", type=float, default=2e-7)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--end-time", type=float)
+    parser.add_argument("--hydraulics", default="fv1", choices=("fv1", "hancock", "fv2"))
+    parser.add_argument("--mode", default="sparse", choices=("sparse", "dense", "hybrid", "dynamic", "tiles"))
+    parser.add_argument("--dispersion", type=float, default=0.)
+    parser.add_argument("--tracer-dt", type=float, help="Maximum tracer time step with --end-time")
     parser.add_argument("--checkpoint-budget", type=int, default=4)
     parser.add_argument("--sediment", action="store_true")
     parser.add_argument("--implicit", action="store_true")
     arguments = parser.parse_args()
+    if arguments.tracer_dt is not None and (arguments.tracer_dt <= 0 or not arguments.end_time):
+        parser.error("Use a positive --tracer-dt with --end-time")
     wp.init()
     # Warm up compilation and allocator on the same physical kernels.
     run(arguments, (4, 8))
