@@ -185,3 +185,37 @@ Peak process RSS across the three runs was 281.4 MiB. The long case saved
 980 prefix replays and 30.9% of checkpoint storage relative to the earlier
 1,337-step run. A fully rain-forced grid gives little opportunity for
 tile savings. The observed VJP took 8.13 forward runtimes on that case.
+
+## Longer periodic-rain check and coupled loop
+
+For SHANZ, set `device_loop=True` on HydraulicLinearization. This records the
+accepted steps of `run_device_loop` with a Python observer. It retains the
+single interval target through substeps and rejected trials. A sequence
+of calls to `step` can round its target differently. The observer requires
+a host loop. Ordinary unobserved CUDA loops still use their configured
+graph policy. Sparse FV1 and tiled Hancock tests reproduced observations
+exactly with dot discrepancies below 4e-16.
+
+Run `measure(32,128,mode,duration=120.,checkpoints=24,perturbation=3.e-8)`
+from `benchmarks.hydraulic_adjoint` after a small warm-up. This doubles
+the earlier channel duration. Rain falls on the initially dry floodplain
+as well as the channel. The same 2,777 steps, 4,096 Manning parameters,
+5,685 prefix replays and 66,648 schedule bytes applied to both CPU runs.
+
+| Mode | Prepare s | Forward s | Record s | JVP s | VJP s | Record + VJP s | Checkpoint bytes | Process peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tiles | .0027 | 5.734 | 5.777 | 15.939 | 38.063 | 43.840 | 3,216,864 | 234,472 |
+| dense | .0042 | 4.640 | 4.829 | 13.697 | 33.371 | 38.200 | 3,212,544 | 238,312 |
+
+Both modes gave exact replay and directional change 1.29205418436e-4.
+At 3e-8 the centred frozen and adaptive changes both gave 1.29206830420e-4,
+a relative difference of 1.09e-5. To check sensitivity, rerun only the
+two public dense forwards in `measure` at steps 1e-5, 1e-6 and 1e-7. Their
+relative differences were 3.63e-4, 3.31e-5 and 5.20e-6. This test samples
+a channel depth and exercises wetting switches. It cannot certify derivatives
+at discontinuities or establish 30-day runtime. Tiling was slower in this
+example. All measurements are single runs on a shared CPU.
+
+See [Green–Ampt](GREEN_AMPT_ADJOINT.md) for local-inertial source terms
+and [transport](TRANSPORT_ADJOINT.md) for the separate FV1 tracer and
+sediment derivative interfaces.

@@ -1,0 +1,171 @@
+# Native transient transport products
+
+Import `TransportStep` from `floodwarp.transport_adjoint`. The entry point accepts
+an initialised FP64 Warp `TransientTransportSolver` and one water interval.
+The trial uses the production forward backend and leaves its accepted fields
+and clock unchanged. Use a dedicated solver and immutable forcing for the
+duration of the calculation. The implicit step shares the backend Krylov
+workspace, so concurrent products on the same solver are unsupported.
+
+```python
+import numpy as np
+from floodwarp.transport_adjoint import TransportStep
+
+step = TransportStep.from_interval(solver, interval)
+direction = {"mass": np.ones(step.n)}
+d_concentration = step.jvp(direction)["concentration"].numpy().copy()
+mask = np.zeros(step.n)
+mask[well_cell] = 1.0
+gradient = step.vjp({"concentration": mask})
+d_well_d_mass = gradient["mass"].numpy().copy()
+objective, gradient = step.objective_gradient(
+    {"concentration": np.full(step.n, measured)}, {"concentration": mask}
+)
+```
+
+`values` contains the trial endpoint. Products return borrowed Warp arrays.
+Copy any result needed after the next product of the same kind. Inputs may
+be same-device FP64 arrays or matching NumPy fields in native flattened
+order. Unknown names raise an error. Omitted directions and observation
+weights are zero. The objective is half the sum of squared weighted errors,
+with weight fields supplied for each selected output. Finite targets are
+required even where the supplied weight is zero.
+
+## Independent variables
+
+- `mass` is entering cell inventory, including any dry stock. `water` and
+  `candidate_water` are entering and ending physical water volumes. Given
+  entering wet concentration C and water W, supply dM = W dC + C dW.
+- Stage controls are `source` (injected mass per time plus loading),
+  `extraction` (water removed per time), `water_flow` (signed volumetric
+  face rate), `inflow` (boundary concentration), `coefficients` and `offset`
+  (the prepared dispersive flux stencil and affine term). Prefix each key
+  with `start_` or `end_`. Use `step.inputs` for shapes and available keys.
+  A constant source in SSPRK2 enters both stages. Sum those two VJP fields
+  for the corresponding rate gradient. Face ordering is x, then y, then z.
+- Backward Euler uses only ending stage rates. A wet/dry event selects the
+  production implicit upwind step even when SSPRK2 is configured. The
+  reported concentration is zero in dry cells. The conservative inventory
+  can remain nonzero.
+
+## Numerical contract
+
+SSPRK2 differentiates both Euler stages, upwind or MUSCL reconstruction,
+the selected monotonised central slope, the nonnegative trace bound,
+outgoing-mass donor factors and the final inventory blend. Warp transposes
+linear direction kernels. The implementation uses no coloured probing.
+Backward Euler solves A dc = db - (dA)c at the converged auxiliary state.
+The reverse solution uses the transposes of the native face flux and
+transient action kernels and the same diagonal preconditioner. Both use
+the production restarted FGMRES. Inspect `step.metrics` and, for implicit
+products, `step.implicit.info` for iteration counts and true residuals.
+Failure to converge raises an exception.
+
+Derivatives hold grid geometry, active mask, dry/retained rows, dispersion
+sparsity, duration and branch choices fixed. At zero flow the left donor is
+selected. A flat or sign-changing reconstruction has zero slope derivative.
+Ties are branch derivatives and can differ from a two-sided perturbation.
+A required substep or unsupported precision fails explicitly.
+
+The generic interval interface takes already assembled coefficients. Changes
+to dispersion and water content must include the derivative of face
+conductance. For example, the test independently differentiates the harmonic
+mean on an isotropic grid. There is no automatic conversion from hydraulic
+model controls to receipt derivatives in this interface. Tests in
+`tests/test_transport_adjoint.py` compare against independent accepted
+native runs with two perturbation sizes, both advection schemes, backward
+Euler, an active donor limiter and dry inventory events. These were verified
+on Warp CPU with FP64. CUDA was unavailable.
+
+## FloodWarp receipt and sediment products
+
+`SedimentStep.from_interval(sediment, interval, bed_shear_stress=tau)`
+uses the supplied shear and differentiates both finite-bed exchange
+half-steps around the transport operator. Additional independent variables
+are `bed_mass` (cell mass), `settling_volume_rate` (settling velocity times
+near-bed factor times cell area), `bed_shear`, `critical_shear_stress` and
+`erosion_coefficient`. Ending bed mass, gross erosion and deposition are
+available. The derivative of bed exhaustion follows the implicit stock-hit
+condition. Settling uses the continuous one-sided limit at zero rate.
+Dry cells deposit all suspended mass, and the erosion derivative vanishes
+below or at the threshold.
+
+For an FV1 full-SWE solver and a matching tracer, the following interface
+also differentiates the native water update, accepted volume transfers,
+rainfall, infiltration, endpoint-average Manning shear and filtration.
+
+```python
+from floodwarp.transport_adjoint import FV1TransportStep, FV1TransportTrajectory
+
+one = FV1TransportStep(hydraulics, tracer, remaining_time=0.01)
+window = FV1TransportTrajectory(
+    hydraulics, tracer, end_time=hydraulics.time + 0.15, checkpoint_budget=3
+)
+direction = {"manning": np.full(window.n, 1.e-4)}
+terminal = window.jvp(direction)
+roughness_gradient = window.vjp({"concentration": mask})["manning"]
+print(window.diagnostics)
+```
+
+The single-step input is entering `concentration` unless `mass_input=True`.
+The trajectory always uses entering `mass` to propagate dry stock. State
+fields `q` and `soil` are the native conservative water state and cumulative
+infiltration. Hydraulic forcings and tracer control fields are shared
+throughout the window. Scalar infiltration transmission has one derivative
+per cell, so sum the field for the scalar gradient. The terminal outputs
+are mass, concentration and, for sediment, bed mass.
+
+The trajectory stores the accepted duration and remaining-time cap for each
+step, plus at most the specified number of joint water/transport checkpoint
+pairs. A binomial schedule restores entry states and verifies recomputed
+durations. The per-step linearisation holds one trial at a time. `replay()`
+repeats the native transactions. `prefix_replays` counts additional public
+transactions during reverse propagation, separate from one linearisation
+per accepted step. `checkpoint_device_bytes` covers owned checkpoint arrays,
+excluding solver workspaces and host metadata. Only the accepted sequence
+is differentiated. CFL choices, rollback decisions and acceptance switches
+are fixed. The caller must keep the dedicated solvers and their inputs
+unchanged between products. Calls restore both entry states.
+
+The live chain supports plain FV1 on a coarse grid, one solute or sediment
+consumer per water update, no dispersion, no hydraulic structures, and one
+accepted transport step per water receipt. Soil feedback, sediment-driven
+bed changes, FV2/Hancock receipt derivatives, tracer subcycling, and
+particle or random-walk derivatives are outside this chain. This is a
+one-way native water-to-tracer derivative. The generic interval interface
+above remains available for prescribed dispersion stencils.
+
+## CPU verification
+
+Run the three transport test files and the benchmark with the package installed.
+
+```sh
+python -m pytest -q tests/test_transport_adjoint.py tests/test_sediment_adjoint.py tests/test_fv1_transport_adjoint.py
+python benchmarks/transport_adjoint.py
+python benchmarks/transport_adjoint.py --sediment
+python benchmarks/transport_adjoint.py --implicit
+python benchmarks/transport_adjoint.py --sediment --nx 32 --ny 16 --repeats 2 --end-time 0.15 --checkpoint-budget 3
+```
+
+The CPU run used Warp 1.17.0, a wet sloping bed, sparse FV1 hydraulics,
+rainfall and infiltration. The directional comparison perturbs Manning
+roughness and entering concentration independently in fresh full forward
+transactions. The first three rows have 4,608 cells and 9,216 adjustable
+values. The last has 512 cells, 1,024 adjustable values and eight steps.
+All times are milliseconds. The prepared forward excludes construction and
+first-use geometry setup. Cached VJP excludes linearisation. Full gradient
+includes linearisation, forward, weighted residual and reverse application.
+
+| Consumer | Construction | First forward | Prepared forward | JVP | VJP | Full gradient | Relative directional error |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SSPRK2 solute | 68.0 | 589.6 | 21.51 | 8.72 | 13.60 | 53.99 | 1.54e-9 |
+| SSPRK2 sediment | 46.4 | 506.2 | 23.00 | 7.38 | 14.02 | 68.46 | 1.98e-9 |
+| Backward Euler solute | 91.0 | 562.1 | 27.79 | 17.32 | 19.91 | 65.01 | 1.84e-9 |
+| Eight-step sediment | 7.9 | 101.6 | 51.60 | 140.13 | 182.83 | 213.89 | 8.47e-9 |
+
+The eight-step reverse pass used three checkpoints (508,344 bytes), 128
+schedule bytes and 11 extra prefix transactions. Peak process RSS was
+248,516 KiB on Linux, including the runtime and independent forward
+comparisons. Rebuilding one local linearisation per step still incurs
+allocation overhead. These short CPU runs establish correctness and
+illustrate costs. They do not establish long-horizon or GPU throughput.

@@ -2,14 +2,15 @@
 
 import numpy as np
 import pytest
+import warp as wp
 
 from floodwarp.full_swe_solver import FullSWESolver
 from floodwarp.sediment import advance_floodwarp_sediment_step, create_sediment_transport
 from floodwarp.transport import advance_floodwarp_step, create_solute_transport
-from floodwarp.transport_adjoint import FV1TransportStep
+from floodwarp.transport_adjoint import FV1TransportStep, FV1TransportTrajectory
 
 
-def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False):
+def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False, trajectory=0, device="cpu"):
     rng = np.random.default_rng(320)
     shape = (ny, nx)
     n = nx * ny
@@ -27,7 +28,7 @@ def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False):
     manning = 0.04 + eps * fields["manning"].reshape(shape)
     h = FullSWESolver(nx=nx, ny=ny, dx=1.20, dy=0.90, active_mask=np.ones(shape),
                       bed_elevation=bed, manning_n=manning, maximum_dt=0.02,
-                      device="cpu", execution_mode="sparse")
+                      device=device, execution_mode="sparse")
     h.q.assign(q + eps * fields["q"])
     h.set_rainfall_hyetograph(times_s=[0.0, 0.08, 1.0],
                              rates_m_s=np.array([0.003, 0.008, 0.004]) + eps * fields["rain_rates"])
@@ -54,14 +55,24 @@ def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False):
         )
     else:
         s = create_solute_transport(h, c, **options)
+    target_time = 0.073 if trajectory else args["remaining_time"]
     if eps:
-        if sediment:
-            advance_floodwarp_sediment_step(h, s, manning_n=manning, device_resident=True, **args)
-        else:
-            advance_floodwarp_step(h, s, device_resident=True, **args)
-        assert s.accepted_steps == 1 and h.steps == 1
+        while h.time < target_time:
+            args["remaining_time"] = target_time - h.time
+            if sediment:
+                advance_floodwarp_sediment_step(h, s, manning_n=manning, device_resident=True, **args)
+            else:
+                advance_floodwarp_step(h, s, device_resident=True, **args)
+        assert s.accepted_steps == h.steps == (4 if trajectory else 1)
         return s.snapshot()
-    op = FV1TransportStep(h, s, **args)
+    if trajectory:
+        args.pop("remaining_time")
+        op = FV1TransportTrajectory(h, s, end_time=target_time, checkpoint_budget=trajectory, **args)
+        fields["mass"] = area * (
+            fields.pop("concentration") * q[:, 0] + c.ravel() * fields["q"][:, 0]
+        )
+    else:
+        op = FV1TransportStep(h, s, **args)
     assert h.time == 0.0 and s.current_time == 0.0
     return op, fields
 
@@ -94,3 +105,44 @@ def test_live_fv1_transport_derivative(sediment, implicit):
             reference = (plus[field] - minus[field]).ravel() / (2 * h)
             np.testing.assert_allclose(tangent[key].numpy(), reference, atol=1e-9, rtol=5e-7)
     assert errors[-1] < 0.03 * errors[0] + 2e-14
+
+
+@pytest.mark.parametrize("sediment,budget", [(False, 1), (True, 2), (False, 4)])
+def test_checkpointed_terminal_inventory(sediment, budget):
+    op, d = physical(sediment, trajectory=budget)
+    for key, field in op.replay().items():
+        np.testing.assert_array_equal(field.numpy(), op.values[key].numpy())
+    rng = np.random.default_rng(448)
+    weights = {k: rng.normal(size=v.shape) for k, v in op.values.items()}
+    tangent = op.jvp(d)
+    grad = op.vjp(weights)
+    if budget == 2:
+        repeated = op.vjp(weights)
+        for key in grad:
+            np.testing.assert_array_equal(grad[key].numpy(), repeated[key].numpy())
+    assert op.h.time == op.tracer.current_time == 0.0
+    assert op.diagnostics["linearised_steps"] == 4
+    assert op.diagnostics["checkpoints"] == budget
+    assert op.diagnostics["checkpoint_device_bytes"] > 0
+    assert (op.diagnostics["prefix_replays"] == 0) == (budget == 4)
+    np.testing.assert_allclose(
+        sum(v.numpy() @ weights[k] for k, v in tangent.items()),
+        sum(np.sum(grad[k].numpy() * field) for k, field in d.items()), atol=2e-12, rtol=2e-12,
+    )
+    h = 2e-6
+    plus = physical(sediment, h, trajectory=budget)
+    minus = physical(sediment, -h, trajectory=budget)
+    for key, value in tangent.items():
+        field = "solute_mass" if key == "mass" else key
+        reference = (plus[field] - minus[field]).ravel() / (2 * h)
+        np.testing.assert_allclose(value.numpy(), reference, atol=2e-9, rtol=1e-6)
+
+@pytest.mark.skipif(not wp.is_cuda_available(), reason="Requires CUDA hardware")
+def test_fv1_cpu_cuda_parity():
+    cpu, direction = physical(True)
+    cuda, _ = physical(True, device="cuda:0")
+    weights = {"concentration": np.ones(cpu.n)}
+    for a, b in ((cpu.values, cuda.values), (cpu.jvp(direction), cuda.jvp(direction)),
+                 (cpu.vjp(weights), cuda.vjp(weights))):
+        for key in a:
+            np.testing.assert_allclose(a[key].numpy(), b[key].numpy(), rtol=1e-8, atol=1e-10)

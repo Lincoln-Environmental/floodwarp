@@ -9,16 +9,16 @@ import numpy as np
 import warp as wp
 
 from ._transport_core.sediment.adjoint import SedimentStep
-from ._transport_core.sediment.native import floodwarp_sediment_interval
+from ._transport_core.sediment.native import advance_floodwarp_sediment_step, floodwarp_sediment_interval
 from ._transport_core.sediment.solver import SedimentTransportSolver
 from ._transport_core.transport.adjoint import NativeProducts, TransportStep
 from ._transport_core.transport.native_floodwarp import (
-    _resident_transport, _validate_native_geometry, floodwarp_receipt_interval,
+    _resident_transport, _validate_native_geometry, advance_floodwarp_step, floodwarp_receipt_interval,
 )
 from .full_swe_solver import FullSWESolver
-from .hydraulic_adjoint import _Step
+from .hydraulic_adjoint import _Step, _split
 
-__all__ = ["TransportStep", "SedimentStep", "FV1TransportStep"]
+__all__ = ["TransportStep", "SedimentStep", "FV1TransportStep", "FV1TransportTrajectory"]
 
 
 @wp.func
@@ -116,14 +116,16 @@ class FV1TransportStep(NativeProducts):
     Accepted clocks and receipt branches are fixed. Use a dedicated pair of
     solvers with matching initial water. Construction restores native water
     and leaves the tracer unaccepted. The hydraulic inputs must stay fixed.
-    Initial concentration (not mass) is the transport state coordinate.
+    Initial concentration is the default transport state coordinate.
+    Select mass_input=True to supply entering cell mass, including dry stock.
     One-way conservative coupling, zero dispersion, and no external structures.
     For sediment the shear uses endpoint Manning values, and transmission is
     a scalar in the primal with one differential per cell.
     """
 
     def __init__(self, hydraulics, tracer, *, remaining_time, injection_concentration=0.0,
-                 mass_loading_rate=0.0, infiltration_transmission=None, water_density=1000.0):
+                 mass_loading_rate=0.0, infiltration_transmission=None, water_density=1000.0,
+                 mass_input=False):
         h = hydraulics
         if type(h) is not FullSWESolver or h._flux_mode >= 4:
             raise NotImplementedError("Requires the native FV1 solver without research fluxes")
@@ -184,10 +186,15 @@ class FV1TransportStep(NativeProducts):
         for key in ("concentration", "injection_concentration", "mass_loading_rate"):
             self.inputs[key] = wp.zeros_like(tracer.backend.mass, requires_grad=True)
         self.filtration = wp.zeros_like(tracer.backend.mass, requires_grad=True)
+        dc = self.inputs["concentration"]
         self.direct = ()
+        if mass_input:
+            self.direct = ("mass",)
+            self.inputs.pop("concentration")
+            self.inputs["mass"] = wp.zeros_like(dc, requires_grad=True)
         if self.sediment:
             self.inputs["infiltration_transmission"] = self.filtration
-            self.direct = ("bed_mass", "settling_volume_rate", "critical_shear_stress", "erosion_coefficient")
+            self.direct += ("bed_mass", "settling_volume_rate", "critical_shear_stress", "erosion_coefficient")
             for key in self.direct:
                 self.inputs[key] = wp.zeros_like(self.transport.inputs[key], requires_grad=True)
 
@@ -198,7 +205,7 @@ class FV1TransportStep(NativeProducts):
         self._register(
             _cell_receipt, self.n, self.fixed,
             [x["q"], y["q"], x["soil"], y["soil"], x["manning"], x["rain"], x["multiplier"],
-             x["rain_rates"], x["concentration"], x["injection_concentration"],
+             x["rain_rates"], dc, x["injection_concentration"],
              x["mass_loading_rate"], self.filtration],
             ["mass", "water", "candidate_water", "start_source", "end_source",
              "start_extraction", "end_extraction", "bed_shear"],
@@ -210,7 +217,7 @@ class FV1TransportStep(NativeProducts):
     def _register(self, kernel, n, fixed, inputs, names):
         outputs = [wp.zeros(n, dtype=wp.float64, device=self.device, requires_grad=True) for _ in names]
         for name, value in zip(names, outputs):
-            if name in self.transport.inputs:
+            if name in self.transport.inputs and name not in self.direct:
                 self.outputs[name] = value
         self._ops.append((kernel, n, fixed, inputs, outputs))
 
@@ -240,6 +247,9 @@ class FV1TransportStep(NativeProducts):
 
     def vjp(self, weights):
         """Return device gradients through receipt, hydraulics and direct controls."""
+        return self._pullback(weights, {})
+
+    def _pullback(self, weights, hydraulic_weights):
         tracer = self.transport.vjp(weights)
         self._reset()
         for value in (*self.inputs.values(), *self.end.values(), self.filtration):
@@ -253,6 +263,8 @@ class FV1TransportStep(NativeProducts):
         self.step.advance(0, "reverse")
         for key, value in self.step.state.items():
             wp.copy(value.grad, self.end[key].grad)
+            if key in hydraulic_weights:
+                wp.launch(_add, dim=value.size, device=self.device, inputs=[value.grad, hydraulic_weights[key]])
         self.step.backward()
         for key, value in {**self.step.controls, **self.step.state}.items():
             if key in self.inputs:
@@ -260,3 +272,200 @@ class FV1TransportStep(NativeProducts):
         for key in self.direct:
             wp.copy(self.inputs[key].grad, tracer[key])
         return {k: field.grad for k, field in self.inputs.items()}
+
+
+class FV1TransportTrajectory(NativeProducts):
+    """Terminal FV1 tracer fields with binomial replay and fixed model controls.
+
+    The initial transport variable is cell mass, which also propagates retained
+    inventory through dry events. Water and tracer must share one accepted
+    timestep at each update. Use a dedicated pair of solvers throughout the
+    lifetime of this object. Their entry states are restored after each call.
+    """
+
+    def __init__(self, hydraulics, tracer, *, end_time, checkpoint_budget=4,
+                 injection_concentration=0.0, mass_loading_rate=0.0,
+                 infiltration_transmission=None, water_density=1000.0):
+        if type(checkpoint_budget) is not int or checkpoint_budget < 1:
+            raise ValueError("checkpoint_budget must be a positive integer")
+        if not np.isfinite(end_time) or end_time <= hydraulics.time:
+            raise ValueError("End time must be finite and later than the entry time")
+        if type(hydraulics) is not FullSWESolver or hydraulics._flux_mode >= 4:
+            raise NotImplementedError("Only production FV1 supports a transport trajectory")
+        _validate_native_geometry(hydraulics, tracer)
+        _resident_transport([tracer], True, hydraulics.device)
+        if tracer.backend.dtype != np.dtype(np.float64) or not wp.config.enable_backward:
+            raise NotImplementedError("Trajectory requires FP64 transport and Warp reverse kernels")
+        self.h = hydraulics
+        self.tracer = tracer
+        self.device = hydraulics.device
+        self.n = hydraulics.q.size
+        self.inventory = ["mass"]
+        self.options = dict(injection_concentration=injection_concentration, mass_loading_rate=mass_loading_rate)
+        self.forward = advance_floodwarp_step
+        if isinstance(tracer, SedimentTransportSolver):
+            self.inventory.append("bed_mass")
+            self.options.update(water_density=water_density, infiltration_transmission=(
+                0.0 if infiltration_transmission is None else float(infiltration_transmission)
+            ))
+            self.forward = advance_floodwarp_sediment_step
+        elif infiltration_transmission is not None:
+            raise ValueError("Filtration applies only to sediment")
+        self.budget = checkpoint_budget
+        self.slots = []
+        self._save(0, 0)
+        self.diagnostics = dict(prefix_replays=0, linearised_steps=0)
+        schedule = []
+        try:
+            while self.h.time < end_time:
+                if 0 < len(schedule) < self.budget:
+                    self._save(len(schedule), len(schedule))
+                remaining = end_time - self.h.time
+                duration = self._advance(remaining)
+                schedule.append((remaining, duration))
+            self.schedule = np.asarray(schedule, dtype=np.float64)
+            self.values = self._terminal()
+        finally:
+            self._restore(0)
+        self.diagnostics.update(steps=len(schedule), checkpoints=len(self.slots),
+                                schedule_bytes=self.schedule.nbytes,
+                                checkpoint_device_bytes=self._checkpoint_bytes())
+
+    def _terminal(self):
+        b = self.tracer.backend
+        fields = dict(mass=wp.clone(b.mass), concentration=wp.clone(b.accepted))
+        if "bed_mass" in self.inventory:
+            fields["bed_mass"] = wp.clone(b.bed_mass)
+        return fields
+
+    def _save(self, slot, index):
+        # Release a displaced midpoint before allocating its replacement.
+        # Entry state zero is retained throughout the life of the trajectory.
+        if slot == len(self.slots):
+            self.slots.append(None)
+        else:
+            self.slots[slot] = None
+        self.slots[slot] = (index, self.h.capture_device_state(), self.tracer.checkpoint())
+
+    def _restore(self, slot):
+        _, water, tracer = self.slots[slot]
+        self.h.restore_device_state(state=water)
+        self.tracer.restore(tracer)
+
+    def _checkpoint_bytes(self):
+        resident = {}
+        for _, water, tracer in self.slots:
+            for fields in (water, water["arrays"], tracer["backend"]):
+                for value in fields.values():
+                    if isinstance(value, wp.array):
+                        resident[value.ptr] = value.capacity
+        return sum(resident.values())
+
+    def _advance(self, remaining):
+        start = self.h.time
+        count = self.tracer.accepted_steps
+        kwargs = dict(self.options)
+        if "bed_mass" in self.inventory:
+            kwargs["manning_n"] = self.h._fields["manning"]
+        result = self.forward(self.h, self.tracer, remaining_time=remaining,
+                              device_resident=True, **kwargs)
+        if self.tracer.accepted_steps != count + 1:
+            raise NotImplementedError("Transport subdivision within a water step is unsupported")
+        if not np.isfinite(self.h.time) or self.h.time <= start:
+            raise ArithmeticError("Native water receipt did not advance the clock")
+        return result.receipt.duration
+
+    def _recompute(self, first, last):
+        for index in range(first, last):
+            remaining, dt = self.schedule[index]
+            if self._advance(remaining) != dt:
+                raise ArithmeticError(f"Replay changed timestep {index}")
+            self.diagnostics["prefix_replays"] += 1
+
+    def _linearize(self, index):
+        remaining, dt = self.schedule[index]
+        step = FV1TransportStep(self.h, self.tracer, remaining_time=remaining,
+                                mass_input=True, **self.options)
+        if step.duration != dt:
+            raise ArithmeticError(f"Linearisation changed timestep {index}")
+        self.diagnostics["linearised_steps"] += 1
+        return step
+
+    def _begin(self):
+        self.diagnostics.update(prefix_replays=0, linearised_steps=0)
+        self._restore(0)
+
+    def replay(self):
+        """Re-run native transactions from the checkpoint and verify the clock."""
+        self._begin()
+        try:
+            self._recompute(0, len(self.schedule))
+            return self._terminal()
+        finally:
+            self._restore(0)
+
+    def jvp(self, directions):
+        """Propagate state directions chronologically with fixed-rate controls."""
+        self._begin()
+        current = dict(directions)
+        try:
+            for index in range(len(self.schedule)):
+                step = self._linearize(index)
+                tangent = step.jvp(current)
+                if index == len(self.schedule) - 1:
+                    return {key: tangent[key] for key in self.values}
+                current.update(q=step.end["q"], soil=step.end["soil"])
+                for key in self.inventory:
+                    current[key] = tangent[key]
+                self._recompute(index, index + 1)
+        finally:
+            self._restore(0)
+
+    def _reverse_steps(self):
+        length = len(self.schedule)
+        if len(self.slots) == length:
+            for i in reversed(range(length)):
+                self._restore(i)
+                yield i
+            return
+        stack = [(0, length, 0)]
+        while stack:
+            start, stop, slot = stack.pop()
+            if slot + 1 == self.budget or stop == start + 1:
+                for index in reversed(range(start, stop)):
+                    self._restore(slot)
+                    self._recompute(start, index)
+                    yield index
+            else:
+                middle = start + _split(stop - start, self.budget - slot)
+                if self.slots[slot + 1] is None or self.slots[slot + 1][0] != middle:
+                    self._restore(slot)
+                    self._recompute(start, middle)
+                    self._save(slot + 1, middle)
+                stack.append((start, middle, slot))
+                stack.append((middle, stop, slot + 1))
+
+    def vjp(self, weights):
+        """Reverse the terminal observation and sum all time-shared controls."""
+        if set(weights).difference(self.values):
+            raise KeyError("Supply weights for terminal fields only")
+        self._begin()
+        current = weights
+        water = {}
+        result = {}
+        try:
+            for index in self._reverse_steps():
+                step = self._linearize(index)
+                gradient = step._pullback(current, water)
+                water = {k: gradient[k] for k in ("q", "soil")}
+                current = {k: gradient[k] for k in self.inventory}
+                for key, value in gradient.items():
+                    if key in current or key in water:
+                        continue
+                    if key not in result:
+                        result[key] = wp.clone(value)
+                    else:
+                        wp.launch(_add, dim=value.size, inputs=[result[key], value], device=self.device)
+            return {**result, **current, **water}
+        finally:
+            self._restore(0)
