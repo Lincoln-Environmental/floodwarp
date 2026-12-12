@@ -51,7 +51,9 @@ The public forward path can use sparse, dynamic or tiled scheduling. The
 replay uses the regular per-face limiter, static active index lists where
 available and regular full-grid dispatch for FV1 and tiled work. It has no
 active-tile speedup. CUDA uses the same Warp kernels but has not been timed
-or verified here. There is no graph capture of the full reverse schedule.
+or verified here. Accepted-step replay batches request CUDA graph capture by default after
+warm-up. Set `use_cuda_graph=False` to disable it. Graph execution needs
+hardware validation. The full reverse schedule remains host controlled.
 Host synchronisation remains per forward step. No structure, transport,
 sediment, enhanced geometry, local-inertial, Green–Ampt or research-flux
 derivative is provided. The full-SWE exponential law is supported. Mixed
@@ -83,3 +85,16 @@ gave 3.346996e-5 for the tangent and frozen-time perturbation versus
 3.314661e-5 when reselecting steps (about 0.98% different relative to the
 adaptive result). These short CPU results do not establish long-event cost.
 
+A 10 s continuation of the 4,096-cell rainfall and inflow test used 225
+accepted steps. With 12 checkpoints, each configuration used 2,374,656 bytes
+of checkpoint storage and 570 prefix steps beyond the reverse pass.
+Dense, dynamic and tile-scheduled runs gave exact observation replay. The
+1e-4 perturbation crossed a local transition. The 1e-5, 1e-6 and 1e-7
+central differences were -3.828736e-4, -3.828731e-4 and -3.828737e-4
+against a tangent of -3.828731e-4. For windows that fit in memory the forward
+now saves step-entry states and avoids all prefix recomputations.
+
+Run `measure(32, 128, mode, duration=10., checkpoints=12)` from the
+benchmark for the longer example. Extend duration to lengthen the periodic
+rainfall series as well as the simulation. This remains a short channel
+benchmark. It does not reproduce a 30-day catchment run.

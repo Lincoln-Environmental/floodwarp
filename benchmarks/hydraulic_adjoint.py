@@ -10,7 +10,7 @@ from floodwarp.fv2_solver import HancockSolver
 from floodwarp.hydraulic_adjoint import HydraulicLinearization, Observation, _Step
 
 
-def channel(ny, nx, device, mode, perturb=0., maximum_dt=.05):
+def channel(ny, nx, device, mode, perturb=0., maximum_dt=.05, duration=1.):
     y, x = np.indices((ny, nx))
     offset = np.abs(y - ny//2)
     wet = offset <= ny//8
@@ -27,7 +27,9 @@ def channel(ny, nx, device, mode, perturb=0., maximum_dt=.05):
     types[wet[:, -1], -1] = 2
     s.set_boundary_type_qx(boundary_type=types)
     s.set_boundary_stage_qx(stage=np.full(types.shape, .46+.001*nx))
-    s.set_rainfall_hyetograph(times_s=np.arange(11)*.25, rates_m_s=np.tile([0., .00002], 6)[:11])
+    knots = max(11, int(np.ceil(4*duration))+1)
+    s.set_rainfall_hyetograph(times_s=np.arange(knots)*.25,
+                              rates_m_s=np.resize([0., .00002], knots))
     return s, direction.ravel()
 
 
@@ -45,12 +47,12 @@ def measure(ny, nx, mode, *, device="cpu", duration=1., maximum_dt=.05, checkpoi
     node = ny//2*nx+2
     rows = [Observation(duration, [node])]
     t = perf_counter()
-    s, d = channel(ny, nx, device, mode, maximum_dt=maximum_dt)
+    s, d = channel(ny, nx, device, mode, maximum_dt=maximum_dt, duration=duration)
     preparation = elapsed(t, device)
     t = perf_counter()
     simulate(s, duration)
     forward = elapsed(t, device)
-    s, d = channel(ny, nx, device, mode, maximum_dt=maximum_dt)
+    s, d = channel(ny, nx, device, mode, maximum_dt=maximum_dt, duration=duration)
     t = perf_counter()
     m = HydraulicLinearization(s, rows, checkpoint_budget=checkpoints)
     setup = elapsed(t, device)
@@ -64,7 +66,7 @@ def measure(ny, nx, mode, *, device="cpu", duration=1., maximum_dt=.05, checkpoi
     results = []
     eps = 1.e-4
     for sign in (-1, 1):
-        s, _ = channel(ny, nx, device, mode, sign*eps, maximum_dt)
+        s, _ = channel(ny, nx, device, mode, sign*eps, maximum_dt, duration)
         frozen = _Step(s, m.schedule)
         for key, field in frozen.state.items():
             wp.copy(field, s._fields[key])

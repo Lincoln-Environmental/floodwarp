@@ -120,8 +120,13 @@ _STATE = ("q", "soil", "volume_x", "volume_y")
 class _Step:
     """One accepted update. Static arguments and all scratch arrays are reusable."""
 
-    def __init__(self, solver, schedule):
+    def __init__(self, solver, schedule, *, use_cuda_graph=None):
         self.device = solver.device
+        if use_cuda_graph is True and not self.device.is_cuda:
+            raise ValueError("CUDA graph replay requires a CUDA device")
+        self.capture = self.device.is_cuda and use_cuda_graph is not False
+        self.warm = set()
+        self.graphs = {}
         self.solver = s = solver
         knots = np.searchsorted(s._times, np.asarray(schedule)[:, 0], side="right") - 1
         self.schedule = wp.array(np.column_stack((schedule, knots)), dtype=wp.vec3d, device=self.device)
@@ -297,8 +302,11 @@ class _Step:
                       axis, width, int(compact)], axis + 1)
 
 
-    def advance(self, index, mode="forward"):
-        self.index.fill_(index)
+    def _commands(self, mode):
+        if mode == "backward":
+            for op in reversed(self.launches):
+                op.reverse()
+            return
         if mode != "forward":
             for a in self.scratch:
                 a.grad.zero_()
@@ -307,9 +315,28 @@ class _Step:
                 op.tangent()
             op.run(mode == "reverse")
 
+    def _dispatch(self, mode):
+        if not self.capture:
+            self._commands(mode)
+            return
+        # Warm commands once before capture. Keep the changing accepted-step
+        # index outside the graph and observation scatter between both graphs.
+        if mode not in self.warm:
+            self._commands(mode)
+            self.warm.add(mode)
+            return
+        if mode not in self.graphs:
+            with wp.ScopedCapture(device=self.device, force_module_load=False) as region:
+                self._commands(mode)
+            self.graphs[mode] = region.graph
+        wp.capture_launch(graph=self.graphs[mode])
+
+    def advance(self, index, mode="forward"):
+        self.index.fill_(index)
+        self._dispatch(mode)
+
     def backward(self):
-        for op in reversed(self.launches):
-            op.reverse()
+        self._dispatch("backward")
 
 
 @dataclass(frozen=True)
@@ -401,12 +428,14 @@ class HydraulicLinearization:
     JVP/VJP condition on the accepted grid and the executed active branches.
     """
 
-    def __init__(self, solver, observations, *, checkpoint_budget=8, check_output=None):
+    def __init__(self, solver, observations, *, checkpoint_budget=8, check_output=None, use_cuda_graph=None):
         if (type(solver) not in (FullSWESolver, HancockSolver, MUSCLEulerSolver, FV2Solver)
                 or solver._culverts is not None or getattr(solver, "_structures", None) is not None
                 or solver._flux_mode >= 4 or solver._transport_recording):
             raise ValueError("Hydraulic derivatives require uniform full SWE without structures or research fluxes")
-        if not isinstance(checkpoint_budget, int) or checkpoint_budget < 1:
+        if use_cuda_graph is True and not solver.device.is_cuda:
+            raise ValueError("CUDA graph replay requires a CUDA device")
+        if type(checkpoint_budget) is not int or checkpoint_budget < 1:
             raise ValueError("checkpoint_budget must be a positive integer")
         if not wp.config.enable_backward:
             raise RuntimeError("Warp reverse kernels are disabled")
@@ -416,11 +445,16 @@ class HydraulicLinearization:
         self.times = {}
         schedule = []
         initial = {k: wp.clone(solver._fields[k]) for k in _STATE}
+        slots = [initial]
         previous_steps = solver.steps
         for t in sorted(self.samples.rows):
             if t <= solver.time:
                 raise ValueError("Each observation must follow the initial time")
             while solver.time < t:
+                # If the window fits in the budget, retain all entry states
+                # during the original run and skip binomial prefix replays.
+                if 0 < len(schedule) < checkpoint_budget:
+                    slots.append({k: wp.clone(solver._fields[k]) for k in _STATE})
                 before = solver.time
                 dt = solver.step(remaining_time=t-before)
                 if not solver.time > before or not np.isfinite(solver.time) or dt <= 0.:
@@ -436,13 +470,15 @@ class HydraulicLinearization:
         self.schedule = np.array(schedule)
         if len(schedule) != solver.steps - previous_steps:
             raise ArithmeticError("Incomplete accepted time grid")
-        self.step = _Step(solver, self.schedule)
-        self.slots = [initial]
+        self.step = _Step(solver, self.schedule, use_cuda_graph=use_cuda_graph)
+        self.slots = slots
+        self.fully_saved = len(slots) == len(schedule)
         self.budget = min(checkpoint_budget, len(schedule))
         self.diagnostics = dict(method=solver.numerical_configuration()["solver_method"],
                                 partials="native Warp", steps=len(schedule), step_replays=0,
                                 checkpoint_budget=checkpoint_budget, schedule_bytes=self.step.schedule.capacity,
-                                checkpoint_bytes=sum(a.capacity for a in initial.values()),
+                                checkpoint_bytes=sum(a.capacity for d in slots for a in d.values()),
+                                cuda_graphs=self.step.capture,
                                 workspace_bytes=self.step.storage, time_derivative="accepted schedule")
         self._bind()
 
@@ -545,7 +581,11 @@ class HydraulicLinearization:
         self._reset()
         self.samples.data.assign(weights)
         self.replays = 0
-        self._reverse(0, self.length, 0)
+        if self.fully_saved:
+            for t in range(self.length-1, -1, -1):
+                self._reverse(t, t+1, t)
+        else:
+            self._reverse(0, self.length, 0)
         self.diagnostics.update(checkpoints=len(self.slots), adjoint_steps=self.length,
                                 checkpoint_recomputations=self.replays-self.length,
                                 checkpoint_bytes=sum(a.capacity for d in self.slots for a in d.values()))

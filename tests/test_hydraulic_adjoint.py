@@ -118,3 +118,13 @@ def test_dry_floodplain_and_cfl_schedule():
     assert r["replay_error"] == 0. and r["checkpoint_recomputations"] > 0
     np.testing.assert_allclose(r["jvp"], r["frozen_fd"], atol=2.e-10, rtol=1.e-5)
     assert np.isfinite(r["adaptive_fd"])
+
+def test_saved_window_and_budget_agree():
+    answers = []
+    for budget in (2, 32):
+        s, rows, d, w = case(HancockSolver, mode="dynamic")
+        path = HydraulicLinearization(s, rows, checkpoint_budget=budget)
+        answers.append(path.vjp(w, fields=d))
+        assert (path.diagnostics["checkpoint_recomputations"] == 0) == (budget == 32)
+    for key in d:
+        np.testing.assert_array_equal(answers[0][key], answers[1][key])
