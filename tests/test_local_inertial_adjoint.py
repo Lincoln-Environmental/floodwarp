@@ -205,3 +205,19 @@ def test_shared_donor_links(drained):
         error = np.linalg.norm(tangent-reference)/np.linalg.norm(reference)
         print(drained, eps, error)
         assert error < 1.e-7
+
+
+def test_masked_native_input_and_weighted_gauges():
+    solver, direction, options = channel()
+    path = LocalInertialLinearization(solver, [Observation(.18, [1, 2, 1])], **options)
+    h = direction["water_depth"].copy()
+    h[3, 7] = np.nan  # A dry inactive cell would vanish in the hydraulic update.
+    with pytest.raises(ValueError, match="finite"):
+        path.jvp({"water_depth": wp.array(h, dtype=wp.float64, device="cpu")})
+    w = np.array([2., 0., 4.])
+    y = path.predictions + np.array([1., .5, -.1])
+    value, g = path.objective_gradient(y, w, fields=direction, cutoff=2.)
+    r = w*(path.predictions-y)
+    np.testing.assert_allclose(value, 4.*np.sum(np.hypot(1., r/2.)-1.))
+    np.testing.assert_allclose(sum(np.vdot(direction[k], g[k]) for k in g),
+        path.jvp(direction) @ (w*r/np.hypot(1., r/2.)), atol=1.e-12)

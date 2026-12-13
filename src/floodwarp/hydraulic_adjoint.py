@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import numpy as np
 import warp as wp
 
+from ._adjoint_checks import observation_loss
+from ._adjoint_finite import require_finite
 from . import full_swe_kernels as fv1
 from . import fv1_plus_kernels as hancock
 from . import fv2_kernels as muscl
@@ -686,7 +688,9 @@ class _Samples:
                 raise ValueError("Invalid hydraulic observation")
             if arr.size * width > np.iinfo(np.int32).max:
                 raise ValueError("Observation index exceeds int32")
-            nodes = wp.array(ids * width + row.component, dtype=wp.int32, device=arr.device)
+            # Widen first. A valid int8 or int16 cell index can overflow
+            # when converted to a three-component address.
+            nodes = wp.array(ids.astype(np.int32) * width + row.component, dtype=wp.int32, device=arr.device)
             scale = np.broadcast_to(row.scale, ids.shape).astype(float)
             offsets.append(np.broadcast_to(row.offset, ids.shape).astype(float))
             if not np.isfinite(scale).all() or not np.isfinite(offsets[-1]).all():
@@ -922,6 +926,7 @@ class HydraulicLinearization:
                 if value.dtype != arr.dtype or value.shape != arr.shape:
                     raise ValueError(f"Invalid direction for {key}")
                 wp.copy(arr, value)
+                require_finite(arr)
             else:
                 v = np.ascontiguousarray(value, dtype=float)
                 shape = (arr.size, 3) if arr.dtype == wp.vec3d else (arr.size,)
@@ -1002,16 +1007,18 @@ class HydraulicLinearization:
                                 checkpoint_bytes=sum(a.capacity for d in self.slots for a in d.values()))
         self.diagnostics["step_replays"] += self.replays
         if device:
+            for key in names:
+                require_finite(available[key].grad)
             return {key: wp.clone(available[key].grad) for key in names}
         result = {key: available[key].grad.numpy().copy() for key in names}
         if not all(np.isfinite(v).all() for v in result.values()):
             raise ArithmeticError("Nonfinite hydraulic adjoint")
         return result
 
-    def objective_gradient(self, targets, weights, **options):
+    def objective_gradient(self, targets, weights, *, cutoff=None, **options):
+        """Weighted least squares or soft-L1 with cutoff in standard deviations."""
         if self.predictions is None:
             self.predictions = self.replay()
-        error = self.predictions - np.asarray(targets, float)
-        scaled = np.asarray(weights, float) * error
-        return 0.5 * float(scaled @ scaled), self.vjp(weights * scaled, **options)
+        cost, seed = observation_loss(self.predictions, targets, weights, cutoff)
+        return cost, self.vjp(seed, **options)
 

@@ -261,3 +261,39 @@ def test_hancock_shared_structure_endpoint(limited):
         values.append(np.concatenate([solver.q.numpy()[gauges, 0],
                                       links.records.numpy()[:, 0], links.actual.numpy()[[1]]]))
     np.testing.assert_allclose(t, (values[1] - values[0]) / (2 * eps), rtol=1.e-7, atol=1.e-9)
+
+
+def test_narrow_ids_repeated_and_native_invalid_direction():
+    solver, _, d, _ = case(FullSWESolver)
+    ids = np.array([59, 0, 59], dtype=np.int8)
+    path = HydraulicLinearization(solver, [Observation(.06, ids)])
+    np.testing.assert_array_equal(path.predictions, solver.q.numpy()[ids, 0])
+    q = d["q"].copy()
+    q[59, 1] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        path.jvp({"q": wp.array(q, dtype=wp.vec3d, device="cpu")})
+    v = path.jvp(d)
+    seed = np.array([1., -2., .3])
+    g = path.vjp(seed, fields=d)
+    np.testing.assert_allclose(v @ seed, sum(np.vdot(d[k], g[k]) for k in d), atol=1.e-11)
+
+
+def test_loss_replay_and_bad_weights():
+    solver, rows, d, _ = case(FullSWESolver)
+    path = HydraulicLinearization(solver, rows, checkpoint_budget=2)
+    view = path.sample(rows)
+    y = path.predictions + .02
+    y[-1] += 1.
+    w = np.linspace(0., 100., len(y))
+    for bad in (-1., np.nan, np.ones(1)):
+        with pytest.raises(ValueError):
+            view.objective_gradient(y, bad)
+    with pytest.raises(ValueError):
+        view.objective_gradient(y[:1], w)
+    value, g = view.objective_gradient(y, w, fields=d, cutoff=2.)
+    def cost(e):
+        r = w * (forward(case(FullSWESolver, perturb=e)[0])-y)
+        return 4.*np.sum(np.hypot(1., r/2.)-1.)
+    np.testing.assert_allclose(value, cost(0.))
+    np.testing.assert_allclose(sum(np.vdot(d[k], g[k]) for k in d),
+        (cost(1.e-5)-cost(-1.e-5))/2.e-5, rtol=2.e-5)

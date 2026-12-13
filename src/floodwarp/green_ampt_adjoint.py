@@ -10,6 +10,7 @@ from copy import copy
 import numpy as np
 import warp as wp
 
+from ._adjoint_finite import require_finite
 from .config import PRECISION_MODE
 from .local_inertial_kernels import (
     _green_ampt_dry_source_depth,
@@ -224,6 +225,7 @@ def _assign(dst, value, name):
         if value.shape != dst.shape or value.dtype != dst.dtype or value.device != dst.device:
             raise ValueError(f"Expected {name} to match the solver array")
         wp.copy(dst, value)
+        require_finite(dst)
     else:
         a = np.ascontiguousarray(value, dtype=np.float64)
         if a.shape != dst.shape or not np.isfinite(a).all():
@@ -236,6 +238,7 @@ def _result(fields, names, device):
     for name in names:
         value = getattr(fields, name)
         if device:
+            require_finite(value)
             out[name] = wp.clone(value)
         else:
             out[name] = value.numpy().copy()

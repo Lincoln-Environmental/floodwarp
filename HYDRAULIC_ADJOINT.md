@@ -24,6 +24,20 @@ and boundary types are fixed. Use `vjp(weights, fields=..., device=True)` for
 device gradients. `sample(rows)` shares the step workspace for grid JVPs and
 VJPs at recorded times. Use views serially.
 
+Pass `cutoff=2.` to `objective_gradient` for soft-L1 fitting with
+independent errors. The default remains weighted least squares. Supply one
+finite target per prediction and either one scalar weight or a matching
+vector of nonnegative inverse standard deviations. A zero weight omits
+that observation. With standardized residual `r = weight * (prediction - target)`
+and positive cutoff `c`, the loss per row is `c² (sqrt(1 + (r/c)²) - 1)`.
+Its derivative with respect to the prediction is
+`weight * r / sqrt(1 + (r/c)²)`. A large residual retains bounded influence.
+
+This option also applies to the local inertial trajectory. Repeated node
+IDs retain separate observation rows. Component addresses are computed
+in int32 even for narrow integer node arrays. Native FP64 directions and
+returned device gradients are checked for nonfinite entries on the device.
+
 ## Prescribed stage time series on FV1
 
 Pass `stage_series_qx=model.stage_series_x` and
