@@ -13,9 +13,10 @@ __all__ = ["LocalInertialSolver", "FullSWESolver", "create_overland_solver", "Ex
 
 from .refinement import GridBuilder, RectilinearGrid
 from .local_refinement import LocalGrid
+from .leaf_transport import DEFAULT_LOCAL_ADVECTION
 from .local_fv1 import LocalFV1Solver
 
-__all__ += ["GridBuilder", "RectilinearGrid", "LocalGrid", "LocalFV1Solver"]
+__all__ += ["GridBuilder", "RectilinearGrid", "LocalGrid", "LocalFV1Solver", "DEFAULT_LOCAL_ADVECTION"]
 
 from .local_fv2 import LocalFV2Solver, LocalHancockSolver, LocalMUSCLEulerSolver, create_local_solver
 

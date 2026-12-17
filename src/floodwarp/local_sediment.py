@@ -4,7 +4,7 @@ import numpy as np
 import warp as wp
 
 from ._transport_core.sediment.warp_backend import _exchange, _manning_shear_value
-from .leaf_transport import LeafTransport, LeafWaterReceipt, field, reduction_size
+from .leaf_transport import DEFAULT_LOCAL_ADVECTION, LeafTransport, LeafWaterReceipt, field, reduction_size
 
 wp.set_module_options({"enable_backward": False, "fuse_fp": False})
 
@@ -88,7 +88,7 @@ class LocalSediment:
 
     def __init__(self, solver, initial_concentration=0., *, bed_inventory=0.,
                  settling_velocity=0., near_bed_factor=1., erosion_coefficient=0.,
-                 critical_shear_stress=1., advection="upwind"):
+                 critical_shear_stress=1., advection=DEFAULT_LOCAL_ADVECTION):
         g = self.graph = solver.graph
         self.time_s = solver.time
 

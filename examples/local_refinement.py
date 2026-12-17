@@ -3,10 +3,10 @@ import argparse
 
 import numpy as np
 
-from floodwarp import GridBuilder, create_local_solver
+from floodwarp import DEFAULT_LOCAL_ADVECTION, GridBuilder, create_local_solver
 
 
-def run(method, n, device="cpu", solver_method="fv1", advection="upwind"):
+def run(method, n, device="cpu", solver_method="fv1", advection=DEFAULT_LOCAL_ADVECTION):
     builder = GridBuilder(extent=(-10., 0., 10., 2.), base_size=20/n)
     builder.refine_lines([[(0., 0.), (0., 2.)]], cell_size=10/n, buffer=.7)
     grid = builder.build(method=method, block_size=2)
@@ -37,7 +37,8 @@ if __name__ == "__main__":
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--solver", choices=["hancock", "fv2", "fv1_muscl_euler", "fv1"],
                         default="fv1")
-    parser.add_argument("--advection", choices=["upwind", "muscl"], default="upwind")
+    parser.add_argument("--advection", choices=["muscl", "upwind"], default=DEFAULT_LOCAL_ADVECTION,
+                        help="Tracer advection (default: %(default)s)")
     args = parser.parse_args()
     for method in ("blocks", "quadtree"):
         errors = [run(method, n, args.device, args.solver, args.advection) for n in (40, 80, 160)]

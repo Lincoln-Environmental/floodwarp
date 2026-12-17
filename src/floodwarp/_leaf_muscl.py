@@ -143,6 +143,24 @@ def _reconstruct(g: Connections, geom: Geometry, volume: wp.array(dtype=wp.vec4d
     bounds[i] = wp.vec2d(lo-low[i], hi-low[i])
 
 
+@wp.func
+def _face_change(geom: Geometry, e: int, left: bool, slope: wp.vec4d, limits: wp.vec2d):
+    half = wp.where(left, wp.float64(.5), wp.float64(-.5))
+    change = slope[3]
+    if e < geom.horizontal:
+        face = e % geom.axis.shape[0]
+        t = geom.tangent[face]
+        offset = wp.where(left, t[0], t[1])
+        if geom.axis[face] == 0:
+            change += half*slope[0]+offset*slope[1]
+        else:
+            change += half*slope[1]+offset*slope[0]
+    elif e < geom.contact:
+        change += half*slope[2]
+    # The transverse offset at a split face can exceed a 1-D bound.
+    return wp.clamp(change, limits[0], limits[1])
+
+
 @wp.kernel
 def _antidiffusion(g: Connections, geom: Geometry, q: wp.array(dtype=wp.float64),
                    counter: wp.array(dtype=wp.float64), trace: wp.array(dtype=wp.vec4d),
@@ -155,28 +173,16 @@ def _antidiffusion(g: Connections, geom: Geometry, q: wp.array(dtype=wp.float64)
     if q[e] == zero and back == zero:
         correction[e] = zero
         return
-    i, j = g.left[e], g.right[e]
-    a, b = trace[i], trace[j]
-    left, right = a[3], b[3]
-    half = wp.float64(.5)
-    if e < geom.horizontal:
-        face = e % geom.axis.shape[0]
-        d = geom.axis[face]
-        t = geom.tangent[face]
-        if d == 0:
-            left += half*a[0]+t[0]*a[1]
-            right += -half*b[0]+t[1]*b[1]
-        else:
-            left += half*a[1]+t[0]*a[0]
-            right += -half*b[1]+t[1]*b[0]
-    elif e < geom.contact:
-        left += half*a[2]
-        right -= half*b[2]
-    # Limit the face traces before forming the two oriented mass fluxes.
-    # A transverse correction at a hanging face can exceed a 1-D bound.
-    left = wp.clamp(left, bounds[i][0], bounds[i][1])
-    right = wp.clamp(right, bounds[j][0], bounds[j][1])
-    correction[e] = q[e]*wp.where(q[e] >= zero, left, right)+back*(left-right)
+    # Most faces have a single donor, even for RK2 and BDF2 receipts.
+    forward = q[e] >= zero
+    i = wp.where(forward, g.left[e], g.right[e])
+    primary = _face_change(geom, e, forward, trace[i], bounds[i])
+    flux = q[e]*primary
+    if back > zero:
+        j = wp.where(forward, g.right[e], g.left[e])
+        reverse = _face_change(geom, e, not forward, trace[j], bounds[j])
+        flux += wp.where(forward, back, -back)*(primary-reverse)
+    correction[e] = flux
 
 
 @wp.func
@@ -191,13 +197,13 @@ def _fraction(room: wp.float64, request: wp.float64):
 def _allowances(g: Connections, volume: wp.array(dtype=wp.vec4d),
                 q: wp.array(dtype=wp.float64), counter: wp.array(dtype=wp.float64),
                 trace: wp.array(dtype=wp.vec4d), bounds: wp.array(dtype=wp.vec2d),
-                correction: wp.array(dtype=wp.float64), ratios: wp.array(dtype=wp.vec3d)):
+                correction: wp.array(dtype=wp.float64), withdrawal: wp.array(dtype=wp.float64)):
     i = wp.tid()
     zero = wp.float64(0.)
     limit = bounds[i]
     v = volume[i]
     if v[0] <= zero or v[1] <= zero:
-        ratios[i] = wp.vec3d(zero)
+        withdrawal[i] = zero
         return
     incoming, outgoing = v[2], v[3]
     external = v[3]*trace[i][3]
@@ -222,29 +228,10 @@ def _allowances(g: Connections, volume: wp.array(dtype=wp.vec4d),
     # Zalesak flux correction in mass units, including external withdrawals.
     rise = wp.min(blend, _fraction(v[1]*limit[1], gain))
     fall = wp.min(blend, _fraction(-v[1]*limit[0], loss))
-    ratios[i] = wp.vec3d(rise, fall, external*wp.where(external > zero, fall, rise))
-
-
-@wp.kernel
-def _correct(g: Connections, volume: wp.array(dtype=wp.vec4d), correction: wp.array(dtype=wp.float64),
-             ratios: wp.array(dtype=wp.vec3d), candidate: wp.array(dtype=wp.float64),
-             sink: wp.array(dtype=wp.float64)):
-    i = wp.tid()
-    r = ratios[i]
-    sink[i] = sink[i]*candidate[i]+r[2]
-    capacity = volume[i][1]
-    if capacity <= wp.float64(0.):
-        return
-    change = -r[2]
-    for p in range(g.offsets[i], g.offsets[i+1]):
-        k = g.edges[p]
-        e = wp.abs(k)-1
-        j = wp.where(k > 0, g.right[e], g.left[e])
-        out = wp.where(k > 0, correction[e], -correction[e])
-        other = ratios[j]
-        fraction = wp.where(out > wp.float64(0.), wp.min(r[1], other[0]), wp.min(r[0], other[1]))
-        change -= fraction*out
-    candidate[i] += change/capacity
+    # The face kernel has consumed all bounds. Reuse this cell's slot
+    # for limiter ratios and the idle Jacobi buffer for the sink correction.
+    bounds[i] = wp.vec2d(rise, fall)
+    withdrawal[i] = external*wp.where(external > zero, fall, rise)
 
 
 class MidpointMUSCL:
@@ -258,7 +245,6 @@ class MidpointMUSCL:
         self.volume = wp.empty(graph.n, dtype=wp.vec4d, device=graph.device)
         self.trace = wp.empty_like(self.volume)
         self.bounds = wp.empty(graph.n, dtype=wp.vec2d, device=graph.device)
-        self.ratios = wp.empty(graph.n, dtype=wp.vec3d, device=graph.device)
         self.correction = graph.empty(graph.m)
         self._graphs = {}
 
@@ -272,16 +258,14 @@ class MidpointMUSCL:
             wp.launch(_antidiffusion, dim=g.m, device=g.device, inputs=[
                 g.conn, geom, tracer._adv, counter, self.trace, self.bounds, self.correction])
         wp.launch(_allowances, dim=g.n, device=g.device, inputs=[
-            g.conn, self.volume, tracer._adv, counter, self.trace, self.bounds, self.correction, self.ratios])
-        wp.launch(_correct, dim=g.n, device=g.device, inputs=[
-            g.conn, self.volume, self.correction, self.ratios, tracer._candidate, tracer._sink])
+            g.conn, self.volume, tracer._adv, counter, self.trace, self.bounds, self.correction, tracer._work])
 
     def apply(self, tracer, counter):
         device = tracer.graph.device
         if not device.is_cuda:
             self._launch(tracer, counter)
             return
-        key = tracer._candidate.ptr, tracer._sink.ptr, counter.ptr
+        key = tracer._candidate.ptr, counter.ptr
         if key not in self._graphs:
             with wp.ScopedCapture(device=device) as capture:
                 self._launch(tracer, counter)

@@ -10,10 +10,10 @@ from pathlib import Path
 
 import numpy as np
 
-from floodwarp import GridBuilder, create_local_solver, RectilinearGrid
+from floodwarp import DEFAULT_LOCAL_ADVECTION, GridBuilder, create_local_solver, RectilinearGrid
 
 
-def run(method, device="cpu", solver_method="hancock", advection="upwind"):
+def run(method, device="cpu", solver_method="hancock", advection=DEFAULT_LOCAL_ADVECTION):
     data = Path(__file__).parent / "purau"
     metadata = json.loads((data / "provenance.json").read_text())
     step, _, x0, _, _, y1 = metadata["transform"][:6]
@@ -60,7 +60,8 @@ if __name__ == "__main__":
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--solver", choices=["hancock", "fv2", "fv1_muscl_euler", "fv1"],
                         default="hancock")
-    parser.add_argument("--advection", choices=["upwind", "muscl"], default="upwind")
+    parser.add_argument("--advection", choices=["muscl", "upwind"], default=DEFAULT_LOCAL_ADVECTION,
+                        help="Tracer advection (default: %(default)s)")
     args = parser.parse_args()
     for method in ("blocks", "quadtree"):
         run(method, args.device, args.solver, args.advection)

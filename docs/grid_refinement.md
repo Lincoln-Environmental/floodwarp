@@ -181,7 +181,7 @@ water = create_overland_solver(grid=grid, solver_method="hancock",
                                bed_elevation=0., manning_n=.025, device="cpu")
 water.set_water_depth(.2)
 water.set_source_rates(rain=1.e-5, infil=2.e-6)
-tracer = water.create_solute_transport(1., advection="muscl")
+tracer = water.create_solute_transport(1.)
 receipt = water.step_with_receipt(remaining_time=.1)
 budget = tracer.advance(receipt, inflow=.5)
 print(receipt.duration_s, abs(receipt.defect()).max(), budget)
@@ -251,7 +251,7 @@ requested. The following continues the surface example.
 
 ```python
 sediment = water.create_sediment_transport(
-    .2, advection="muscl", bed_inventory=.1, settling_velocity=.002,
+    .2, bed_inventory=.1, settling_velocity=.002,
     critical_shear_stress=1., erosion_coefficient=.0001)
 interval = water.step_with_receipt(remaining_time=.05)
 report = sediment.advance(interval, infiltration_transmission=0.)
@@ -298,9 +298,9 @@ Prescribed boundary values add a source and an implicit removal. Read
 their net effect from the balance. Replaying an unbalanced receipt or
 one with a different mesh or clock fails before committing the tracer.
 
-Choose `advection="muscl"` in `create_solute_transport` or
-`create_heat_transport` for second-order advection in smooth wet regions.
-Keep `advection="upwind"` (default) to reproduce the implicit donor scheme.
+Local `create_solute_transport` and `create_heat_transport` default to
+`advection="muscl"` for second-order advection in smooth wet regions.
+Pass `advection="upwind"` to reproduce the previous implicit donor scheme.
 For suspended sediment the same option affects the mobile mass between
 bed exchanges. Use its report for the total export.
 
@@ -336,29 +336,47 @@ calls commit separately.
 
 The fixed mesh and sparse face lists are built on the host. Warp keeps
 flow and transport arrays on the selected device. CUDA uses block reductions
-and graph replay for repeated operations. Run these checks from the checkout.
+and graph replay for repeated operations. With conditional graph support
+(CUDA toolkit and driver 12.4 or newer) and an iteration limit divisible
+by four, the implicit mixing solver checks convergence on the GPU every
+four sweeps. It reads the iteration count with the final budget. Other
+configurations use host convergence checks.
+
+### Checking accuracy and performance
+
+The local tests run on CPU and the first CUDA device when available. The routine
+run compares the default and upwind on the same 80-cell base resolution.
+`--full-refinement` includes the 160-cell cases used in CI. Add `-s -k pulse`
+to print water-volume-weighted absolute errors relative to the exact
+tracer mass, plus the loss in peak concentration.
 
 ```sh
 python -m examples.local_refinement
-python -m examples.local_refinement --solver hancock --advection muscl
-python -m examples.local_terrain --solver fv2 --advection muscl
-python -m pytest -q tests/test_local_refinement.py tests/test_local_regressions.py tests/test_local_order.py tests/test_local_tracer_order.py
+python -m examples.local_refinement --solver hancock --advection upwind
+python -m examples.local_terrain --solver fv2
+python -m pytest -q tests/local
+python -m pytest -q tests/local --full-refinement
 python -m examples.local_refinement --device cuda:0
-python -m benchmarks.local_refinement --device cuda:0 --size 64 --steps 20 --solver fv2 --advection muscl
+python -m benchmarks.local_refinement --device cuda:0 --size 64 --steps 20 --solver fv2
 ```
 
 The benchmark excludes mesh construction, compilation and warmup. It
 synchronizes before and after timing accepted water and solute steps.
-Use `--device cpu` for a host run. The tests include cell-averaged cosine
-diffusion and a discontinuous tracer crossing split faces.
+Add `--tracer-only` to replay steady water transfers and time just the
+tracer. Compare with `--advection upwind` on the same device and mesh.
+Use `--device cpu` for a host run. The tests also cover cell-averaged
+cosine diffusion and a discontinuous tracer crossing split faces.
 
-The [MUSCL test](../tests/test_local_tracer_order.py) compares a translated
-smooth pulse against exact cell averages evaluated by quadrature.
-The surface test advects the pulse at 1 m/s for 0.2 s across the two
-2:1 transitions. Increasing the base resolution from 80 to 160 columns
-reduced mean absolute concentration error from 0.00162 to 0.000420 on
-blocks and 0.000433 on the quadtree. Upwind errors on the finer meshes
-were 0.0166 and 0.0170, respectively.
+The [pulse test](../tests/local/test_tracers.py) compares cell averages
+with the analytical translation of a smooth unit pulse, integrated by
+quadrature. Both schemes use identical accepted water transfers.
+The surface velocity is 1 m/s and the duration is 0.2 s. The pulse
+crosses two 2:1 transitions. At 160 base columns the CPU results were
+
+| Mesh | MUSCL mean absolute error | MUSCL relative error | Upwind relative error | MUSCL peak loss |
+| --- | ---: | ---: | ---: | ---: |
+| Blocks | 0.000420 | 0.249% | 9.860% | 0.781% |
+| Quadtree | 0.000433 | 0.256% | 10.067% | 0.796% |
 
 The example checks convergence to the Ritter dry-bed dam-break solution
 and releases a tracer into the moving water after one second.

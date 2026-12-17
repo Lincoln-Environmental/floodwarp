@@ -11,6 +11,9 @@ from ._leaf_faces import LeafFaces
 wp.set_module_options({"enable_backward": False, "fuse_fp": False})
 
 
+DEFAULT_LOCAL_ADVECTION = "muscl"
+
+
 def reduction_size(n, device):
     # Tile collectives need every lane, even in a partially occupied final block.
     lanes = 256 if device.is_cuda else 1
@@ -327,27 +330,33 @@ def _load(g: Connections, transfer: wp.array(dtype=wp.float64),
           tolerance: wp.float64, invalid: wp.array(dtype=wp.int32),
           forcing: wp.array(dtype=wp.vec4d), bulk: wp.array(dtype=wp.float64),
           transmitted: wp.array(dtype=wp.float64), sink: wp.array(dtype=wp.float64),
-          capacities: wp.array(dtype=wp.vec4d)):
+          capacities: wp.array(dtype=wp.vec4d), candidate: wp.array(dtype=wp.float64)):
     i = wp.tid()
     # Validate the exact arrays consumed by this launch. A receipt may be
     # shared by several tracers and its device buffers remain mutable.
     available = start[i]+incoming[i]
     removed = end[i]+outgoing[i]
     residual = (end[i]-start[i])+(outgoing[i]-incoming[i])
+    # Accumulate the diagonal during the same CSR walk as validation.
+    exported = wp.float64(0.)
     traffic = available+removed
     for p in range(g.offsets[i], g.offsets[i+1]):
         k = g.edges[p]
         q = transfer[wp.abs(k)-1]
-        residual += wp.where(k > 0, q, -q)
+        out = wp.where(k > 0, q, -q)
+        residual += out
         traffic += wp.abs(q)
         if normal.shape[0] > 0:
             back = normal[wp.abs(k)-1]
             if not wp.isfinite(back) or back < wp.float64(0.):
                 wp.atomic_max(invalid, 0, 1)
+            exported += back
+        exported += wp.max(wp.float64(0.), out)
     if (not wp.isfinite(traffic) or not wp.isfinite(residual)
             or wp.min(wp.min(start[i], end[i]), wp.min(incoming[i], outgoing[i])) < wp.float64(0.)
             or wp.abs(residual) > tolerance+wp.float64(3.e-14)*traffic):
         wp.atomic_max(invalid, 0, 1)
+    candidate[i] = old[i]
     rhs[i] = (start[i]+extra[i])*old[i] + carry[i] + source[i]*incoming[i]
     volume = end[i]+extra[i]
     removal = outgoing[i]
@@ -366,20 +375,12 @@ def _load(g: Connections, transfer: wp.array(dtype=wp.float64),
     sink[i] = removal
     diag[i] = volume+removal
     retained[i] = wp.float64(0.)
-    if mixture != 0 or diag[i] == wp.float64(0.):
-        exported = wp.float64(0.)
-        for p in range(g.offsets[i], g.offsets[i+1]):
-            k = g.edges[p]
-            if normal.shape[0] > 0:
-                exported += normal[wp.abs(k)-1]
-            q = transfer[wp.abs(k)-1]
-            exported += wp.max(wp.float64(0.), wp.where(k > 0, q, -q))
-        if diag[i]+exported == wp.float64(0.):
-            # A dry sink has zero concentration and stores incoming mass.
-            diag[i] = wp.float64(1.)
-            retained[i] = wp.float64(1.)
-        elif mixture != 0:
-            diag[i] += exported
+    if diag[i]+exported == wp.float64(0.):
+        # A dry sink has zero concentration and stores incoming mass.
+        diag[i] = wp.float64(1.)
+        retained[i] = wp.float64(1.)
+    elif mixture != 0:
+        diag[i] += exported
 
 
 @wp.kernel
@@ -402,8 +403,9 @@ def _upwind(g: Connections, q: wp.array(dtype=wp.float64), normal: wp.array(dtyp
             if incoming > wp.float64(0.):
                 mass += incoming*old[wp.where(k > 0, g.right[e], g.left[e])]
         updated[i] = mass/diag[i]
-        change = wp.abs(updated[i]-old[i])
-        size = wp.abs(updated[i])
+        if check != 0:
+            change = wp.abs(updated[i]-old[i])
+            size = wp.abs(updated[i])
     if check != 0:
         if lanes > 1:
             change = wp.tile_max(wp.tile(change))[0]
@@ -414,12 +416,53 @@ def _upwind(g: Connections, q: wp.array(dtype=wp.float64), normal: wp.array(dtyp
 
 
 @wp.kernel
+def _begin_sweeps(repeat: wp.array(dtype=wp.int32), progress: wp.array(dtype=wp.float64),
+                  rtol: wp.float64, atol: wp.float64, maxiter: wp.float64):
+    # Per-call values must not be baked into the cached graph.
+    repeat[0] = 1
+    progress[0] = wp.float64(0.)
+    progress[1] = wp.float64(0.)
+    progress[2] = rtol
+    progress[3] = atol
+    progress[4] = maxiter
+
+
+@wp.kernel
+def _check_sweeps(repeat: wp.array(dtype=wp.int32), progress: wp.array(dtype=wp.float64),
+                  report: wp.array(dtype=wp.float64)):
+    count = report[7]+wp.float64(4.)
+    converged = progress[0] <= progress[3]+progress[2]*progress[1]
+    exhausted = count >= progress[4]
+    report[7] = wp.where(exhausted and not converged, wp.float64(-1.), count)
+    repeat[0] = wp.where(converged or exhausted, 0, 1)
+    progress[0] = wp.float64(0.)
+    progress[1] = wp.float64(0.)
+
+
+@wp.func
+def _limited_mass(g: Connections, i: int, flux: wp.array(dtype=wp.float64),
+                  ratios: wp.array(dtype=wp.vec2d), withdrawal: wp.float64):
+    change = -withdrawal
+    r = ratios[i]
+    for p in range(g.offsets[i], g.offsets[i+1]):
+        k = g.edges[p]
+        e = wp.abs(k)-1
+        j = wp.where(k > 0, g.right[e], g.left[e])
+        out = wp.where(k > 0, flux[e], -flux[e])
+        other = ratios[j]
+        fraction = wp.where(out > wp.float64(0.), wp.min(r[1], other[0]), wp.min(r[0], other[1]))
+        change -= fraction*out
+    return change
+
+
+@wp.kernel
 def _ledger(c: wp.array(dtype=wp.float64), end: wp.array(dtype=wp.float64),
             outgoing: wp.array(dtype=wp.float64), extra: wp.array(dtype=wp.float64),
             rhs: wp.array(dtype=wp.float64), retained: wp.array(dtype=wp.float64),
             old: wp.array(dtype=wp.float64), source: wp.array(dtype=wp.float64),
             injected: wp.array(dtype=wp.float64), report: wp.array(dtype=wp.float64), lanes: int,
-            invalid: wp.array(dtype=wp.int32), corrected: int, predictor: wp.array(dtype=wp.float64)):
+            invalid: wp.array(dtype=wp.int32), g: Connections, flux: wp.array(dtype=wp.float64),
+            ratios: wp.array(dtype=wp.vec2d), withdrawal: wp.array(dtype=wp.float64), check_bounds: int):
     i = wp.tid()
     if i == 0:
         report[6] = wp.float64(invalid[0])
@@ -430,55 +473,66 @@ def _ledger(c: wp.array(dtype=wp.float64), end: wp.array(dtype=wp.float64),
     high = wp.float64(0.)
     bound = wp.float64(0.)
     if i < c.shape[0]:
+        capacity = end[i]+extra[i]
+        predictor = c[i]
+        value = predictor
         if retained[i] > wp.float64(0.):
-            retained[i] = c[i]
-            c[i] = wp.float64(0.)
-        if corrected == 0:
-            outgoing[i] = c[i]*outgoing[i]
-        elif end[i]+extra[i] == wp.float64(0.):
-            # The midpoint export is already recorded separately. A fully
-            # drained donor has no remaining aqueous concentration.
-            c[i] = wp.float64(0.)
-        export = outgoing[i]
-        inventory = c[i]*(end[i]+extra[i]) + retained[i]
+            retained[i] = predictor
+            value = wp.float64(0.)
+        export = value*outgoing[i]
+        if ratios.shape[0] > 0:
+            # The limiter reads only frozen face and ratio data, so the
+            # final update and accounting can share this cell pass.
+            export += withdrawal[i]
+            if capacity > wp.float64(0.):
+                value += _limited_mass(g, i, flux, ratios, withdrawal[i])/capacity
+            else:
+                value = wp.float64(0.)
+        c[i] = value
+        outgoing[i] = export
+        inventory = value*capacity+retained[i]
         supplied = rhs[i]
-        low = c[i]
-        high = c[i]
-        if predictor.shape[0] > 0 and end[i]+extra[i] > wp.float64(0.):
-            low = wp.min(low, predictor[i])
-            high = wp.max(high, predictor[i])
-        bound = old[i]
-        if injected[i] > wp.float64(0.):
-            bound = wp.max(bound, source[i])
+        if check_bounds != 0:
+            # Check both the dispersive predictor and the corrected value
+            # without a second copy of the entire concentration field.
+            low, high = value, value
+            if capacity > wp.float64(0.):
+                low, high = wp.min(value, predictor), wp.max(value, predictor)
+            bound = old[i]
+            if injected[i] > wp.float64(0.):
+                bound = wp.max(bound, source[i])
     if lanes > 1:
         inventory = wp.tile_sum(wp.tile(inventory))[0]
         export = wp.tile_sum(wp.tile(export))[0]
         supplied = wp.tile_sum(wp.tile(supplied))[0]
-        low = wp.tile_min(wp.tile(low))[0]
-        high = wp.tile_max(wp.tile(high))[0]
-        bound = wp.tile_max(wp.tile(bound))[0]
+        if check_bounds != 0:
+            low = wp.tile_min(wp.tile(low))[0]
+            high = wp.tile_max(wp.tile(high))[0]
+            bound = wp.tile_max(wp.tile(bound))[0]
     if i % lanes == 0:
         wp.atomic_add(report, 0, inventory)
         wp.atomic_add(report, 1, export)
         wp.atomic_add(report, 2, supplied)
-        wp.atomic_min(report, 3, low)
-        wp.atomic_max(report, 4, high)
-        wp.atomic_max(report, 5, bound)
+        if check_bounds != 0:
+            wp.atomic_min(report, 3, low)
+            wp.atomic_max(report, 4, high)
+            wp.atomic_max(report, 5, bound)
 
 
 class LeafTransport:
     """Conservative advection and scalar dispersion using accepted leaf transfers.
 
-    Select advection="muscl" for a bounded second-order midpoint correction
-    in wet cells or "upwind" (default) for the implicit donor mixture.
+    The default MUSCL scheme applies a bounded second-order midpoint
+    correction in wet cells. Select "upwind" for the implicit donor mixture.
 
     An additional immobile capacity in water-equivalent m³ allows passive heat
     with a shared temperature. Dispersion is in m²/s. State stays on the device.
     """
 
-    def __init__(self, graph, shape, initial, time_s, *, capacity_m3=0., signed=False, advection="upwind"):
+    def __init__(self, graph, shape, initial, time_s, *, capacity_m3=0., signed=False, advection=DEFAULT_LOCAL_ADVECTION):
         self.advection = advection
         self._muscl = None
+        self._empty_limits = wp.empty(0, dtype=wp.vec2d, device=graph.device)
         self._empty_capacities = wp.empty(0, dtype=wp.vec4d, device=graph.device)
         self.graph, self.shape, self.time_s = graph, shape, time_s
         self.signed = signed
@@ -495,7 +549,10 @@ class LeafTransport:
         self._sink = graph.empty()
         self._exported = wp.zeros_like(self.values)
         self.rhs, self.source, self._candidate, self._next_retained = (graph.empty() for _ in range(4))
-        self.totals = wp.zeros(7, dtype=wp.float64, device=graph.device)
+        self.totals = wp.zeros(8, dtype=wp.float64, device=graph.device)
+        self._progress = graph.empty(5)
+        self._repeat = wp.empty(1, dtype=wp.int32, device=graph.device)
+        self._device_loop = graph.device.is_cuda and wp.is_conditional_graph_supported()
         self._invalid = wp.zeros(1, dtype=wp.int32, device=graph.device)
 
     @property
@@ -567,16 +624,36 @@ class LeafTransport:
         for i in range(count):
             wp.launch(_upwind, dim=size, block_dim=lanes, device=g.device, inputs=[
                 g.conn, self._adv, normal, self.rhs, self._diag, old, new,
-                self.totals, int(i == count-1), lanes])
+                self._progress, int(i == count-1), lanes])
             old, new = new, old
         if count % 2:
             wp.copy(self._candidate, old)
 
+    def _iteration_batch(self, normal):
+        self._sweeps(4, normal)
+        wp.launch(_check_sweeps, dim=1, device=self.graph.device,
+                  inputs=[self._repeat, self._progress, self.totals])
+
     def _solve_upwind(self, rtol, atol, maxiter, normal):
         device = self.graph.device
+        if self._device_loop and maxiter % 4 == 0:
+            # Read the iteration count with the final ledger. A failed solve
+            # only touches candidate buffers and cannot commit a tracer.
+            wp.launch(_begin_sweeps, dim=1, device=device,
+                      inputs=[self._repeat, self._progress, rtol, atol, float(maxiter)])
+            key = self._candidate.ptr, normal.ptr, "loop"
+            if key not in self._graphs:
+                with wp.ScopedCapture(device=device) as capture:
+                    wp.capture_while(self._repeat, self._iteration_batch, normal=normal)
+                self._graphs[key] = capture.graph
+            wp.capture_launch(self._graphs[key])
+            return 0
+
+        # CPU, older drivers and a final partial batch retain the same
+        # four-sweep convergence check and exact user iteration cap.
         for start in range(0, maxiter, 4):
             count = min(4, maxiter-start)
-            self.totals.zero_()
+            self._progress.zero_()
             if device.is_cuda and count == 4:
                 # The two candidate buffers alternate after each committed step.
                 key = self._candidate.ptr, normal.ptr
@@ -587,7 +664,7 @@ class LeafTransport:
                 wp.capture_launch(self._graphs[key])
             else:
                 self._sweeps(count, normal)
-            change, magnitude = self.totals.numpy()[:2]
+            change, magnitude = self._progress.numpy()[:2]
             if change <= atol+rtol*magnitude:
                 return start+count
         raise ArithmeticError("Local upwind solve failed. Reduce the interval or increase maxiter.")
@@ -609,7 +686,8 @@ class LeafTransport:
             self._muscl = MidpointMUSCL(g)
         capacities = self._muscl.volume if corrected else self._empty_capacities
         candidate, retained = self._candidate, self._next_retained
-        wp.copy(self._adv, receipt.face_volumes)
+        if self._adv is not receipt.face_volumes:
+            wp.copy(self._adv, receipt.face_volumes)
         counter = self._zero
         if receipt.counterflow_m3 is not None and g.m:
             # Reuse a stable address for captured upwind sweeps. Two
@@ -617,7 +695,8 @@ class LeafTransport:
             if self._counter is None:
                 self._counter = g.empty(g.m)
             counter = self._counter
-            wp.copy(counter, receipt.counterflow_m3)
+            if counter is not receipt.counterflow_m3:
+                wp.copy(counter, receipt.counterflow_m3)
         diffuse = bool(dispersion and g.m)
         if diffuse:
             if self.op is None:
@@ -632,35 +711,33 @@ class LeafTransport:
         self._invalid.zero_()
         it, limited, normal = 0, False, counter
         while True:
-            wp.copy(candidate, self.values)
+            self.totals.zero_()
             mixture = limited or not diffuse
             wp.launch(_load, dim=g.n, device=g.device, inputs=[
                 g.conn, self._adv, receipt.water_start, receipt.water_end, receipt.injection,
                 receipt.extraction, self.extra, self.source, self.values, self.retained,
                 self.rhs, self._diag, retained, int(mixture), normal, receipt.tolerance_m3, self._invalid,
-                forcing, g.volumes, transmitted, self._sink, capacities])
+                forcing, g.volumes, transmitted, self._sink, capacities, candidate])
             if mixture:
                 it += self._solve_upwind(rtol, atol, maxiter, normal)
             else:
                 it += self.op.solve(self.rhs, candidate, rtol=rtol, atol=atol, maxiter=maxiter)
-            predictor = self._zero
             if corrected:
-                if not mixture and not self.signed:
-                    # A correction can hide an extremum in the dispersive
-                    # predictor. Check both states in the same reduction.
-                    predictor = self._work
-                    wp.copy(predictor, candidate)
                 # Only hydraulic counterflow is advected. The fallback
                 # dispersion conductance in normal is already implicit.
                 self._muscl.apply(self, counter)
-            self.totals.zero_()
             wp.launch(_ledger, dim=size, block_dim=lanes, device=g.device, inputs=[
                 candidate, receipt.water_end, self._sink, self.extra, self.rhs,
                 retained, self.values, self.source, receipt.injection, self.totals, lanes, self._invalid,
-                int(corrected), predictor])
-            total, exported, supplied, minimum, maximum, bound, invalid = self.totals.numpy()
+                g.conn, self._muscl.correction if corrected else self._zero,
+                self._muscl.bounds if corrected else self._empty_limits, self._work,
+                int(not mixture and not self.signed)])
+            total, exported, supplied, minimum, maximum, bound, invalid, sweeps = self.totals.numpy()
             if invalid:
                 raise ArithmeticError("Invalid or unbalanced water receipt")
+            if sweeps < 0:
+                raise ArithmeticError("Local upwind solve failed. Reduce the interval or increase maxiter.")
+            it += int(sweeps)
             error = float(total+exported-supplied)
             if not np.isfinite(error):
                 raise ArithmeticError("Nonfinite transport budget")
@@ -689,7 +766,7 @@ class LeafTransport:
 class LeafHeat(LeafTransport):
     """Passive sensible heat in water-equivalent units, including immobile capacity."""
 
-    def __init__(self, graph, shape, initial, time_s, *, solid_capacity_m3=0., advection="upwind"):
+    def __init__(self, graph, shape, initial, time_s, *, solid_capacity_m3=0., advection=DEFAULT_LOCAL_ADVECTION):
         super().__init__(graph, shape, initial, time_s, capacity_m3=solid_capacity_m3,
                          signed=True, advection=advection)
 
