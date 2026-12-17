@@ -116,8 +116,8 @@ compiler measurements against the first graded implementation (52a1148a).
 
 Install the `grid` extra. Local meshes keep a single fixed leaf per plan cell
 and split a shared face wherever two fine cells meet a coarse neighbour.
-A face joins levels differing by at most one. All cells are active. The
-builder covers the supplied extent exactly, including partial edge tiles.
+Adjacent levels differ by at most one. The initial mesh covers the
+supplied extent, including partial edge tiles.
 
 | `builder.build(method=...)` | Where refinement applies |
 | --- | --- |
@@ -142,6 +142,31 @@ both north-first structured arrays and leaf vectors, with optional leading
 dimensions. Set `extensive=True` for cell totals. Recompute well and line
 locations using `well_entries` and `line_entries`. A local plan goes directly
 into the local solver, with no row reversal or `solver_kwargs`.
+
+Both local solvers can also use an unmasked block or quadtree grid
+constructed by DarcyWarp. They derive the exposed lengths directly
+from its internal faces, preserving the original leaf IDs.
+
+### Active masks and transfers
+
+To exclude cells, use `grid = parent.restrict(active)` before constructing
+the solvers. Supply a Boolean vector in parent leaf order. Gather a field
+with `values[..., grid.parent_ids]`. The compact grid keeps the original
+extent and excludes inactive cells from volumes, line intersections and
+internal flows. A line keeps its original chainage across a gap. In a
+layered model the same plan mask applies at every depth.
+
+Each exposed segment takes the boundary condition for its outward
+direction, including the edges of holes. For a coarse cell with one
+missing fine neighbour only half its face is exposed. Use
+`grid.boundary_spans(side)` alongside `grid.boundary_cells(side)` for
+the actual lengths. Split faces with too few neighbours to estimate
+a tangential gradient use the normal half-cell resistances.
+
+Remap between grids with a common outer extent. The overlap calculation
+uses relative coordinates to preserve small cells at projected origins.
+Uncovered target area contributes zero. Extensive transfers retain the
+portion inside the common active footprint.
 
 ### Surface flow
 
@@ -174,9 +199,41 @@ an exact interval and reject it if unsafe. For water alone,
 `run_device_loop(duration=...)` batches CUDA graph launches. A failed call
 restores water and accounting. This path is separate from the experimental
 fixed-block raster solver. Higher-order reconstruction, local inertia,
-structures, sediment and particles keep their existing structured paths.
-For prescribed infiltration into layered soil, see RichardsWarp's
-`advance_local_infiltration` and share the same grid object.
+structures and particles keep their existing structured paths.
+
+To couple to layered soil, give both solvers the same grid and terrain
+and call RichardsWarp's `advance_local_infiltration`. The default transfers
+actual prescribed infiltration. With `mode="head"` set surface infiltration
+to zero and let the solver determine infiltration and return flow from
+ponding and soil pressure. Both modes support paired solute and heat
+states. The receipt separates `rainfall_m3` and `interface_m3` (positive
+downward) from total injection and extraction. The cumulative ledger
+counts infiltration and exfiltration separately.
+
+### Suspended sediment
+
+Create the sediment state before the flow step to capture Manning shear
+at both ends of the interval. The flow solver skips shear recording until
+requested. The following continues the surface example.
+
+```python
+sediment = water.create_sediment_transport(
+    .2, bed_inventory=.1, settling_velocity=.002,
+    critical_shear_stress=1., erosion_coefficient=.0001)
+interval = water.step_with_receipt(remaining_time=.05)
+report = sediment.advance(interval, infiltration_transmission=0.)
+print(report["suspended_mass"], report["bed_mass"], report["mass_error"])
+```
+
+Concentrations use kg/m³ and bed inventory uses kg/m². Half steps of
+settling and erosion surround implicit transport. Settling velocity is
+in m/s. Erosion is limited by finite bed stock and scales with positive
+excess shear relative to the critical stress. Supply `bed_shear_pa` to
+override the endpoint mean. Infiltration carries the specified fraction
+of local concentration into the soil. The rest stays mobile while wet
+and deposits on complete drying. Exports include boundary outflow.
+The hydraulic bed stays fixed. This tracer does not update a soil
+sediment state.
 
 ### Local transport and verification
 
@@ -192,9 +249,26 @@ for passive temperature with optional immobile, water-equivalent heat
 capacity in m³ per cell. `temperature()` returns the signed field.
 Heat budgets are in temperature times water-equivalent volume.
 
+Pass `mass_loading` to `tracer.advance` for additional mass per cell over
+the accepted interval. A positive `dispersion` allows fixed exterior
+concentrations, for example `dispersion_boundaries={"west": 0., "east": 1.}`.
+On a heat state use `temperature_boundaries` for prescribed temperatures,
+`power_w` for cell power and `heat_flux` for inward W/m² by side. Use one
+thermal condition per side. The default volumetric `water_capacity` is
+4.18 million J/(m³ K). Lateral heat flux uses the final water depth
+times the exposed edge length. Top and bottom heat fluxes use plan area.
+Prescribed temperatures apply to lateral faces.
+
+For each scalar, `inventory + exported - supplied` is the mass or heat
+balance error. `supplied` includes starting inventory and sources.
+Prescribed boundary values add a source and an implicit removal. Read
+their net effect from the balance. Replaying an unbalanced receipt or
+one with a different mesh or clock fails before committing the tracer.
+
 Implicit upwind transport iterates nonnegative mixtures using accepted water
 transfers. With diffusion, the solver uses the corrected split-face stencil.
-If the solute develops new extrema, the entire interval is recomputed with
+If a corrected solute update becomes negative or exceeds the unforced
+upper bound, the solver recomputes the interval with
 the primary two-cell terms, retaining one conservative flux per subface.
 The budget reports this with `limited_dispersion`. Reduce the interval or
 increase `maxiter` if the linear iteration cannot converge. A failed transport
@@ -207,7 +281,8 @@ and graph replay for repeated operations. Run these checks from the checkout.
 
 ```sh
 python -m examples.local_refinement
-python -m pytest -q tests/test_local_refinement.py
+python -m examples.local_terrain
+python -m pytest -q tests/test_local_refinement.py tests/test_local_regressions.py
 python -m examples.local_refinement --device cuda:0
 python -m benchmarks.local_refinement --device cuda:0 --size 64 --steps 20
 ```
@@ -218,3 +293,9 @@ Use `--device cpu` for a host run. The tests include cell-averaged cosine
 diffusion and a discontinuous tracer crossing split faces.
 The example checks convergence to the Ritter dry-bed dam-break solution
 and releases a tracer into the moving water after one second.
+
+The [masked terrain example](../examples/local_terrain.py) runs the
+[Orton Bradley installation crop](../examples/purau/README.md) on
+both meshes. It applies the supplied storm for 120 s over 18,975 m²,
+opens north-facing edges and checks water and tracer balances. The
+storm and boundary conditions are illustrative.

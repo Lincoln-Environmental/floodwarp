@@ -1,5 +1,6 @@
 """First-order shallow water on fixed, balanced local grids."""
 import math
+from dataclasses import replace
 
 import numpy as np
 import warp as wp
@@ -39,12 +40,17 @@ class Cells:
     incoming: wp.array(dtype=wp.float64)
     outgoing: wp.array(dtype=wp.float64)
     totals: wp.array(dtype=wp.vec4d)
+    precipitation: wp.array(dtype=wp.float64)
+    transfer: wp.array(dtype=wp.float64)
+    returned: wp.array(dtype=wp.float64)
 
 
 @wp.kernel
 def _begin(ctrl: wp.array(dtype=wp.float64), cap: wp.float64):
-    # elapsed, duration, dt, accepted steps, error
-    ctrl[2] = wp.where(ctrl[4] == wp.float64(0.), wp.min(cap, ctrl[1]-ctrl[0]), wp.float64(0.))
+    # elapsed, duration, dt, accepted steps, error, rounding correction
+    remaining = (ctrl[1]-ctrl[0])+ctrl[5]
+    active = ctrl[4] == wp.float64(0.) and ctrl[0] < ctrl[1]
+    ctrl[2] = wp.where(active, wp.min(cap, remaining), wp.float64(0.))
 
 
 @wp.func
@@ -75,8 +81,9 @@ def _face(c: Cells, f: Faces, k: int, gravity: wp.float64, dry: wp.float64, cfl:
         r = wp.where(a < 0, inside, ghost)
         zl, zr = z, z
     top = wp.max(zl, zr)
-    l = swe.reconstruct(l, zl, top, dry)
-    r = swe.reconstruct(r, zr, top, dry)
+    # Subtract the datum first so thin films survive large map elevations.
+    l = swe.reconstruct(l, zl-top, zero, dry)
+    r = swe.reconstruct(r, zr-top, zero, dry)
     pressure = wp.float64(.5)*gravity*wp.vec2d(l[0]*l[0], r[0]*r[0])
     flux = wp.vec3d(zero)
     if l[0] > zero or r[0] > zero:
@@ -182,19 +189,59 @@ def _update(c: Cells, f: Faces, ctrl: wp.array(dtype=wp.float64), interior: int,
     else:
         drag = gravity*c.roughness[i]*c.roughness[i]*wp.length(momentum)
         momentum /= wp.float64(1.) + dt*drag/wp.pow(depth, wp.float64(7./3.))
-    if not wp.isfinite(momentum[0]) or not wp.isfinite(momentum[1]):
+    if (not wp.isfinite(momentum[0]) or not wp.isfinite(momentum[1])
+            or not wp.isfinite(depth) or not wp.isfinite(volume)
+            or not wp.isfinite(rain) or not wp.isfinite(infiltration)):
         wp.atomic_max(ctrl, 4, wp.float64(1.))
     c.q[i] = wp.vec3d(depth, momentum[0], momentum[1])
     c.end[i] = volume
+    c.precipitation[i] = rain
+    c.transfer[i] = infiltration
     c.incoming[i] = rain+incoming
     c.outgoing[i] = infiltration+outgoing
     c.totals[i] += wp.vec4d(rain, infiltration, incoming, outgoing)
 
 
 @wp.kernel
+def _exchange(c: Cells, down: wp.array(dtype=wp.float64), dry: wp.float64,
+              ctrl: wp.array(dtype=wp.float64)):
+    # Complete the source stage with the finite-supply Richards top flux.
+    # Outgoing water carries local momentum. Return flow enters at rest.
+    i = wp.tid()
+    removal = wp.max(wp.float64(0.), down[i])
+    addition = wp.max(wp.float64(0.), -down[i])
+    available = c.end[i]
+    depth = (available-down[i])/c.area[i]
+    if not wp.isfinite(depth) or depth < wp.float64(0.):
+        wp.atomic_max(ctrl, 4, wp.float64(1.))
+        return
+    factor = wp.float64(0.)
+    if depth > dry and available > wp.float64(0.):
+        factor = (available-removal)/available
+    c.q[i] = wp.vec3d(depth, factor*c.q[i][1], factor*c.q[i][2])
+    c.end[i] = available-down[i]
+    c.transfer[i] = down[i]
+    c.incoming[i] += addition
+    c.outgoing[i] += removal
+    c.returned[i] += addition
+    c.totals[i] += wp.vec4d(wp.float64(0.), removal, wp.float64(0.), wp.float64(0.))
+
+
+@wp.kernel
 def _finish(ctrl: wp.array(dtype=wp.float64)):
-    if ctrl[2] > wp.float64(0.):
-        ctrl[0] += ctrl[2]
+    if ctrl[0] < ctrl[1]:
+        # Compensated summation prevents an extra step after long runs
+        # of identical time increments that are inexact in binary.
+        delta = ctrl[2]-ctrl[5]
+        elapsed = ctrl[0]+delta
+        ctrl[5] = (elapsed-ctrl[0])-delta
+        if elapsed <= ctrl[0]:
+            ctrl[4] = wp.float64(1.)
+            return
+        # A rounded sum such as ten 0.1 s steps must finish the interval.
+        if ctrl[1]-elapsed <= wp.float64(8.881784197001252e-16)*ctrl[1]:
+            elapsed = ctrl[1]
+        ctrl[0] = elapsed
         ctrl[3] += wp.float64(1.)
 
 
@@ -221,8 +268,10 @@ class LocalFV1Solver:
         c.roughness = g.upload(field(manning_n, g.n, "Manning n", nonnegative=True))
         c.totals = wp.zeros(g.n, dtype=wp.vec4d, device=device)
         c.rain, c.infil = wp.zeros_like(c.area), wp.zeros_like(c.area)
+        self.has_prescribed_infiltration = False
+        c.precipitation, c.transfer, c.returned = g.empty(), g.empty(), wp.zeros_like(c.area)
         c.theta, c.start, c.end, c.incoming, c.outgoing = (g.empty() for _ in range(5))
-        self.ctrl = wp.zeros(5, dtype=wp.float64, device=device)
+        self.ctrl = wp.zeros(6, dtype=wp.float64, device=device)
         sides = dict(boundaries or {})
         self.closed_boundaries = all(value is None for value in sides.values())
         left, right, axes = [grid.left], [grid.right], [grid.axis]
@@ -231,12 +280,12 @@ class LocalFV1Solver:
         kinds, stages = [np.zeros(g.m, int)], [np.zeros(g.m)]
         for side, axis, positive in (("west", 0, False), ("east", 0, True),
                                      ("south", 1, False), ("north", 1, True)):
-            ids = grid.boundary_cells(side)
+            ids, spans = g.boundary(side)
             ghost = np.full_like(ids, -1)
             left.append(ids if positive else ghost)
             right.append(ghost if positive else ids)
             axes.append(np.full_like(ids, axis))
-            lengths.append(grid.widths[ids, 1-axis])
+            lengths.append(spans)
             distances.append(grid.widths[ids, axis])
             bc = sides.pop(side, None)
             free = isinstance(bc, str) and bc == "free"
@@ -256,7 +305,8 @@ class LocalFV1Solver:
         f.volume = g.empty(f.axis.size)
         self.cells, self.faces = c, f
         self._graph = None
-        self._backup = wp.empty_like(c.q), wp.empty_like(c.totals)
+        self._record_shear = False
+        self._backup = wp.empty_like(c.q), wp.empty_like(c.totals), wp.empty_like(c.returned)
 
     def set_water_depth(self, depth):
         if self.steps:
@@ -276,9 +326,22 @@ class LocalFV1Solver:
         self.cells.q.assign(q)
 
     def set_source_rates(self, *, rain=0., infil=0.):
-        rates = [field(x, self.grid.n, "source rate", nonnegative=True) for x in (rain, infil)]
-        self.cells.rain.assign(rates[0])
-        self.cells.infil.assign(rates[1])
+        # Validate both before replacing either field. Avoid a host vector and
+        # full device upload on each step of a spatially uniform hyetograph.
+        rates = []
+        for x in (rain, infil):
+            if np.isscalar(x):
+                if not math.isfinite(x) or x < 0.:
+                    raise ValueError("Invalid source rate")
+                rates.append(float(x))
+            else:
+                rates.append(field(x, self.grid.n, "source rate", nonnegative=True))
+        for target, rate in zip((self.cells.rain, self.cells.infil), rates):
+            if np.isscalar(rate):
+                target.fill_(rate)
+            else:
+                target.assign(rate)
+        self.has_prescribed_infiltration = bool(np.any(rates[1]))
 
     def get_conservative_state(self):
         return self.cells.q.numpy().copy()
@@ -299,10 +362,11 @@ class LocalFV1Solver:
         wp.launch(_finish, dim=1, inputs=[ctrl], device=self.device)
 
     def _run(self, duration, limit, one=False, fixed=False):
-        if not math.isfinite(duration) or duration <= 0 or not isinstance(limit, int) or limit < 1:
+        if (not math.isfinite(duration) or duration <= 0 or isinstance(limit, bool)
+                or not isinstance(limit, (int, np.integer)) or limit < 1):
             raise ValueError("Expected positive duration and step limit")
-        self.ctrl.assign(np.array([0., duration, 0., 0., 0.]))
-        state = self.cells.q, self.cells.totals
+        self.ctrl.assign(np.array([0., duration, 0., 0., 0., 0.]))
+        state = self.cells.q, self.cells.totals, self.cells.returned
         for backup, value in zip(self._backup, state):
             wp.copy(backup, value)
         try:
@@ -319,12 +383,14 @@ class LocalFV1Solver:
                         self._enqueue()
                     else:
                         wp.capture_launch(self._graph)
-                elapsed, _, dt, steps, invalid = self.ctrl.numpy()
+                elapsed, _, dt, steps, invalid, _ = self.ctrl.numpy()
                 count += batch
                 if invalid or not math.isfinite(elapsed) or not dt >= 0:
                     raise ArithmeticError("Invalid local FV1 state")
                 if elapsed >= duration or (one and not fixed):
                     break
+            if not math.isfinite(self.time+elapsed) or self.time+elapsed <= self.time:
+                raise ArithmeticError("Flow interval cannot advance the clock")
             if (not one or fixed) and elapsed < duration:
                 raise ArithmeticError("CFL restricted the requested interval or exceeded the step limit")
         except Exception:
@@ -339,6 +405,7 @@ class LocalFV1Solver:
         """Undo the last accepted interval if its downstream receiver rejects it."""
         wp.copy(self.cells.q, self._backup[0])
         wp.copy(self.cells.totals, self._backup[1])
+        wp.copy(self.cells.returned, self._backup[2])
         self.time, self.steps = time, steps
 
     def run_device_loop(self, *, duration, max_steps=1000000):
@@ -353,7 +420,29 @@ class LocalFV1Solver:
         c = self.cells
         return LeafWaterReceipt(self.graph, start, accepted["duration_s"], wp.clone(c.start), wp.clone(c.end),
                                 wp.clone(self.faces.volume[:self.graph.m]) if self.graph.m else self.graph.empty(0),
-                                wp.clone(c.incoming), wp.clone(c.outgoing))
+                                wp.clone(c.incoming), wp.clone(c.outgoing),
+                                interface_m3=wp.clone(c.transfer), rainfall_m3=wp.clone(c.precipitation),
+                                bed_shear_pa=self._shear())
+
+    def _finish_exchange(self, receipt, down):
+        """Finish a provisional water step inside advance_local_infiltration."""
+        c = self.cells
+        wp.launch(_exchange, dim=self.grid.n, device=self.device, inputs=[
+            c, down, self.dry_depth, self.ctrl])
+        if self.ctrl.numpy()[4]:
+            raise ArithmeticError("Soil exchange exceeds available surface water")
+        return replace(receipt, water_end=wp.clone(c.end), injection=wp.clone(c.incoming),
+                       extraction=wp.clone(c.outgoing), interface_m3=wp.clone(c.transfer),
+                       bed_shear_pa=self._shear())
+
+    def _shear(self):
+        if self._record_shear:
+            from .local_sediment import endpoint_shear
+            return endpoint_shear(self)
+
+    def create_sediment_transport(self, initial_concentration=0., **options):
+        from .local_sediment import LocalSediment
+        return LocalSediment(self, initial_concentration, **options)
 
     def create_solute_transport(self, initial_concentration=0.):
         return LeafTransport(self.graph, (self.grid.n,), initial_concentration, self.time)
@@ -365,6 +454,7 @@ class LocalFV1Solver:
     def cumulative_accounting(self):
         rain, infil, added, removed = self.cells.totals.numpy().sum(0)
         storage = self.get_water_depth() @ self.grid.areas
-        residual = self.initial_volume + rain - infil + added - removed - storage
-        return dict(storage=float(storage), rain=float(rain), infiltration=float(infil),
+        returned = float(self.cells.returned.numpy().sum())
+        residual = self.initial_volume + rain + returned - infil + added - removed - storage
+        return dict(storage=float(storage), rain=float(rain), infiltration=float(infil), exfiltration=returned,
                     boundary_inflow=float(added), boundary_outflow=float(removed), residual=float(residual))

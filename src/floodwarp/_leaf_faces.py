@@ -49,7 +49,7 @@ def _half_faces(cells, primary, incidence, directions, length, normal, distance,
     sigma_t = sign * area_k * t[rows, normal]
     a = (sigma_c - sigma_t * total(beta * along)) / distance
     b = sigma_t[owner] * beta * orientation / length[edge]
-    return a, (owner, edge, b)
+    return a, (owner, edge, b), max_component
 
 
 def _horizontal(grid, thickness, kx, ky, unit_stencil):
@@ -74,13 +74,27 @@ def _horizontal(grid, thickness, kx, ky, unit_stencil):
         )
 
     conn = _incidence(left, right, thickness.size)
-    vectors = grid.centres[east_or_north] - grid.centres[west_or_south]
+    # Keep centre displacements in local coordinates even for projected grids.
+    if hasattr(grid, "_leaves"):
+        data = np.asarray(grid._leaves)
+        xy = (data[:, :2]+.5*data[:, 2:])*grid._unit
+    else:
+        xy = grid.centres
+    vectors = xy[east_or_north]-xy[west_or_south]
     length = np.linalg.norm(vectors, axis=1)
     direction = vectors / length[:, None]
     scale = length[split] / (dl + dr)[split]
     args = (split, conn, direction, length, axis[split])
-    a, (i, j, b) = _half_faces(left[split], *args, scale * dl[split], (area * kl)[split], 1)
-    c, (m, n, d) = _half_faces(right[split], *args, scale * dr[split], (area * kr)[split], -1)
+    a, (i, j, b), tangent_l = _half_faces(left[split], *args, scale * dl[split], (area * kl)[split], 1)
+    c, (m, n, d), tangent_r = _half_faces(right[split], *args, scale * dr[split], (area * kr)[split], -1)
+    # A cut-out may leave a fine corner with no independent tangential
+    # sample or a singular primary coefficient. Fall back on that subface
+    # only, with the physical half-cell resistances retained on both sides.
+    plain_l, plain_r = (area*kl/dl)[split], (area*kr/dr)[split]
+    weak = ((tangent_l < 1.e-10) | (tangent_r < 1.e-10)
+            | (a <= 1.e-10*plain_l) | (c <= 1.e-10*plain_r))
+    a[weak], c[weak] = plain_l[weak], plain_r[weak]
+    b[weak[i]], d[weak[m]] = 0., 0.
     # Eliminate the common face head, enforcing continuity of the flux.
     diagonal[split] = a * c / (a + c)
     if unit_stencil:
@@ -94,10 +108,60 @@ def _horizontal(grid, thickness, kx, ky, unit_stencil):
     return left, right, fraction, (sparse.diags(diagonal) + other).tocsr()
 
 
-class LeafFaces:
-    """Saturated conductances on the fully active stack of local leaves."""
+def _terrain_weights(grid, surface, thickness, kz, weights, vertical):
+    """Transform head drops and fluxes between vertical and terrain coordinates.
 
-    def __init__(self, grid, thickness, kx, ky, kz, *, unit_stencil=False):
+    Work entirely in face differences. The horizontal rows remove the vertical
+    head gradient across offset centres. Through a constant-depth face the
+    downward flux per plan area is -q_z + grad(surface) dot q_horizontal.
+    """
+    nz, n = thickness.shape
+    nf = len(grid.left)
+    nh, nv = nz*nf, len(vertical)
+    u = np.arange(nv)
+    v = u+n
+    dz = thickness.ravel()
+    kv = kz.ravel()
+    # Recover dH/dz at cells from vertical head drops (one-sided at the
+    # surface and bottom). The primary vertical connections are top-down.
+    ends = np.r_[u, v]
+    col = np.tile(u, 2)
+    count = np.bincount(ends, minlength=nz*n)
+    gradient = sparse.csr_matrix((2./((dz[u]+dz[v])[col]*count[ends]), (ends, col)),
+                                 shape=(nz*n, nv))
+    faces = np.arange(nh)
+    l, r = grid.left, grid.right
+    dl, dr = grid.widths[l, grid.axis], grid.widths[r, grid.axis]
+    delta = surface[l]-surface[r]
+    rows = np.tile(faces, 2)
+    cols = np.r_[np.tile(l, nz), np.tile(r, nz)] + (rows//nf)*n
+    values = np.r_[np.tile(delta*dr/(dl+dr), nz), np.tile(delta*dl/(dl+dr), nz)]
+    shift = sparse.csr_matrix((values, (rows, cols)), shape=(nh, nz*n))
+    horizontal = sparse.hstack((weights, -(weights @ shift @ gradient)), format="csr")
+
+    # Use the same horizontal reconstruction for surface slopes and heads.
+    one = np.ones((1, n))
+    unit = _horizontal(grid, one, one, one, False)[-1]
+    slope = -(unit @ delta)/grid.span
+    cell = np.r_[l, r]
+    face = np.tile(np.arange(nf), 2)
+    key = 2*cell+grid.axis[face]
+    span = np.bincount(key, grid.span[face])[key]
+    local_slope = np.bincount(key, (grid.span*slope)[face])[key]/span
+    gather = sparse.csr_matrix((local_slope/span, (cell, face)), shape=(n, nf))
+    velocity = sparse.kron(sparse.diags(1./thickness[:, 0]), gather, format="csr")
+    resistance = dz/kv
+    f = resistance[u]/(resistance[u]+resistance[v])
+    blend = sparse.csr_matrix((grid.areas[col % n]*np.r_[f, 1.-f], (col, ends)),
+                              shape=(nv, nz*n))
+    down = sparse.hstack((sparse.csr_matrix((nv, nh)), sparse.diags(vertical)), format="csr")
+    return sparse.vstack((horizontal, down+blend @ velocity @ horizontal), format="csr")
+
+
+class LeafFaces:
+    """Saturated conductances on a stack of active local leaves."""
+
+    def __init__(self, grid, thickness, kx, ky, kz, *, unit_stencil=False, surface=None):
         left, right, fraction, weights = _horizontal(grid, thickness, kx, ky, unit_stencil)
         u = np.arange(thickness.size-grid.n)
         v = u+grid.n
@@ -107,7 +171,13 @@ class LeafFaces:
             self.fraction = np.r_[fraction, dz[u]/(dz[u]+dz[v])]
         self.left = np.r_[left, u]
         self.right = np.r_[right, v]
-        self.weights = sparse.block_diag(
-            (weights, sparse.diags(c, shape=(len(c), len(c)))), format="csr"
-        )
+        if surface is not None and u.size and left.size and np.ptp(surface) > 0.:
+            self.weights = _terrain_weights(grid, surface, thickness, kz, weights, c)
+        else:
+            self.weights = sparse.block_diag(
+                (weights, sparse.diags(c, shape=(len(c), len(c)))), format="csr"
+            )
+        self.weights.sum_duplicates()
         self.weights.eliminate_zeros()
+        if not np.isfinite(self.weights.data).all() or np.any(self.weights.diagonal() <= 0.):
+            raise ValueError("Invalid face conductance. Check material and terrain geometry.")

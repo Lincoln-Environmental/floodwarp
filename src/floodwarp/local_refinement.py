@@ -6,43 +6,55 @@ from collections import defaultdict
 
 import numpy as np
 
-from .refinement import _FeatureMapping
+from .refinement import _FeatureMapping, _check_extent, _unit_edges
+
+
+def _boxes(grid):
+    """Unit-extent boxes in field order, preserving common integer vertices."""
+    import shapely as sh
+
+    if hasattr(grid, "delr"):
+        x, y = _unit_edges(grid.delr), _unit_edges(grid.delc[::-1])[::-1]
+        return sh.box(x[:-1], y[1:, None], x[1:], y[:-1, None]).ravel()
+    data = np.asarray(grid._leaves)
+    high = data[:, :2]+data[:, 2:]
+    # A restricted mesh retains its parent's extent. DarcyWarp meshes
+    # have no mask and derive the same tick counts from their outer cells.
+    ticks = getattr(grid, "_ticks", None)
+    if ticks is None:
+        ticks = high.max(axis=0)
+    return sh.box(*(data[:, :2]/ticks).T, *(high/ticks).T)
 
 
 def _remap_rectangles(values, source, target, extensive):
-    """Conservative overlap with a local mesh on at least one side."""
+    """Overlap in local coordinates. Uncovered portions of a target receive zero."""
     import shapely as sh
     from scipy.sparse import csr_matrix
 
-    if not np.allclose(source.extent, target.extent, atol=1.0e-8, rtol=0.0):
-        raise ValueError("Remapping requires the same extent")
+    _check_extent(source, target)
     old, new = source.cell_areas, target.cell_areas
     a = np.asarray(values, dtype=float)
-    if a.shape[-old.ndim :] != old.shape or not np.isfinite(a).all():
+    if a.shape[-old.ndim:] != old.shape or not np.isfinite(a).all():
         raise ValueError("Expected finite source-grid fields")
-    # Reuse the local spatial index in either direction. Intersect
-    # axis-aligned boxes numerically, including partial edge cells.
-    if hasattr(source, "delr"):
-        tree, other = target._spatial_index(), source
-    else:
-        tree, other = source._spatial_index(), target
-    if hasattr(other, "delr"):
-        x, y = other.x_edges, other.y_edges
-        boxes = sh.box(x[:-1], y[1:, None], x[1:], y[:-1, None]).ravel()
-    else:
-        boxes = other._spatial_index().geometries
+    if source is target:
+        return a.copy()
+    # Keep the tree on the leaf side even for very large source rasters.
+    leaf, other = (target, source) if hasattr(source, "delr") else (source, target)
+    tree = getattr(leaf, "_overlap_tree", None)
+    if tree is None:
+        tree = sh.STRtree(_boxes(leaf))
+        if isinstance(leaf, LocalGrid):
+            leaf._overlap_tree = tree
+    boxes = _boxes(other)
     a_index, b_index = tree.query(boxes)
     u, v = sh.bounds(boxes)[a_index], sh.bounds(tree.geometries)[b_index]
     lengths = np.minimum(u[:, 2:], v[:, 2:]) - np.maximum(u[:, :2], v[:, :2])
-    keep = np.all(lengths > 0.0, axis=1)
+    keep = np.all(lengths > 0., axis=1)
     rows, cols = (b_index, a_index) if other is source else (a_index, b_index)
-    overlap = csr_matrix(
-        (lengths[keep].prod(axis=1), (rows[keep], cols[keep])), shape=(new.size, old.size)
-    )
-    if extensive:
-        a = a / old
-    result = (overlap @ a.reshape(-1, old.size).T).T.reshape((*a.shape[: -old.ndim], *new.shape))
-    return result if extensive else result / new
+    bounds = u if (other is source) == extensive else v
+    fraction = lengths[keep]/(bounds[keep, 2:] - bounds[keep, :2])
+    overlap = csr_matrix((fraction.prod(axis=1), (rows[keep], cols[keep])), shape=(new.size, old.size))
+    return (overlap @ a.reshape(-1, old.size).T).T.reshape((*a.shape[:-old.ndim], *new.shape))
 
 
 def _interfaces(leaves):
@@ -84,8 +96,6 @@ def _split(leaves, selected, max_cells):
 
 def build_local_grid(builder, *, method, block_size, max_cells):
     """Refine intersected cells or uniform rectangular tiles, then balance faces."""
-    import shapely as sh
-
     if method not in ("quadtree", "blocks"):
         raise ValueError("Expected quadtree or blocks")
     if isinstance(max_cells, bool) or not isinstance(max_cells, (int, np.integer)) or max_cells < 1:
@@ -109,13 +119,15 @@ def build_local_grid(builder, *, method, block_size, max_cells):
         raise ValueError("Target resolution exceeds grid coordinate precision")
     leaves = [(i * scale, j * scale, scale) for j in range(ny) for i in range(nx)]
     if builder.features:
+        import shapely as sh
+
         tree = sh.STRtree([g for g, _ in builder.features])
         widths = np.array([h for _, h in builder.features])
         for level in range(depth):
             data = np.asarray(leaves)
             ids = np.flatnonzero(data[:, 2] == scale >> level)
             a = origin + data[ids, :2] * unit
-            b = a + data[ids, 2:] * unit
+            b = origin + (data[ids, :2] + data[ids, 2:]) * unit
             cells, features = tree.query(sh.box(*a.T, *b.T), predicate="intersects")
             selected = set(ids[cells[widths[features] < size / (1 << level)]])
             if not selected:
@@ -145,14 +157,18 @@ def build_local_grid(builder, *, method, block_size, max_cells):
 class LocalGrid(_FeatureMapping):
     """Leaf cells in contiguous parent order. Face normals point east or north."""
 
-    def __init__(self, leaves, origin, unit, scale, method):
+    def __init__(self, leaves, origin, unit, scale, method, *, ticks=None, parent_ids=None):
         self.method = method
         self.n = len(leaves)
         self._leaves = leaves
         self._unit = unit
         self._origin = origin
         data = np.asarray(leaves)
-        self._extent = (*origin, *(origin + unit * (data[:, :2] + data[:, 2:]).max(axis=0)))
+        self._scale = scale
+        self._ticks = (data[:, :2]+data[:, 2:]).max(axis=0) if ticks is None else ticks
+        self._extent = (*origin, *(origin + unit*self._ticks))
+        self.parent_ids = np.arange(self.n) if parent_ids is None else parent_ids
+        self.parent_ids.setflags(write=False)
         self.level = np.log2(scale / data[:, 2]).astype(int)
         self.widths = data[:, 2:] * unit
         self.centres = origin + (data[:, :2] + 0.5 * data[:, 2:]) * unit
@@ -161,12 +177,19 @@ class LocalGrid(_FeatureMapping):
         self.left, self.right, self.axis, _, u, v = self._edges.T
         self.span = (v - u) * unit[1 - self.axis]
         self._tree = None
-        maximum = (data[:, :2] + data[:, 2:]).max(axis=0)
-        self._sides = {
-            "west": data[:, 0] == 0, "south": data[:, 1] == 0,
-            "east": data[:, 0] + data[:, 2] == maximum[0],
-            "north": data[:, 1] + data[:, 2] == maximum[1],
-        }
+        # Count exposed portions in integer ticks. Removing only one fine
+        # neighbour leaves half the coarse face exposed to the exterior.
+        self._sides = {}
+        for side, axis, owner in (("west", 0, self.right), ("east", 0, self.left),
+                                  ("south", 1, self.right), ("north", 1, self.left)):
+            exposed = data[:, 2].copy()
+            mask = self.axis == axis
+            np.subtract.at(exposed, owner[mask], (v-u)[mask])
+            ids = np.flatnonzero(exposed)
+            span = exposed[ids]*unit[1-axis]
+            ids.setflags(write=False)
+            span.setflags(write=False)
+            self._sides[side] = (ids, span)
         for values in (self.centres, self.widths, self.areas, self.level, self.span,
                        self.left, self.right, self.axis, self._edges):
             values.setflags(write=False)
@@ -175,7 +198,27 @@ class LocalGrid(_FeatureMapping):
         """Leaf IDs on a cardinal exterior side, ordered by leaf ID."""
         if side not in self._sides:
             raise ValueError("Expected west, east, south or north")
-        return np.flatnonzero(self._sides[side])
+        return self._sides[side][0]
+
+    def boundary_spans(self, side):
+        """Exposed lengths, including partial faces, in boundary_cells(side) order."""
+        if side not in self._sides:
+            raise ValueError("Expected west, east, south or north")
+        return self._sides[side][1]
+
+    def restrict(self, active):
+        """Compact an active footprint. Use parent_ids to gather input fields.
+
+        The mask is in this grid's leaf order. An exposed face, including a
+        hole, takes the boundary condition for its outward compass direction.
+        """
+        mask = np.asarray(active)
+        if (mask.shape != (self.n,) or mask.dtype.kind not in "biu"
+                or not np.isin(mask, (0, 1)).all() or not mask.any()):
+            raise ValueError("Expected a nonempty boolean or binary mask in leaf order")
+        ids = np.flatnonzero(mask)
+        return LocalGrid([self._leaves[i] for i in ids], self._origin, self._unit,
+                         self._scale, self.method, ticks=self._ticks, parent_ids=ids)
 
     @property
     def cell_areas(self):
@@ -236,9 +279,16 @@ class LocalGrid(_FeatureMapping):
         """Locate a point with the same east/south tie rule as structured DIS."""
         from shapely import Point
 
-        ids = self._spatial_index().query(Point(x, y), predicate="intersects")
+        cell = self._locate(Point(x, y))
+        if cell is None:
+            raise ValueError("Point outside active grid extent")
+        return cell
+
+    def _locate(self, point):
+        x, y = point.x, point.y
+        ids = self._spatial_index().query(point, predicate="intersects")
         if not len(ids):
-            raise ValueError("Point outside grid extent")
+            return None
         if len(ids) == 1:
             return int(ids[0])
 
@@ -272,7 +322,9 @@ class LocalGrid(_FeatureMapping):
                 if end - start <= segment.length * 1e-14:
                     continue
                 point = segment.interpolate(0.5 * (start + end))
-                i = self.world_to_cell(point.x, point.y)
+                i = self._locate(point)
+                if i is None:
+                    continue  # Chainage spans an inactive gap.
                 lo, hi = offset + start, offset + end
                 if (
                     result

@@ -36,16 +36,39 @@ def _axis(widths, name):
     return np.frombuffer(a.tobytes(), dtype=np.float64)
 
 
-def _row_overlap(old, new):
-    """Sparse overlap lengths, ordered from low to high coordinate."""
+def _check_extent(source, target):
+    a, b = np.asarray(source.extent), np.asarray(target.extent)
+    size = np.tile(a[2:]-a[:2], 2)
+    tolerance = 4.*np.spacing(np.maximum(abs(a), abs(b))) + 1.e-12*size
+    if not np.all(abs(a-b) <= tolerance):
+        raise ValueError("Remapping requires the same extent")
+
+
+def _distances(widths):
+    """Keep long rows of fractional cells aligned with their common extent."""
+    if np.all(widths == widths[0]):
+        return np.arange(widths.size+1, dtype=np.longdouble)*widths[0]
+    edges = np.r_[0., np.cumsum(widths, dtype=np.longdouble)]
+    edges[-1] = np.sum(widths, dtype=np.longdouble)
+    return edges
+
+
+def _unit_edges(widths):
+    """Dimensionless edge positions avoid cancellation at projected map origins."""
+    edges = _distances(widths)
+    return np.asarray(edges/edges[-1], dtype=np.float64)
+
+
+def _row_overlap(source, target, extensive):
+    """Sparse fractions of the donating or receiving interval, in array order."""
     from scipy.sparse import csr_matrix
 
-    if not np.allclose(old[[0, -1]], new[[0, -1]], atol=1e-8, rtol=0):
-        raise ValueError("Remapping requires the same extent")
+    old, new = _unit_edges(source), _unit_edges(target)
     cuts = np.union1d(old, new)
-    mid = cuts[:-1] + np.diff(cuts) / 2
-    indices = tuple(np.searchsorted(a[1:-1], mid) for a in (new, old))
-    return csr_matrix((np.diff(cuts), indices), shape=(len(new) - 1, len(old) - 1))
+    # Classify by the left edge. A midpoint can round onto the right edge.
+    rows, cols = (np.searchsorted(a[1:-1], cuts[:-1], side="right") for a in (new, old))
+    divisor = np.diff(old)[cols] if extensive else np.diff(new)[rows]
+    return csr_matrix((np.diff(cuts)/divisor, (rows, cols)), shape=(len(target), len(source)))
 
 
 class _FeatureMapping:
@@ -56,7 +79,7 @@ class _FeatureMapping:
         entries = []
         for x, y, layer, q in wells:
             cell = tuple(map(int, np.atleast_1d(self.world_to_cell(x, y))))
-            if not isinstance(layer, (int, np.integer)) or layer < 0 or not np.isfinite(q):
+            if isinstance(layer, bool) or not isinstance(layer, (int, np.integer)) or layer < 0 or not np.isfinite(q):
                 raise ValueError("Expected a nonnegative layer and a finite rate")
             entries.append(((int(layer), *cell), float(q)))
         return entries
@@ -68,6 +91,8 @@ class _FeatureMapping:
         RIV or (external_head,) for a linear GHB. Sum coincident linear
         boundary conductances and their head-weighted rates when rasterising.
         """
+        if isinstance(layer, bool) or not isinstance(layer, (int, np.integer)) or layer < 0:
+            raise ValueError("Expected a nonnegative layer")
         if not np.isfinite(conductance_per_length) or conductance_per_length < 0:
             raise ValueError("Expected finite nonnegative conductance per length")
         return [
@@ -88,8 +113,8 @@ class RectilinearGrid(_FeatureMapping):
         self.delr = _axis(delr, "delr")
         self.delc = _axis(delc, "delc")
         self.nx, self.ny = len(self.delr), len(self.delc)
-        self.x_edges = float(x_origin) + np.r_[0.0, np.cumsum(self.delr)]
-        self.y_edges = (float(y_origin) + np.r_[0.0, np.cumsum(self.delc[::-1])])[::-1]
+        self.x_edges = np.asarray(float(x_origin)+_distances(self.delr), dtype=float)
+        self.y_edges = np.asarray(float(y_origin)+_distances(self.delc[::-1]), dtype=float)[::-1]
         for edges in (self.x_edges, self.y_edges[::-1]):
             if not np.all(np.isfinite(edges)) or not np.all(np.diff(edges) > 0):
                 raise ValueError("Unrepresentable grid coordinates")
@@ -145,6 +170,8 @@ class RectilinearGrid(_FeatureMapping):
 
     def cell_to_world(self, row, col):
         row, col = np.broadcast_arrays(row, col)
+        if row.dtype.kind not in "iu" or col.dtype.kind not in "iu":
+            raise ValueError("Expected integer row and column indices")
         if not np.all((row >= 0) & (row < self.ny) & (col >= 0) & (col < self.nx)):
             raise ValueError("Cell outside grid extent")
         return self.x_centres[col], self.y_centres[row]
@@ -230,13 +257,13 @@ class RectilinearGrid(_FeatureMapping):
         a = np.asarray(values, dtype=float)
         if a.shape[-2:] != (source.ny, source.nx) or not np.all(np.isfinite(a)):
             raise ValueError("Expected finite source-grid fields")
-        x = _row_overlap(source.x_edges, self.x_edges)
-        y = _row_overlap(-source.y_edges, -self.y_edges)
-        if extensive:
-            a = a / source.cell_areas
-        result = np.stack([(x @ (y @ layer).T).T for layer in a.reshape(-1, source.ny, source.nx)])
-        result = result.reshape((*a.shape[:-2], self.ny, self.nx))
-        return result if extensive else result / self.cell_areas
+        _check_extent(source, self)
+        x = _row_overlap(source.delr, self.delr, extensive)
+        y = _row_overlap(source.delc, self.delc, extensive)
+        out = np.empty((*a.shape[:-2], self.ny, self.nx))
+        for layer, result in zip(a.reshape(-1, source.ny, source.nx), out.reshape(-1, self.ny, self.nx)):
+            result[:] = (x @ (y @ layer).T).T
+        return out
 
     def summary(self, *, layers=1, bytes_per_cell=None):
         """Count physical cells. Optional byte estimate uses a caller's measured cost."""
@@ -421,6 +448,9 @@ class GridBuilder:
         max_growth_ratio controls DIS grading. Locally refined grids always
         use 2:1 balance. block_size is the tile width in base cells for blocks.
         """
+        if max_cells is not None and (isinstance(max_cells, bool) or
+                not isinstance(max_cells, (int, np.integer)) or max_cells < 1):
+            raise ValueError("Expected positive integer max_cells")
         if method != "rectilinear":
             return self.build_local(
                 method=method,

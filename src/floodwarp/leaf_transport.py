@@ -80,10 +80,11 @@ def connections(left, right, n, device):
 
 
 class LeafGraph:
-    """Fixed leaf ordering and extruded connectivity, including flat vertical layers."""
+    """Fixed leaf ordering and extruded connectivity, including vertical layers."""
 
-    def __init__(self, grid, thickness, device):
+    def __init__(self, grid, thickness, device, *, surface=None):
         self.grid = grid
+        self.surface = surface
         self.device = wp.get_device(device)
         self.thickness = np.broadcast_to(np.asarray(thickness)[:, None], (len(thickness), grid.n))
         self.n = self.thickness.size
@@ -95,6 +96,23 @@ class LeafGraph:
         self.right = np.r_[(levels+grid.right).ravel(), vertical+grid.n]
         self.m = len(self.left)
         self.conn = connections(self.left, self.right, self.n, self.device)
+
+    def boundary(self, side):
+        """Exterior leaf IDs and exposed lengths in ascending leaf order."""
+        if side not in ("west", "east", "south", "north"):
+            raise ValueError("Expected west, east, south or north")
+        grid = self.grid
+        if hasattr(grid, "boundary_spans"):
+            return grid.boundary_cells(side), grid.boundary_spans(side)
+        # DarcyWarp's original LocalGrid exposes interior subfaces only.
+        # Subtract the full list of matching spans, including split faces.
+        axis = int(side in ("south", "north"))
+        owner = grid.left if side in ("north", "east") else grid.right
+        matched = grid.axis == axis
+        width = grid.widths[:, 1-axis]
+        exposed = width - np.bincount(owner[matched], grid.span[matched], minlength=grid.n)
+        ids = np.flatnonzero(exposed > 1.e-13*width)
+        return ids, exposed[ids]
 
     def upload(self, values):
         return wp.array(np.asarray(values).ravel(), dtype=wp.float64, device=self.device)
@@ -108,7 +126,8 @@ class LeafGraph:
         unit = conductivities is None
         if unit:
             conductivities = (np.broadcast_to(1., self.thickness.shape),)*3
-        faces = LeafFaces(self.grid, self.thickness, *conductivities, unit_stencil=unit)
+        faces = LeafFaces(self.grid, self.thickness, *conductivities,
+                          unit_stencil=unit, surface=self.surface)
         if not (np.array_equal(faces.left, self.left) and np.array_equal(faces.right, self.right)):
             raise RuntimeError("Inconsistent local face ordering")
         a = faces.weights
@@ -189,7 +208,7 @@ class FaceOperator:
             g.conn, self.flux, self.diag, x, y, z, wp.float64(alpha), wp.float64(beta)])
 
     def solve(self, rhs, result, *, rtol, atol, maxiter):
-        if (not isinstance(maxiter, int) or maxiter < 1 or not math.isfinite(rtol)
+        if (isinstance(maxiter, bool) or not isinstance(maxiter, (int, np.integer)) or maxiter < 1 or not math.isfinite(rtol)
                 or not math.isfinite(atol) or rtol < 0. or atol < 0. or max(rtol, atol) == 0.):
             raise ValueError("Invalid linear solver controls")
         g = self.graph
@@ -214,6 +233,28 @@ class LeafWaterReceipt:
     face_volumes: wp.array
     injection: wp.array
     extraction: wp.array
+    tolerance_m3: float = 0.
+    interface_m3: wp.array | None = None
+    rainfall_m3: wp.array | None = None
+    bed_shear_pa: wp.array | None = None
+
+    def __post_init__(self):
+        end = self.start_time_s+self.duration_s
+        if (not math.isfinite(end) or not 0. <= self.start_time_s < end
+                or not math.isfinite(self.tolerance_m3) or self.tolerance_m3 < 0.):
+            raise ValueError("Invalid water receipt duration, clock or tolerance")
+        g = self.graph
+        for name in ("water_start", "water_end", "injection", "extraction", "face_volumes",
+                     "interface_m3", "rainfall_m3", "bed_shear_pa"):
+            value = getattr(self, name)
+            size = g.m if name == "face_volumes" else g.n
+            if name in ("interface_m3", "rainfall_m3", "bed_shear_pa"):
+                if value is None:
+                    continue
+                size = g.grid.n
+            if (not isinstance(value, wp.array) or value.shape != (size,)
+                    or value.device != g.device or value.dtype != wp.float64):
+                raise ValueError(f"Invalid water receipt {name} array")
 
     def defect(self):
         """Water closure per leaf in m³, exported for diagnostics only."""
@@ -245,6 +286,23 @@ def _normal(scale: wp.array(dtype=wp.float64), primary: wp.array(dtype=wp.float6
     conductance[e] = scale[e]*primary[e]
 
 
+def _boundary_faces(graph, shape, side):
+    """Owner IDs, side array shape, physical area and half-width distance."""
+    grid = graph.grid
+    if side in ("top", "bottom"):
+        if len(shape) != 2:
+            raise ValueError("A surface grid has only lateral dispersion boundaries")
+        k = 0 if side == "top" else shape[0]-1
+        return (k*grid.n+np.arange(grid.n), (grid.n,), grid.areas, .5*graph.thickness[k])
+    ids, span = graph.boundary(side)
+    axis = int(side in ("south", "north"))
+    owner = ids+grid.n*np.arange(len(graph.thickness))[:, None]
+    shape = owner.shape if len(shape) == 2 else ids.shape
+    area = span*graph.thickness[:, ids]
+    distance = .5*np.broadcast_to(grid.widths[ids, axis], owner.shape)
+    return owner.ravel(), shape, area.ravel(), distance.ravel()
+
+
 @wp.kernel
 def _load(g: Connections, transfer: wp.array(dtype=wp.float64),
           start: wp.array(dtype=wp.float64), end: wp.array(dtype=wp.float64),
@@ -252,10 +310,41 @@ def _load(g: Connections, transfer: wp.array(dtype=wp.float64),
           extra: wp.array(dtype=wp.float64), source: wp.array(dtype=wp.float64),
           old: wp.array(dtype=wp.float64), carry: wp.array(dtype=wp.float64),
           rhs: wp.array(dtype=wp.float64), diag: wp.array(dtype=wp.float64),
-          retained: wp.array(dtype=wp.float64), mixture: int, normal: wp.array(dtype=wp.float64)):
+          retained: wp.array(dtype=wp.float64), mixture: int, normal: wp.array(dtype=wp.float64),
+          tolerance: wp.float64, invalid: wp.array(dtype=wp.int32),
+          forcing: wp.array(dtype=wp.vec4d), bulk: wp.array(dtype=wp.float64),
+          transmitted: wp.array(dtype=wp.float64), sink: wp.array(dtype=wp.float64)):
     i = wp.tid()
+    # Validate the exact arrays consumed by this launch. A receipt may be
+    # shared by several tracers and its device buffers remain mutable.
+    available = start[i]+incoming[i]
+    removed = end[i]+outgoing[i]
+    residual = (end[i]-start[i])+(outgoing[i]-incoming[i])
+    traffic = available+removed
+    for p in range(g.offsets[i], g.offsets[i+1]):
+        k = g.edges[p]
+        q = transfer[wp.abs(k)-1]
+        residual += wp.where(k > 0, q, -q)
+        traffic += wp.abs(q)
+    if (not wp.isfinite(traffic) or not wp.isfinite(residual)
+            or wp.min(wp.min(start[i], end[i]), wp.min(incoming[i], outgoing[i])) < wp.float64(0.)
+            or wp.abs(residual) > tolerance+wp.float64(3.e-14)*traffic):
+        wp.atomic_max(invalid, 0, 1)
     rhs[i] = (start[i]+extra[i])*old[i] + carry[i] + source[i]*incoming[i]
-    diag[i] = end[i]+extra[i]+outgoing[i]
+    volume = end[i]+extra[i]
+    removal = outgoing[i]
+    if transmitted.shape[0] > 0:
+        removal = transmitted[i]
+    if forcing.shape[0] > 0:
+        # Independent load, conductance and conductance times exterior value.
+        f = forcing[i]
+        density = volume/bulk[i]
+        # f[3] is depth-integrated only after obtaining the accepted
+        # water elevation above the bed. Exclude solid thermal capacity.
+        rhs[i] += f[0]+density*f[2]+end[i]/bulk[i]*f[3]
+        removal += density*f[1]
+    sink[i] = removal
+    diag[i] = volume+removal
     retained[i] = wp.float64(0.)
     if mixture != 0 or diag[i] == wp.float64(0.):
         exported = wp.float64(0.)
@@ -309,8 +398,11 @@ def _ledger(c: wp.array(dtype=wp.float64), end: wp.array(dtype=wp.float64),
             outgoing: wp.array(dtype=wp.float64), extra: wp.array(dtype=wp.float64),
             rhs: wp.array(dtype=wp.float64), retained: wp.array(dtype=wp.float64),
             old: wp.array(dtype=wp.float64), source: wp.array(dtype=wp.float64),
-            injected: wp.array(dtype=wp.float64), report: wp.array(dtype=wp.float64), lanes: int):
+            injected: wp.array(dtype=wp.float64), report: wp.array(dtype=wp.float64), lanes: int,
+            invalid: wp.array(dtype=wp.int32)):
     i = wp.tid()
+    if i == 0:
+        report[6] = wp.float64(invalid[0])
     inventory = wp.float64(0.)
     export = wp.float64(0.)
     supplied = wp.float64(0.)
@@ -363,26 +455,59 @@ class LeafTransport:
         self._diag, self._work = graph.empty(), graph.empty()
         self._adv = graph.empty(graph.m)
         self._zero = graph.empty(0)
+        self._empty_forcing = wp.empty(0, dtype=wp.vec4d, device=graph.device)
+        self._sink = graph.empty()
         self.rhs, self.source, self._candidate, self._next_retained = (graph.empty() for _ in range(4))
-        self.totals = wp.zeros(6, dtype=wp.float64, device=graph.device)
+        self.totals = wp.zeros(7, dtype=wp.float64, device=graph.device)
+        self._invalid = wp.zeros(1, dtype=wp.int32, device=graph.device)
 
     def concentration(self):
         return self.values.numpy().reshape(self.shape).copy()
 
-    def advance(self, receipt, *, inflow=0., dispersion=0., rtol=1.e-12, atol=1.e-14, maxiter=1000):
-        """Apply one receipt once. Supply the volume-weighted incoming value per cell."""
+    def advance(self, receipt, *, inflow=0., dispersion=0., mass_loading=None,
+                dispersion_boundaries=None, rtol=1.e-12, atol=1.e-14, maxiter=1000):
+        """Replay a receipt with mixed inflow values and optional mass per cell.
+
+        dispersion_boundaries maps cardinal sides to exterior concentrations.
+        A missing side has zero dispersive flux.
+        """
+        return self._advance(receipt, inflow, dispersion, mass_loading, dispersion_boundaries,
+                             rtol, atol, maxiter)
+
+    def _advance(self, receipt, inflow, dispersion, mass_loading, dispersion_boundaries,
+                 rtol, atol, maxiter, edge_loading=None):
         g = self.graph
-        if receipt.graph is not g or receipt.start_time_s != self.time_s:
+        if (not isinstance(receipt, LeafWaterReceipt) or receipt.graph is not g
+                or receipt.start_time_s != self.time_s):
             raise ValueError("Receipt grid or start time differs from transport state")
         if not math.isfinite(dispersion) or dispersion < 0.:
             raise ValueError("Expected nonnegative scalar dispersion")
+        self._set_inflow(inflow)
+        forcing = self._empty_forcing
+        if mass_loading is not None or dispersion_boundaries or edge_loading is not None:
+            data = np.zeros((g.n, 4))
+            if edge_loading is not None:
+                data[:, 3] = edge_loading
+            if mass_loading is not None:
+                data[:, 0] = field(mass_loading, self.shape, "loading", nonnegative=not self.signed)
+            for side, value in (dispersion_boundaries or {}).items():
+                if dispersion == 0.:
+                    raise ValueError("Boundary values require positive dispersion")
+                ids, shape, area, distance = _boundary_faces(g, self.shape, side)
+                exterior = field(value, shape, "boundary value", nonnegative=not self.signed)
+                weight = dispersion*receipt.duration_s*area/distance
+                data[ids, 1] += weight
+                data[ids, 2] += weight*exterior
+            forcing = wp.array(data, dtype=wp.vec4d, device=g.device)
+        return self._advance_prepared(receipt, dispersion, rtol, atol, maxiter, forcing=forcing)
+
+    def _set_inflow(self, inflow):
         if np.isscalar(inflow):
             if not math.isfinite(inflow) or (not self.signed and inflow < 0.):
                 raise ValueError("Invalid inflow")
             self.source.fill_(float(inflow))
         else:
             self.source.assign(field(inflow, self.shape, "inflow", nonnegative=not self.signed))
-        return self._advance_prepared(receipt, dispersion, rtol, atol, maxiter)
 
     def _sweeps(self, count, normal):
         g = self.graph
@@ -416,12 +541,17 @@ class LeafTransport:
                 return start+count
         raise ArithmeticError("Local upwind solve failed. Reduce the interval or increase maxiter.")
 
-    def _advance_prepared(self, receipt, dispersion, rtol, atol, maxiter):
+    def _advance_prepared(self, receipt, dispersion, rtol, atol, maxiter, *,
+                          forcing=None, transmitted=None):
         """Advance after validation and preparation of the inflow field on device."""
-        if (not isinstance(maxiter, int) or maxiter < 1 or not math.isfinite(rtol)
+        if (isinstance(maxiter, bool) or not isinstance(maxiter, (int, np.integer)) or maxiter < 1 or not math.isfinite(rtol)
                 or not math.isfinite(atol) or rtol < 0. or atol < 0. or max(rtol, atol) == 0.):
             raise ValueError("Invalid linear solver controls")
         g = self.graph
+        if forcing is None:
+            forcing = self._empty_forcing
+        if transmitted is None:
+            transmitted = self._zero
         candidate, retained = self._candidate, self._next_retained
         wp.copy(self._adv, receipt.face_volumes)
         diffuse = bool(dispersion and g.m)
@@ -434,6 +564,7 @@ class LeafTransport:
                 receipt.duration_s*dispersion, self.op.scale])
 
         size, lanes = reduction_size(g.n, g.device)
+        self._invalid.zero_()
         it, limited, normal = 0, False, self._zero
         while True:
             wp.copy(candidate, self.values)
@@ -441,20 +572,24 @@ class LeafTransport:
             wp.launch(_load, dim=g.n, device=g.device, inputs=[
                 g.conn, self._adv, receipt.water_start, receipt.water_end, receipt.injection,
                 receipt.extraction, self.extra, self.source, self.values, self.retained,
-                self.rhs, self._diag, retained, int(mixture), normal])
+                self.rhs, self._diag, retained, int(mixture), normal, receipt.tolerance_m3, self._invalid,
+                forcing, g.volumes, transmitted, self._sink])
             if mixture:
                 it += self._solve_upwind(rtol, atol, maxiter, normal)
             else:
                 it += self.op.solve(self.rhs, candidate, rtol=rtol, atol=atol, maxiter=maxiter)
             self.totals.zero_()
             wp.launch(_ledger, dim=size, block_dim=lanes, device=g.device, inputs=[
-                candidate, receipt.water_end, receipt.extraction, self.extra, self.rhs,
-                retained, self.values, self.source, receipt.injection, self.totals, lanes])
-            total, exported, supplied, minimum, maximum, bound = self.totals.numpy()
+                candidate, receipt.water_end, self._sink, self.extra, self.rhs,
+                retained, self.values, self.source, receipt.injection, self.totals, lanes, self._invalid])
+            total, exported, supplied, minimum, maximum, bound, invalid = self.totals.numpy()
+            if invalid:
+                raise ArithmeticError("Invalid or unbalanced water receipt")
             error = float(total+exported-supplied)
             if not np.isfinite(error):
                 raise ArithmeticError("Nonfinite transport budget")
-            if mixture or self.signed or (minimum >= 0. and maximum <= bound+10.*(atol+rtol*bound)):
+            if (mixture or self.signed or (minimum >= 0. and
+                    (forcing.size or transmitted.size or maximum <= bound+10.*(atol+rtol*bound)))):
                 break
             # Tangential corrections can create extrema at a sharp front.
             # Re-solve with the positive primary pair on each face. Clipping
@@ -462,11 +597,16 @@ class LeafTransport:
             limited, normal = True, self.op.flux
             wp.launch(_normal, dim=g.m, device=g.device, inputs=[
                 self.op.scale, self.op.stencil.primary, normal])
-        self._candidate, self._next_retained = self.values, self.retained
-        self.values, self.retained = candidate, retained
-        self.time_s += receipt.duration_s
-        return dict(mass_error=error, inventory=float(total), exported=float(exported), iterations=it,
+        self._commit_candidate(receipt.duration_s)
+        return dict(mass_error=error, inventory=float(total), supplied=float(supplied),
+                    exported=float(exported), iterations=it,
                     limited_dispersion=limited)
+
+
+    def _commit_candidate(self, duration_s):
+        self.values, self._candidate = self._candidate, self.values
+        self.retained, self._next_retained = self._next_retained, self.retained
+        self.time_s += duration_s
 
 
 class LeafHeat(LeafTransport):
@@ -477,3 +617,33 @@ class LeafHeat(LeafTransport):
 
     def temperature(self):
         return self.concentration()
+
+    def advance(self, receipt, *, inflow=0., dispersion=0., power_w=None,
+                temperature_boundaries=None, heat_flux=None, water_capacity=4.18e6,
+                rtol=1.e-12, atol=1.e-14, maxiter=1000):
+        """Add cell power in W and inward boundary heat flux in W/m².
+
+        water_capacity is the volumetric heat capacity in J/(m³ K).
+        """
+        if not math.isfinite(water_capacity) or water_capacity <= 0.:
+            raise ValueError("Expected positive volumetric water heat capacity")
+        if not isinstance(receipt, LeafWaterReceipt):
+            raise ValueError("Expected a water receipt")
+        power, edge = None, None
+        factor = receipt.duration_s/water_capacity
+        if power_w is not None:
+            power = field(power_w, self.shape, "power")*factor
+        for side, value in (heat_flux or {}).items():
+            if side in (temperature_boundaries or {}):
+                raise ValueError("Choose a temperature or heat flux per side")
+            if side in ("top", "bottom"):
+                if power is None:
+                    power = np.zeros(self.shape)
+                power += self.graph.grid.areas*factor*field(value, self.shape, "heat flux")
+            else:
+                if edge is None:
+                    edge = np.zeros(self.shape)
+                ids, shape, span, _ = _boundary_faces(self.graph, self.shape, side)
+                edge[ids] += factor*span*field(value, shape, "heat flux")
+        return self._advance(receipt, inflow, dispersion, power, temperature_boundaries,
+                             rtol, atol, maxiter, edge)

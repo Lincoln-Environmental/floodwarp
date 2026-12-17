@@ -51,4 +51,5 @@ jobs:
           python -m pip install "shapely>=2"
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/examples/local_refinement.py"
-          python -I -m pytest --import-mode=importlib -q "$GITHUB_WORKSPACE/tests/test_local_refinement.py"
+          python -I "$GITHUB_WORKSPACE/examples/local_terrain.py"
+          python -I -m pytest --import-mode=importlib -q "$GITHUB_WORKSPACE/tests/test_local_refinement.py" "$GITHUB_WORKSPACE/tests/test_local_regressions.py"

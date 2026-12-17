@@ -8,8 +8,10 @@ and limitations. They are excluded from the main release artifacts. See
 and [reconstruction investigation](validation/static_reconstruction_review/REPORT.md).
 
 [Grid refinement](docs/grid_refinement.md) covers graded rectilinear grids,
-balanced blocks and quadtrees, conservative transfers, and flow and
-transport examples. Install the `grid` extra for feature-based refinement.
+balanced blocks and quadtrees, active masks and conservative transfers.
+Install the `grid` extra for feature-based refinement. Run the
+[Orton Bradley crop](examples/local_terrain.py) with rainfall and tracer,
+or see the guide for local sediment transport and soil exchange.
 
 The spatial UI is now also on main / v0.1.3. See the
 [spatial UI guide](docs/UI_SPATIAL.md). Original v0.1.2 distributions are unchanged.
