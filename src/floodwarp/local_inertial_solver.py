@@ -279,6 +279,7 @@ class LocalInertialSolver:
                 axes.append(np.column_stack((right, .5*(left+right), np.minimum(left, right))))
             table = np.vstack(axes)
         self._metrics = wp.array(table, dtype=wp.float64, device=self.device)
+        self._no_control = wp.empty(0, dtype=wp.float64, device=self.device)
         self._init_structures(self.structures, active_mask=active_mask, bed_elevation=bed_elevation)
 
         # Omission changes ordinary explicit LI, including ordinary subclasses.
@@ -2685,6 +2686,19 @@ class LocalInertialSolver:
         """
         return False
 
+    def _launch_axis_momentum(self, qx_next, qy_next, qx_old, qy_old, dt, control):
+        # Separate the two face functions to keep their temporaries out of
+        # CUDA local memory. The device loop reads dt without a host sync.
+        for kernel, target, old, other, types, stage, spacing in (
+            (update_qx_kernel, qx_next, qx_old, qy_old, self.boundary_type_qx, self.boundary_stage_qx, self._dx),
+            (update_qy_kernel, qy_next, qy_old, qx_old, self.boundary_type_qy, self.boundary_stage_qy, self._dy),
+        ):
+            wp.launch(kernel=kernel, dim=target.shape, device=self.device, inputs=[
+                target, old, other, self.water_depth, self.bed_elevation, self.manning_n,
+                types, stage, spacing, dt, self.gravity, self.dry_depth, self.depth_epsilon,
+                self.manning_face_mode, self.use_two_dimensional_friction,
+                self.free_outflow_mode, self._metrics, control])
+
     def step(self, remaining_time: float = None, fixed_dt: float | None = None):
         """Perform one time step, optionally using a precomputed stable timestep."""
         self._ensure_conditioned_bed_fields()
@@ -2785,7 +2799,7 @@ class LocalInertialSolver:
                     ],
                     device=self.device,
                 )
-        elif USE_CONDITIONED_MIXED_KERNELS and self.use_fused_momentum:
+        elif USE_CONDITIONED_MIXED_KERNELS and self.use_fused_momentum and not self._metrics.size:
             wp.launch(
                 kernel=update_conditioned_momentum_kernel,
                 dim=(self.ny + 1, self.nx + 1),
@@ -2797,7 +2811,7 @@ class LocalInertialSolver:
                     self.boundary_stage_depth_qy, self.boundary_free_slope_qy,
                     self._dx, self._dy, dt_wp, self.gravity, self.dry_depth,
                     self.depth_epsilon, self.manning_face_mode,
-                    self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
+                    self.use_two_dimensional_friction, self.free_outflow_mode],
                 device=self.device,
             )
         elif USE_CONDITIONED_MIXED_KERNELS:
@@ -2825,7 +2839,7 @@ class LocalInertialSolver:
                     self.free_outflow_mode, self._metrics],
                 device=self.device,
             )
-        elif self.use_fused_momentum:
+        elif self.use_fused_momentum and not self._metrics.size:
             wp.launch(
                 kernel=update_momentum_kernel,
                 dim=(self.ny + 1, self.nx + 1),
@@ -2834,30 +2848,11 @@ class LocalInertialSolver:
                     self.manning_n, self.boundary_type_qx, self.boundary_stage_qx,
                     self.boundary_type_qy, self.boundary_stage_qy,
                     self._dx, self._dy, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
-                    self.manning_face_mode, self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
+                    self.manning_face_mode, self.use_two_dimensional_friction, self.free_outflow_mode],
                 device=self.device,
             )
         else:
-            wp.launch(
-                kernel=update_qx_kernel,
-                dim=(self.ny, self.nx + 1),
-                inputs=[
-                    qx_next, qx_old, qy_old, self.water_depth, self.bed_elevation, self.manning_n,
-                    self.boundary_type_qx, self.boundary_stage_qx,
-                    self._dx, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
-                    self.manning_face_mode, self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
-                device=self.device,
-            )
-            wp.launch(
-                kernel=update_qy_kernel,
-                dim=(self.ny + 1, self.nx),
-                inputs=[
-                    qy_next, qy_old, qx_old, self.water_depth, self.bed_elevation, self.manning_n,
-                    self.boundary_type_qy, self.boundary_stage_qy,
-                    self._dy, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
-                    self.manning_face_mode, self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
-                device=self.device,
-            )
+            self._launch_axis_momentum(qx_next, qy_next, qx_old, qy_old, dt_wp, self._no_control)
 
         if self.use_fused_limiter:
             wp.launch(
@@ -3546,6 +3541,8 @@ class LocalInertialSolver:
                             self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
                     device=self.device,
                 )
+            elif self._metrics.size:
+                self._launch_axis_momentum(qx_next, qy_next, qx_old, qy_old, WP_FLOAT(0.0), control)
             else:
                 wp.launch(
                     kernel=device_loop_update_momentum_kernel,
@@ -3555,7 +3552,7 @@ class LocalInertialSolver:
                             self.boundary_type_qy, self.boundary_stage_qy,
                             self._dx, self._dy, control, self.gravity, self.dry_depth,
                             self.depth_epsilon, self.manning_face_mode,
-                            self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
+                            self.use_two_dimensional_friction, self.free_outflow_mode],
                     device=self.device,
                 )
             wp.launch(

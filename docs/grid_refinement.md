@@ -92,3 +92,17 @@ The same example transports a cosine concentration in a closed one-metre
 domain. It compares cell averages with the exact solution
 `1 + 0.5 cos(π x) exp(−π² D t)`. Both packages use `D t = 0.000032 m²`.
 Halving the nominal spacing should reduce maximum error by about four.
+
+### CUDA resource checks
+
+The benchmark defaults to Hancock. Pass `--method fv1` for sparse FV1 or
+`--method li` for coarse local inertia. Measure these on the target GPU since
+an additional kernel launch can matter on small grids.
+
+On Warp 1.17.0 and the CUDA 12.9 assembler with `-O3 -arch=sm_80 -v`, reusing
+one Riemann solve site for sparse interior and perimeter faces reduced the
+forward kernel from 255 registers per thread to 158. The graded FP64 local
+inertia loop launches x and y momentum separately, using 194 registers each
+against 255 for the fused graded version. The assembler reported zero spill
+loads and stores for these three optimized forward kernels. These are static
+compiler measurements against the first graded implementation (52a1148a).

@@ -667,8 +667,13 @@ def update_qx_kernel(
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
     metrics: wp.array2d(dtype=wp.float64),
+    control: wp.array(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if control.shape[0] != 0:
+        if control[DL_DONE] != 0.0:
+            return
+        dt = WP_FLOAT(control[DL_DT])
     if metrics.shape[0] != 0:
         dx = WP_FLOAT(metrics[i, 1])
     qx[j, i] = _update_qx_face(
@@ -888,8 +893,13 @@ def update_qy_kernel(
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
     metrics: wp.array2d(dtype=wp.float64),
+    control: wp.array(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if control.shape[0] != 0:
+        if control[DL_DONE] != 0.0:
+            return
+        dt = WP_FLOAT(control[DL_DT])
     if metrics.shape[0] != 0:
         dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 1])
     qy[j, i] = _update_qy_face(
@@ -922,7 +932,6 @@ def update_momentum_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
-    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Fused qx + qy momentum update over the union face grid (ny+1, nx+1).
 
@@ -931,9 +940,6 @@ def update_momentum_kernel(
     are independent within a thread and may be computed together without hazards.
     """
     j, i = wp.tid()
-    if metrics.shape[0] != 0:
-        dx = WP_FLOAT(metrics[i, 1])
-        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 1])
     if j < qx.shape[0]:
         qx[j, i] = _update_qx_face(
             i, j, qx_old, qy_old, water_depth, bed_elevation, manning_n,
@@ -1321,12 +1327,8 @@ def update_conditioned_momentum_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
-    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
-    if metrics.shape[0] != 0:
-        dx = WP_FLOAT(metrics[i, 1])
-        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 1])
     if j < qx.shape[0]:
         qx[j, i] = _update_conditioned_qx_face(
             i, j, qx_old, qy_old, water_depth, bed_slope_qx, manning_n,
@@ -3297,13 +3299,9 @@ def device_loop_update_momentum_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
-    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Fused momentum update with dt read from the control array."""
     j, i = wp.tid()
-    if metrics.shape[0] != 0:
-        dx = WP_FLOAT(metrics[i, 1])
-        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 1])
     if control[DL_DONE] != 0.0:
         return
     dt = WP_FLOAT(control[DL_DT])

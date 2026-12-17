@@ -175,14 +175,13 @@ def sparse_faces(q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
             face = k
             if axis == 0:
                 face = j * (nx + 1) + i
-            faces_at(face, q, bed, active, types, stages, flux, pressure, nx, ny, axis,
-                     g, dry, stage_momentum_mode, ctrl, flux_mode, linear_bed, metrics)
-            if axis == 0 and i == nx - 1:
-                faces_at(face + 1, q, bed, active, types, stages, flux, pressure, nx, ny,
-                         axis, g, dry, stage_momentum_mode, ctrl, flux_mode, linear_bed, metrics)
-            if axis == 1 and j == ny - 1:
-                faces_at(face + nx, q, bed, active, types, stages, flux, pressure, nx, ny,
-                         axis, g, dry, stage_momentum_mode, ctrl, flux_mode, linear_bed, metrics)
+            # Reuse one Riemann solve site for the usual west/south face
+            # and the extra exterior face on the last column or row.
+            last = wp.where(axis == 0, i == nx - 1, j == ny - 1)
+            offset = wp.where(axis == 0, 1, nx)
+            for side in range(1 + int(last)):
+                faces_at(face + side * offset, q, bed, active, types, stages, flux, pressure,
+                         nx, ny, axis, g, dry, stage_momentum_mode, ctrl, flux_mode, linear_bed, metrics)
 
 
 @wp.kernel

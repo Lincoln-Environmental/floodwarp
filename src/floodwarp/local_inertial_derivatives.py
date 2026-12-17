@@ -149,6 +149,11 @@ def physical_openings(
 
 @lru_cache(maxsize=None)
 def _arguments(fn):
+    if fn in (li.update_qx_kernel, li.update_qy_kernel):
+        # The accepted dt is replayed from the schedule. The device-loop
+        # control buffer is empty during differentiation.
+        names = tuple(inspect.signature(fn.func).parameters)
+        return tuple(i for i in tangent_arguments(fn) if names[i] != "control")
     if fn is links.snapshot_structure_endpoints:
         # This kernel names its adjustable elevation argument "bed".
         # Full SWE holds bed fixed, the local-inertial path does not.
@@ -210,7 +215,7 @@ class _Freeze(ast.NodeTransformer):
         return self.generic_visit(node)
 
     def visit_If(self, node):
-        if ast.unparse(node.test) in {"fold_source_mass == 1", "reduce_max_depth == 1"}:
+        if ast.unparse(node.test) in {"fold_source_mass == 1", "reduce_max_depth == 1", "control.shape[0] != 0"}:
             return None
         return self.generic_visit(node)
 

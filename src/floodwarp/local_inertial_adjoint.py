@@ -144,11 +144,22 @@ class _RoutingStep:
         if not self.after:
             self.ops.append(self.source)
         depth = h if self.after else mid
-        self.add(k.update_momentum_kernel, shape, [
-            raw_x, raw_y, ux, uy, depth, bed, v["manning_n"], bx, v["boundary_stage_qx"],
-            by, v["boundary_stage_qy"], s._dx, s._dy, 1., s.gravity, s.dry_depth,
-            s.depth_epsilon, s.manning_face_mode, s.use_two_dimensional_friction, s.free_outflow_mode, s._metrics,
-        ])
+        if s._metrics.size:
+            for kernel, target, old, other, types, stage, spacing in (
+                (k.update_qx_kernel, raw_x, ux, uy, bx, v["boundary_stage_qx"], s._dx),
+                (k.update_qy_kernel, raw_y, uy, ux, by, v["boundary_stage_qy"], s._dy),
+            ):
+                self.add(kernel, target.shape, [
+                    target, old, other, depth, bed, v["manning_n"], types, stage, spacing,
+                    1., s.gravity, s.dry_depth, s.depth_epsilon, s.manning_face_mode,
+                    s.use_two_dimensional_friction, s.free_outflow_mode, s._metrics, s._no_control,
+                ])
+        else:
+            self.add(k.update_momentum_kernel, shape, [
+                raw_x, raw_y, ux, uy, depth, bed, v["manning_n"], bx, v["boundary_stage_qx"],
+                by, v["boundary_stage_qy"], s._dx, s._dy, 1., s.gravity, s.dry_depth,
+                s.depth_epsilon, s.manning_face_mode, s.use_two_dimensional_friction, s.free_outflow_mode,
+            ])
         self.add(factors, self.shape, [depth, raw_x, raw_y, s.active_mask, bx, by, s._dx, s._dy,
                                       1., s.limiter_epsilon, s.free_outflow_limiter_mode, ordinary, free, s._metrics])
         self.add(k.apply_limiter_qx_kernel, a.shape, [a, ordinary, free, bx], overwrite=raw_x)
