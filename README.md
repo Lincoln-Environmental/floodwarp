@@ -245,9 +245,19 @@ The [current evidence index](validation/README.md) separates analytical controls
 independent FV1 comparisons, sparse/dense parity, restart tests and scientific
 limitations. [v0.1.2 verification](validation/release_v0.1.2/REPORT.md) distinguishes
 new interface/default/packaging checks from retained numerical evidence.
-Run source regressions with `python -m pip install '.[test,ui]'` then
-`python -m pytest -q`. Opt-in FV1 CUDA tests use the retained
-`OVERLANDER_TEST_FULL_SWE_CUDA=1` flag.
+
+Install the source test dependencies with `python -m pip install '.[test,ui]'`.
+Run `python -m pytest -q` for the suite or `python -m pytest -q tests/transport`
+for native transport. Keep the suite within 200 collected cases, counting each
+parameter combination. Prefer an independent reference or a reproducible
+failure over another combination of settings.
+
+Run `python -m pytest -q -s tests/local -k pulse --full-refinement` to see
+MUSCL and upwind errors against the same translated pulse on two grid sizes.
+Shared device cases use CUDA when available. Set `CUDA_VISIBLE_DEVICES=""`
+for CPU. Set `OVERLANDER_TEST_FULL_SWE_CUDA=1` for the optional FV1 CUDA
+checks. Run the high-datum case separately with
+`FLOODWARP_PRECISION=mixed python -m pytest -q tests/test_local_inertial.py -k high_datum`.
 
 The release baseline already contained the verified modified sparse FV1 path:
 **1512.372 s** hydraulic time versus **1641.957 s** released sparse and

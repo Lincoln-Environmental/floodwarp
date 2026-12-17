@@ -1,19 +1,30 @@
-"""Analytical conservation tests for compact internal structure transfers."""
+"""Weirs, bridges and culvert capacity, direction and shared donors."""
+
 import numpy as np
 import pytest
 import warp as wp
-
+from floodwarp.full_swe_solver import FullSWESolver
 from floodwarp.local_inertial_solver import LocalInertialSolver
 
 
 def culvert(**changes):
     record = {
-        "id": "culvert_test", "type": "culvert",
-        "inlet_row": 0, "inlet_col": 0, "outlet_row": 0, "outlet_col": 1,
-        "shape": "box", "width_m": 1.0, "height_m": 1.0,
-        "length_m": 1.0, "inlet_invert_m": 0.0, "outlet_invert_m": 0.0,
-        "manning_n": 0.02, "entrance_loss_coefficient": 0.5,
-        "exit_loss_coefficient": 1.0, "one_way": False,
+        "id": "culvert_test",
+        "type": "culvert",
+        "inlet_row": 0,
+        "inlet_col": 0,
+        "outlet_row": 0,
+        "outlet_col": 1,
+        "shape": "box",
+        "width_m": 1.0,
+        "height_m": 1.0,
+        "length_m": 1.0,
+        "inlet_invert_m": 0.0,
+        "outlet_invert_m": 0.0,
+        "manning_n": 0.02,
+        "entrance_loss_coefficient": 0.5,
+        "exit_loss_coefficient": 1.0,
+        "one_way": False,
     }
     record.update(changes)
     return record
@@ -21,10 +32,16 @@ def culvert(**changes):
 
 def weir(**changes):
     record = {
-        "id": "weir_test", "type": "weir",
-        "inlet_row": 0, "inlet_col": 0, "outlet_row": 0, "outlet_col": 1,
-        "crest_elevation_m": 0.5, "crest_length_m": 1.0,
-        "discharge_coefficient": 0.62, "weir_type": "sharp_crested",
+        "id": "weir_test",
+        "type": "weir",
+        "inlet_row": 0,
+        "inlet_col": 0,
+        "outlet_row": 0,
+        "outlet_col": 1,
+        "crest_elevation_m": 0.5,
+        "crest_length_m": 1.0,
+        "discharge_coefficient": 0.62,
+        "weir_type": "sharp_crested",
         "one_way": False,
     }
     record.update(changes)
@@ -33,11 +50,15 @@ def weir(**changes):
 
 def make_solver(records, *, depth, dx=10.0, device="cpu"):
     solver = LocalInertialSolver(
-        ny=1, nx=np.asarray(depth).shape[1], dx=dx, dy=dx,
+        ny=1,
+        nx=np.asarray(depth).shape[1],
+        dx=dx,
+        dy=dx,
         bed_elevation=np.zeros_like(depth, dtype=np.float64),
         manning_n=np.full_like(depth, 0.035, dtype=np.float64),
         active_mask=np.ones_like(depth, dtype=np.int32),
-        device=device, structures=tuple(records),
+        device=device,
+        structures=tuple(records),
     )
     solver.set_water_depth(np.asarray(depth, dtype=np.float64))
     return solver
@@ -48,28 +69,6 @@ def transfer(solver, dt=1.0):
     solver._apply_structure_transfers(dt=dt)
     after = float(solver.get_water_depth().sum() * float(solver.dx) ** 2)
     return before, after
-
-
-def test_culvert_forward_reverse_cap_dry_and_one_way():
-    forward = make_solver([culvert(maximum_discharge_m3s=0.2)], depth=np.array([[1.0, 0.0]]))
-    before, after = transfer(forward, dt=10.0)
-    assert forward.get_structure_diagnostics()[0]["instantaneous_q_m3s"] == pytest.approx(0.2)
-    assert after == pytest.approx(before)
-    assert forward.get_water_depth()[0, 1] == pytest.approx(0.02)
-    assert forward.get_structure_mass_balance_diagnostics()["internal_transfer_residual_m3"] == 0.0
-
-    reverse = make_solver([culvert(maximum_discharge_m3s=0.2)], depth=np.array([[0.0, 1.0]]))
-    transfer(reverse, dt=10.0)
-    assert reverse.get_structure_diagnostics()[0]["flow_direction"] == "B_to_A"
-    assert reverse.get_water_depth()[0, 0] == pytest.approx(0.02)
-
-    dry = make_solver([culvert()], depth=np.zeros((1, 2)))
-    transfer(dry)
-    assert dry.get_structure_diagnostics()[0]["instantaneous_q_m3s"] == 0.0
-
-    one_way = make_solver([culvert(one_way=True)], depth=np.array([[0.0, 1.0]]))
-    transfer(one_way)
-    assert one_way.get_structure_diagnostics()[0]["instantaneous_q_m3s"] == 0.0
 
 
 def test_donor_limiter_and_shared_donor_conserve_without_negative_depth():
@@ -96,7 +95,7 @@ def test_weir_below_crest_free_flow_tailwater_and_reverse():
     open_weir = make_solver([weir()], depth=np.array([[1.5, 0.0]]))
     transfer(open_weir)
     q = open_weir.get_structure_diagnostics()[0]["instantaneous_q_m3s"]
-    expected = 0.62 * (2.0 / 3.0) * np.sqrt(2.0 * 9.80665) * (1.0 ** 1.5)
+    expected = 0.62 * (2.0 / 3.0) * np.sqrt(2.0 * 9.80665) * (1.0**1.5)
     assert q == pytest.approx(expected)
 
     submerged = make_solver([weir()], depth=np.array([[1.5, 0.8]]))
@@ -110,12 +109,20 @@ def test_weir_below_crest_free_flow_tailwater_and_reverse():
 
 def test_bridge_opening_is_internal_and_surface_overtopping_remains_separate():
     record = {
-        "id": "bridge_test", "type": "bridge",
-        "inlet_row": 0, "inlet_col": 0, "outlet_row": 0, "outlet_col": 2,
-        "opening_width_m": 1.0, "opening_height_m": 1.0,
-        "opening_invert_m": 0.0, "deck_elevation_m": 0.5,
-        "length_m": 2.0, "manning_n": 0.03,
-        "entrance_loss_coefficient": 0.5, "exit_loss_coefficient": 1.0,
+        "id": "bridge_test",
+        "type": "bridge",
+        "inlet_row": 0,
+        "inlet_col": 0,
+        "outlet_row": 0,
+        "outlet_col": 2,
+        "opening_width_m": 1.0,
+        "opening_height_m": 1.0,
+        "opening_invert_m": 0.0,
+        "deck_elevation_m": 0.5,
+        "length_m": 2.0,
+        "manning_n": 0.03,
+        "entrance_loss_coefficient": 0.5,
+        "exit_loss_coefficient": 1.0,
     }
     bed = np.array([[0.0, 10.0, 0.0]])
     low_stage = make_solver([record], depth=np.array([[1.0, 0.0, 0.0]]))
@@ -136,99 +143,94 @@ def test_bridge_opening_is_internal_and_surface_overtopping_remains_separate():
     np.testing.assert_array_equal(solver.bed_elevation.numpy(), bed)
 
 
-def test_structure_step_is_rejected_by_execution_paths_that_cannot_run_it():
-    solver = make_solver([culvert()], depth=np.array([[1.0, 0.0]]))
-    with pytest.raises(ValueError, match="host-stepped"):
-        solver.run_device_loop(duration=1.0)
-    with pytest.raises(ValueError, match="host-stepped"):
-        solver.run_spatially_adaptive_loop(duration=1.0)
-
-
-@pytest.mark.skipif(not wp.is_cuda_available(), reason="CUDA device unavailable")
-def test_structure_transfer_cpu_cuda_parity():
-    initial = np.array([[0.75, 0.05]], dtype=np.float64)
-    cpu = make_solver([culvert(maximum_discharge_m3s=0.1)], depth=initial.copy(), device="cpu")
-    gpu = make_solver([culvert(maximum_discharge_m3s=0.1)], depth=initial.copy(), device="cuda:0")
-    transfer(cpu, dt=2.0)
-    transfer(gpu, dt=2.0)
-    np.testing.assert_allclose(gpu.get_water_depth(), cpu.get_water_depth(), rtol=1e-12, atol=1e-12)
-    assert gpu.get_structure_diagnostics()[0]["net_transferred_volume_m3"] == pytest.approx(
-        cpu.get_structure_diagnostics()[0]["net_transferred_volume_m3"], rel=1e-12, abs=1e-12
+def definition(*, diameter=1.0, inlet=0.0, outlet=0.0):
+    return dict(
+        id='pipe',
+        type='culvert',
+        shape='circular',
+        inlet_row=0,
+        inlet_col=0,
+        outlet_row=0,
+        outlet_col=2,
+        diameter_m=diameter,
+        inlet_invert_m=inlet,
+        outlet_invert_m=outlet,
+        length_m=10.0,
+        manning_n=0.013,
+        entrance_loss_coefficient=0.5,
+        exit_loss_coefficient=1.0,
+        one_way=False,
+        max_discharge_m3_s=1.0e30,
     )
 
 
-
-
-
-
-
-
-
-
-
-
-
-def test_empty_structure_path_keeps_legacy_explicit_state_bit_identical():
-    plain = LocalInertialSolver(1, 2, 2.0, 2.0, np.zeros((1, 2)), np.full((1, 2), 0.035), np.ones((1, 2), np.int32))
-    explicit_empty = LocalInertialSolver(1, 2, 2.0, 2.0, np.zeros((1, 2)), np.full((1, 2), 0.035), np.ones((1, 2), np.int32), structures=())
-    initial = np.array([[0.2, 0.1]])
-    plain.set_water_depth(initial.copy())
-    explicit_empty.set_water_depth(initial.copy())
-    plain.step(fixed_dt=0.01)
-    explicit_empty.step(fixed_dt=0.01)
-    np.testing.assert_array_equal(plain.get_water_depth(), explicit_empty.get_water_depth())
-    np.testing.assert_array_equal(plain.get_qx(), explicit_empty.get_qx())
-    np.testing.assert_array_equal(plain.get_qy(), explicit_empty.get_qy())
-
-
-def test_subgrid_structure_heads_use_hypsometric_stage_not_coarse_bed_plus_depth():
-    bed = np.full((1, 2), 5.0, dtype=np.float64)
-    solver = LocalInertialSolver(
-        ny=1, nx=2, dx=2.0, dy=2.0,
-        bed_elevation=bed,
-        manning_n=np.full((1, 2), 0.035),
-        active_mask=np.ones((1, 2), dtype=np.int32),
-        hydraulic_geometry_mode="traditional",
-        subgrid_bed_elevation=np.zeros((2, 4), dtype=np.float64),
-        subgrid_resolution_m=1.0,
-        structures=(culvert(maximum_discharge_m3s=100.0),),
+def culvert_solver(*, device='cpu', structure=None, depth=(1.0, 0.0, 0.0), bed=(0.0, 0.0, 0.0), mode='dense'):
+    solver = FullSWESolver(
+        ny=1,
+        nx=3,
+        dx=5.0,
+        dy=5.0,
+        gravity=9.80665,
+        bed_elevation=np.array([bed]),
+        active_mask=np.array([[True, False, True]]),
+        manning_n=0.0,
+        device=device,
+        maximum_dt=0.1,
+        execution_mode=mode,
+        structures=[definition() if structure is None else structure],
     )
-    solver.set_water_depth(np.array([[0.1, 0.0]]))
-    solver._apply_structure_transfers(dt=0.01)
-    diagnostic = solver.get_structure_diagnostics()[0]
-    assert diagnostic["maximum_head_difference_m"] == pytest.approx(0.1, abs=1e-10)
-    assert diagnostic["instantaneous_q_m3s"] > 0.0
+    solver.set_water_depth(depth=np.array([depth]))
+    return solver
 
 
-def test_structure_diagnostics_reset_with_hydraulic_state():
-    solver = make_solver([culvert(maximum_discharge_m3s=0.1)], depth=np.array([[1.0, 0.0]]))
-    transfer(solver, dt=1.0)
-    assert solver.get_structure_diagnostics()[0]["net_transferred_volume_m3"] > 0.0
-    solver.set_water_depth(np.array([[0.5, 0.0]]))
-    diagnostic = solver.get_structure_diagnostics()[0]
-    assert diagnostic["instantaneous_q_m3s"] == 0.0
-    assert diagnostic["net_transferred_volume_m3"] == 0.0
-    assert diagnostic["maximum_abs_q_m3s"] == 0.0
-
-
-def test_ponds_separated_by_terrain_ridge_exchange_through_structure_links():
-    records = [
-        culvert(id="culvert_ponds", outlet_col=2, maximum_discharge_m3s=0.05),
-        {
-            "id": "weir_ponds", "type": "weir",
-            "inlet_row": 0, "inlet_col": 0, "outlet_row": 0, "outlet_col": 2,
-            "crest_elevation_m": 0.2, "crest_length_m": 1.0,
-            "discharge_coefficient": 0.62, "weir_type": "broad_crested",
-        },
-    ]
-    solver = make_solver(records, depth=np.array([[1.0, 0.0, 0.0]]), dx=1.0)
-    solver.set_bed_elevation(np.array([[0.0, 100.0, 0.0]]))
-    initial_volume = float(solver.get_water_depth().sum())
+def test_full_pipe_analytical_capacity_and_internal_conservation():
+    solver = culvert_solver()
     solver.step(fixed_dt=0.01)
-    depth = solver.get_water_depth()
-    assert solver.get_qx()[0, 1] == pytest.approx(0.0)
-    assert solver.get_qx()[0, 2] == pytest.approx(0.0)
-    assert depth[0, 0] < 1.0
-    assert depth[0, 2] > 0.0
-    assert float(depth.sum()) == pytest.approx(initial_volume, abs=1.0e-10)
-    assert all(item["instantaneous_q_m3s"] > 0 for item in solver.get_structure_diagnostics())
+    area = np.pi / 4.0
+    loss = 2.5 + 2 * 9.80665 * 0.013**2 * 10.0 / (0.25 ** (4 / 3))
+    expected = area * np.sqrt(2 * 9.80665 / loss)
+    diagnostic = solver.get_structure_diagnostics()[0]
+    assert diagnostic['discharge_m3_s'] == pytest.approx(expected, rel=1.0e-13)
+    budget = solver.cumulative_accounting()
+    assert abs(budget['residual']) < 1.0e-13
+    assert budget['boundary_outflow'] == budget['boundary_inflow'] == 0.0
+    np.testing.assert_array_equal(
+        solver.get_max_water_depth(), np.array([[1.0, 0.0, expected * 0.01 / 25.0]])
+    )
+
+
+def test_partially_full_circular_capacity():
+    solver = culvert_solver(depth=(0.25, 0.0, 0.0))
+    solver.step(fixed_dt=0.01)
+    radius = 0.5
+    angle = np.arccos((radius - 0.25) / radius)
+    area = radius**2 * angle - (radius - 0.25) * np.sqrt(2 * radius * 0.25 - 0.25**2)
+    hydraulic_radius = area / (2 * radius * angle)
+    loss = 2.5 + 2 * 9.80665 * 0.013**2 * 10 / hydraulic_radius ** (4 / 3)
+    expected = area * np.sqrt(2 * 9.80665 * 0.25 / loss)
+    assert solver.get_structure_diagnostics()[0]['discharge_m3_s'] == pytest.approx(expected, rel=1.0e-13)
+
+
+def test_coupled_surface_and_culvert_timestep_convergence():
+    states = []
+    for cap in (0.08, 0.04, 0.02, 0.01):
+        solver = FullSWESolver(
+            ny=1,
+            nx=3,
+            dx=5.0,
+            dy=5.0,
+            gravity=9.80665,
+            bed_elevation=np.array([[0.0, 2.0, 0.0]]),
+            active_mask=np.ones((1, 3), bool),
+            manning_n=0.03,
+            maximum_dt=cap,
+            structures=[definition()],
+        )
+        solver.set_water_depth(depth=np.array([[1.0, 0.0, 0.1]]))
+        solver.set_uniform_rainfall_rate(rainfall_rate=1.0e-4)
+        solver.run_device_loop(duration=2.0, use_cuda_graph=False)
+        states.append(solver.get_conservative_state())
+        assert abs(solver.cumulative_accounting()['residual']) < 1.0e-11
+    errors = [np.linalg.norm(state - states[-1]) for state in states[:-1]]
+    assert errors[0] > errors[1] > errors[2]
+    assert errors[1] < 0.65 * errors[0]

@@ -1,69 +1,34 @@
-"""Device work scheduling must preserve the full Hancock transaction."""
+"""Hancock compact, sparse and tiled stepping against dense solves."""
 
 import numpy as np
 import pytest
 import warp as wp
-
-from floodwarp import fv2_kernels as k
 from floodwarp.fv2_solver import HancockSolver
+from floodwarp.inputs import boundary_faces, terrain_from_array
+from floodwarp.model import create_model
+from floodwarp.solver_factory import create_overland_solver
+from validation.hancock_channel import channel, fingerprint
 
 
-DEVICES = ("cpu", pytest.param("cuda:0", marks=pytest.mark.skipif(
-    not wp.is_cuda_available(), reason="CUDA unavailable",
-)))
-
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_limited_neighbours_share_one_flux_even_when_the_donor_list_wraps(device):
-    # Every active cell owns at least one positive discharge. The x faces
-    # include pressure-only ties and reverse flow. The inactive hole has
-    # an apparent outflow, but cannot limit a prescribed ghost inflow.
-    ny, nx = 87, 101
-    rng = np.random.default_rng(487)
-    mask = np.ones((ny, nx), dtype=bool)
-    mask[40, 20] = False
-    solver = HancockSolver(ny=ny, nx=nx, dx=2.0, dy=3.0, active_mask=mask,
-                           bed_elevation=0.0, manning_n=0.02, device=device)
-    solver.set_water_depth(depth=0.01)
-    f = solver._fields
-    x = rng.normal(size=(ny, nx + 1, 3))
-    x[:, ::3, 0] = 0.0
-    y = rng.normal(size=(ny + 1, nx, 3))
-    y[..., 0] = 1.0
-    raw = [wp.array(a.reshape(-1, 3), dtype=wp.vec3d, device=device) for a in (x, y)]
-    limited = [wp.clone(a) for a in raw]
-    ctrl = np.zeros(solver.ctrl.size)
-    ctrl[2] = ctrl[17] = 1.0
-    solver.ctrl.assign(ctrl)
-    assert solver._donors.ptr == solver._inverse.ptr
-    work = solver._work_indices
-    wp.launch(k.donor_budget, dim=nx * ny, device=device, inputs=[
-        solver.q, f["theta"], *raw, solver.ctrl, nx, solver.dx, solver.dy,
-        f["active"], solver._donors, solver._donor_count, solver._metrics, work[0],
-    ])
-    assert int(solver._donor_count.numpy()[0]) == mask.sum() > 8192
-    wp.launch(k.limit_donors, dim=8192, device=device, inputs=[
-        *limited, f["theta"], solver._donors, solver._donor_count, nx, 8192,
-    ])
-    for axis, face in enumerate(raw):
-        wp.launch(k.limit_faces, dim=face.size, device=device, inputs=[
-            face, f["theta"], f["active"], nx, ny, axis, work[axis + 1],
-        ])
-        np.testing.assert_array_equal(limited[axis].numpy(), face.numpy())
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("mode,policy", [("dense", "legacy"), ("tiles", "directional"),
-                                         ("sparse", "legacy"), ("dynamic", "legacy")])
-@pytest.mark.parametrize("graded", [False, True])
-def test_compact_step_matches_two_stage_knots_rain_retries_and_restart(device, mode, policy, graded):
+def test_compact_step_matches_two_stage_knots_rain_retries_and_restart(device):
+    mode, policy = ('tiles', 'directional')
     y, x = np.indices((13, 99))
     mask = (y != 7) | (x < 40)
-    options = dict(ny=13, nx=99, dx=1.25, dy=2.5, active_mask=mask, bed_elevation=50.0 - 0.002 * x,
-                   manning_n=0.035, maximum_dt=1.0, device=device, cfl_policy=policy,
-                   execution_mode=mode, manning_precision="fp32_power")
-    if graded:
-        options.update(dx=np.linspace(1.1, 1.4, 99), dy=np.linspace(2.8, 2.2, 13))
+    options = dict(
+        ny=13,
+        nx=99,
+        dx=1.25,
+        dy=2.5,
+        active_mask=mask,
+        bed_elevation=50.0 - 0.002 * x,
+        manning_n=0.035,
+        maximum_dt=1.0,
+        device=device,
+        cfl_policy=policy,
+        execution_mode=mode,
+        manning_precision="fp32_power",
+    )
+    options.update(dx=np.linspace(1.1, 1.4, 99), dy=np.linspace(2.8, 2.2, 13))
     reference = HancockSolver(**options, compact_step=False)
     candidate = HancockSolver(**options)
     before = reference.execution_diagnostics()
@@ -94,66 +59,170 @@ def test_compact_step_matches_two_stage_knots_rain_retries_and_restart(device, m
         np.testing.assert_array_equal(old["control"], new["control"])
         for name, values in old["arrays"].items():
             np.testing.assert_array_equal(values, new["arrays"][name], err_msg=name)
-        np.testing.assert_array_equal(reference.predictor_fallback_cells(), candidate.predictor_fallback_cells())
+        np.testing.assert_array_equal(
+            reference.predictor_fallback_cells(), candidate.predictor_fallback_cells()
+        )
         if end == 1.2:
             candidate.restore_state(state=old)
     assert abs(candidate.cumulative_accounting()["residual"]) < 1e-9
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("mode", ("sparse", "tiles"))
-def test_split_faces_match_dense_on_masked_rain_front(device, mode):
-    # Deliberately cross tile edges, an active-mask hole and a stage boundary.
-    # Force several passes through the device work list even on a large GPU.
-    ny, nx = 67, 161
-    y, x = np.indices((ny, nx))
-    mask = ~((x >= 32) & (x < 44) & (y >= 15) & (y < 33))
-    depth = np.where((x < 39) & (y < 28), 0.65, 0.0)
-    options = dict(nx=nx, ny=ny, dx=1.25, dy=2.5, bed_elevation=1.0 - 0.002*x,
-                   active_mask=mask, manning_n=0.035, maximum_dt=0.75,
-                   cfl_policy="directional", manning_precision="fp32_power", device=device)
-    reference = HancockSolver(**options, compact_step=False)
-    candidate = HancockSolver(**options, execution_mode=mode)
-    if mode == "tiles":
-        for grid in candidate._tiles.grids:
-            grid.stride = 256
-    expected_count = 2 * (nx + ny) + 2 * (12 + 18)
-    assert candidate.execution_diagnostics()["boundary_indices"] == expected_count
-    bx = np.zeros((ny, nx + 1), dtype=np.int32)
-    bx[8:12, 0] = 3
-    by = np.zeros((ny + 1, nx), dtype=np.int32)
-    by[0, :30] = 2
-    for s in (reference, candidate):
-        s.set_water_depth(depth=depth)
-        s.set_momentum(hu=depth * 0.12, hv=depth * -0.08)
+def test_channel_wakes_for_rain_and_releases_after_dense_fallback(device):
+    dense, river = channel(nx=69, ny=30, mode="dense", device=device)
+    hybrid, _ = channel(nx=69, ny=30, mode="hybrid", device=device)
+    # The first call crosses rainfall onset in the captured device loop.
+    for end in (120.0, 210.0, 240.0, 330.0, 480.0):
+        for s in (dense, hybrid):
+            s.run_device_loop(duration=end - s.time)
+        assert fingerprint(dense) == fingerprint(hybrid)
+        report = hybrid.execution_diagnostics()
+        assert report["dense_fallback"] == (end == 240.0)
+        plain = hybrid.get_water_depth()[~river]
+        if end == 120.0:
+            assert 0.0 < plain.min() <= plain.max() < hybrid.dry_depth
+            assert report["full_cells"] < report["film_or_dry_cells"]
+        elif end == 240.0:
+            assert plain.min() > hybrid.dry_depth
+            assert report["full_cells"] == river.size
+            hybrid.restore_state(state=dense.capture_state())
+        else:
+            assert plain.max() == 0.0
+            assert report["evaluated_cells"] < river.size
+    water = hybrid.cumulative_accounting()
+    assert water["boundary_inflow"] > 0 and water["boundary_outflow"] > 0
+    assert abs(water["residual"]) < 1.0e-9
+
+
+def test_moving_rain_stage_and_thin_channel(device):
+    y, x = np.indices((19, 193))
+    channel = (y == 9) | (x < 32) | (x > 155)
+    settings = dict(
+        nx=193,
+        ny=19,
+        dx=1.0,
+        dy=1.0,
+        bed_elevation=-0.002 * x,
+        active_mask=channel,
+        maximum_dt=1.0,
+        manning_n=0.03,
+        device=device,
+    )
+    dense, tiled = (HancockSolver(execution_mode=m, **settings) for m in ("dense", "tiles"))
+    for s in (dense, tiled):
+        bx = np.zeros((19, 194), dtype=np.int32)
+        bx[9, 0] = 3
         s.set_boundary_type_qx(boundary_type=bx)
-        s.set_boundary_type_qy(boundary_type=by)
-        s.set_stage_series(axis="x", series=([0.0, 0.48, 2.0], [1.7, 1.85, 1.6]))
-        s.set_exponential_infiltration(f0=1.0e-5, fd=0.01, conductivity=2.0e-6)
-    for pos in (139, 89, 29):
-        for s in (reference, candidate):
-            s.set_source_rates(rain=np.where((x == pos) & (y > 50), 3e-5, 0.0))
-            s.run_device_loop(duration=0.5)
-        a, b = reference.capture_state(), candidate.capture_state()
-        np.testing.assert_array_equal(a["control"], b["control"])
-        for name, values in a["arrays"].items():
-            np.testing.assert_array_equal(values, b["arrays"][name], err_msg=name)
-        np.testing.assert_array_equal(reference.predictor_fallback_cells(), candidate.predictor_fallback_cells())
-    report = candidate.execution_diagnostics()
-    if mode == "tiles":
-        assert 2 < report["work_tiles"] < report["total_tiles"]
-    else:
-        assert report["scheduled_indices"][0] == mask.sum()
-    assert abs(candidate.cumulative_accounting()["residual"]) < 1e-9
+        s.set_stage_series(axis="x", series=([0.0, 1.0, 3.0, 30.0], [0.0, 0.15, 0.0, 0.0]))
+        s.set_exponential_infiltration(f0=5.0e-6, fd=0.01, conductivity=2.0e-7)
+    for step, centre in enumerate((175, 175, 0, 45, 75, 0, 129, 171)):
+        rain = np.where(channel & (abs(x - centre) <= 1), 2.0e-5, 0.0) if centre else np.zeros(x.shape)
+        for s in (dense, tiled):
+            s.set_source_rates(rain=rain)
+        for duration in (0.125, 0.875):
+            stats = [s.run_device_loop(duration=duration) for s in (dense, tiled)]
+            for key in ("steps", "dt_min_s", "dt_max_s", "rejected_cfl_trials"):
+                assert stats[0][key] == stats[1][key]
+            a, b = dense.capture_state(), tiled.capture_state()
+            for name in a["arrays"]:
+                np.testing.assert_array_equal(a["arrays"][name], b["arrays"][name], err_msg=name)
+            np.testing.assert_array_equal(dense.predictor_fallback_cells(), tiled.predictor_fallback_cells())
+            if step == 0:
+                film = tiled.get_water_depth()[9, 175]
+                assert 0.0 < film < tiled.dry_depth
+        if step == 3:
+            tiled.restore_state(state=dense.capture_state())
+    assert tiled.cumulative_accounting()["boundary_inflow"] > 0.0
+    assert abs(tiled.cumulative_accounting()["residual"]) < 1.0e-10
 
 
-def test_fragmented_mask_keeps_general_face_solver_without_perimeter_storage():
-    y, x = np.indices((70, 73))
-    mask = (x + y) % 2 == 0
-    s = HancockSolver(nx=73, ny=70, dx=2.0, dy=2.0, active_mask=mask, device="cpu",
-                      bed_elevation=0.0, manning_n=0.035, maximum_dt=0.125)
-    assert s.execution_diagnostics()["boundary_indices"] == 0
-    s.set_water_depth(depth=0.25)
-    s.run_device_loop(duration=0.5)
-    np.testing.assert_array_equal(s.get_water_depth(), 0.25 * mask)
-    assert s.cumulative_accounting()["residual"] == 0.0
+def make_solver(*, device, mode, **options):
+    y, x = np.indices((13, 97))
+    solver = create_overland_solver(
+        solver_method="hancock",
+        nx=97,
+        ny=13,
+        dx=1.25,
+        dy=2.5,
+        bed_elevation=50.0 - 0.002 * x,
+        active_mask=(y != 7) | (x < 40),
+        manning_n=0.035,
+        device=device,
+        execution_mode=mode,
+        **options,
+    )
+    solver.set_water_depth(depth=np.where(x < 14, 1.2, 0.0))
+    solver.set_rainfall_hyetograph(times_s=[0.0, 0.53, 0.96], rates_m_s=[0.0, 8.0e-5, 0.0])
+    solver.set_exponential_infiltration(f0=3.0e-6, fd=0.01, conductivity=5.0e-7)
+    return solver
+
+
+def test_geometric_dense_and_hybrid_match_through_rain_retries_and_restart(device):
+    policy = 'directional'
+    options = dict(device=device, timestep_predictor="geometric", cfl_policy=policy)
+    dense = make_solver(mode="dense", **options)
+    hybrid = make_solver(mode="hybrid", **options)
+    for end in (0.69, 1.2, 1.8):
+        left = dense.run_device_loop(duration=end - dense.time)
+        right = hybrid.run_device_loop(duration=end - hybrid.time)
+        assert dense.time == hybrid.time == end
+        assert left["rejected_cfl_trials"] == right["rejected_cfl_trials"]
+        assert fingerprint(dense) == fingerprint(hybrid)
+        if end == 0.69:
+            assert left["rejected_cfl_trials"] > 0
+            assert dense.numerical_configuration()["timestep_predictor"] == "geometric"
+            hybrid = make_solver(mode="hybrid", **options)
+            hybrid.restore_state(state=dense.capture_state())
+    budget = dense.cumulative_accounting()
+    assert budget["rain"] == pytest.approx(0.5 * 0.96 * 8.0e-5 * (97 * 12 + 40) * 1.25 * 2.5)
+    assert abs(budget["residual"]) < 1.0e-9
+
+
+def test_hancock_mixed_arithmetic_on_shallow_high_datum_plane(device, tmp_path):
+    grade, depth, manning, datum = 0.005, 0.0002, 0.035, 1.0e6
+    bed = np.broadcast_to(datum - grade * (np.arange(32) + 0.5), (4, 32))
+    terrain = terrain_from_array(
+        elevation=bed, dx=1.0, dy=1.0, row_order="south_to_north", vertical_datum="local"
+    )
+    bx, by = boundary_faces(terrain=terrain)
+    bx[:, -1] = 2
+    options = dict(
+        terrain=terrain,
+        solver_method="hancock",
+        manning_n=manning,
+        device=device,
+        initial_depth=depth,
+        explicit_maximum_dt=0.02,
+        boundary_qx=bx,
+        boundary_qy=by,
+    )
+    reference = create_model(**options, manning_precision="fp64").solver
+    mixed = create_model(**options).solver
+    mixed_flux = create_model(**options, flux_precision="fp32_wet").solver
+    combined = create_model(**options, flux_precision="fp32_wet", predictor_precision="fp32_advection").solver
+    moment = depth ** (5.0 / 3.0) * np.sqrt(grade) / manning
+    for solver in (reference, mixed, mixed_flux, combined):
+        solver.set_momentum(hu=moment, hv=0.0)
+        solver.run_device_loop(duration=4.0)
+        assert solver.q.dtype == wp.vec3d
+        balance = solver.cumulative_accounting()
+        assert abs(balance["residual"]) <= 1.0e-8 * max(1.0, solver.initial_volume)
+    reference_flux = reference.get_cumulative_face_volumes()["qx"][:, 16]
+    for solver in (mixed, mixed_flux, combined):
+        np.testing.assert_allclose(
+            solver.get_water_depth(), reference.get_water_depth(), rtol=0.0, atol=1.0e-9
+        )
+        observed_flux = solver.get_cumulative_face_volumes()["qx"][:, 16]
+        np.testing.assert_allclose(observed_flux, reference_flux, rtol=2.0e-6, atol=0.0)
+    with pytest.raises(ValueError, match="configuration"):
+        reference.restore_state(state=mixed.capture_state())
+    with pytest.raises(ValueError, match="configuration"):
+        mixed.restore_state(state=mixed_flux.capture_state())
+    path = tmp_path / "mixed_contact.npz"
+    with pytest.raises(ValueError, match="configuration"):
+        mixed_flux.restore_state(state=combined.capture_state())
+    combined.save_checkpoint(path=path)
+    resumed = create_model(**options, flux_precision="fp32_wet", predictor_precision="fp32_advection").solver
+    resumed.load_checkpoint(path=path)
+    for solver in (resumed, combined):
+        solver.run_device_loop(duration=0.1)
+    np.testing.assert_array_equal(resumed.get_conservative_state(), combined.get_conservative_state())

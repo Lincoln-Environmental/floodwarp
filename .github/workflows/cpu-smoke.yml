@@ -32,9 +32,13 @@ jobs:
           "$RUNNER_TEMP/ui/bin/python" -m pip check
           "$RUNNER_TEMP/ui/bin/python" "$GITHUB_WORKSPACE/validation/installed_smoke.py"
           "$RUNNER_TEMP/ui/bin/python" "$GITHUB_WORKSPACE/validation/installed_ui_smoke.py"
-      - name: Retained source regression suite
+      - name: Run the examples and CPU regression suite
         run: |
           python -m pip install '.[test,ui]'
           python -m examples.run_synthetic
           python -m examples.run_purau
           python -m pytest -q
+      - name: Check high-datum still water in mixed precision
+        env:
+          FLOODWARP_PRECISION: mixed
+        run: python -m pytest -q tests/test_local_inertial.py::test_high_datum_still_water_remains_still

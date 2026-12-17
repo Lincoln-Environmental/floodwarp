@@ -1,0 +1,188 @@
+"""Local inertia, independent flux references, precision and local time stepping."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+import warp as wp
+from floodwarp.boundary_conditions import BOUNDARY_FREE_OUTFLOW, BOUNDARY_SPECIFIED_STAGE
+from floodwarp.config import PRECISION_MODE, _float_env
+from floodwarp.diagnostics import compute_diagnostics
+from floodwarp.local_inertial_reference import step_local_inertial_numpy
+from floodwarp.local_inertial_solver import LocalInertialSolver
+from floodwarp.rainfall import build_uniform_hyetograph
+from validation.lisflood_fp_free_boundary import free_boundary_unit_discharge
+
+
+def get_tol():
+    if _float_env == "float64":
+        return {"atol": 1e-12, "rtol": 1e-10, "mass_atol": 1e-12, "mass_rtol": 1e-10}
+    return {"atol": 1e-5, "rtol": 1e-5, "mass_atol": 1e-5, "mass_rtol": 1e-5}
+
+
+def test_cpu_warp_equivalence():
+    tol = get_tol()
+    ny, nx = 3, 3
+    dx, dy = 10.0, 10.0
+
+    device = "cuda:0" if wp.is_device_available("cuda:0") else "cpu"
+
+    np.random.seed(42)
+    bed = np.random.rand(ny, nx)
+    manning = np.full((ny, nx), 0.035)
+    mask = np.array([[1, 1, 1], [1, 0, 1], [1, 1, 1]], dtype=np.int32)
+
+    solver = LocalInertialSolver(
+        ny, nx, dx, dy, bed, manning, mask, device=device, validation_profile='default'
+    )
+
+    b_qx = solver.boundary_type_qx.numpy()
+    b_qx[0, 0] = BOUNDARY_FREE_OUTFLOW
+    b_qx[0, nx] = BOUNDARY_SPECIFIED_STAGE
+    solver.set_boundary_type_qx(b_qx)
+
+    b_stage = solver.boundary_stage_qx.numpy()
+    b_stage[0, nx] = 2.0
+    solver.set_boundary_stage_qx(b_stage)
+
+    h_init = np.random.rand(ny, nx)
+    h_init[mask == 0] = 0.0
+    solver.set_water_depth(h_init)
+
+    rain = np.random.rand(ny, nx) * 1e-4
+    infil = np.random.rand(ny, nx) * 1e-5
+    solver.set_source_rates(rain=rain, infil=infil)
+
+    # Re-run numpy with actual accepted dt to ensure exact match step-by-step
+    solver2 = LocalInertialSolver(
+        ny, nx, dx, dy, bed, manning, mask, device="cpu", validation_profile='default'
+    )
+    solver2.set_boundary_type_qx(b_qx)
+    solver2.set_boundary_stage_qx(b_stage)
+    solver2.set_water_depth(h_init)
+    solver2.set_source_rates(rain=rain, infil=infil)
+
+    h_np = h_init.copy()
+    qx_np = solver2.get_qx().copy()
+    qy_np = solver2.get_qy().copy()
+
+    for _ in range(3):
+        dt = solver2.step()
+
+        res = step_local_inertial_numpy(
+            water_depth=h_np,
+            bed_elevation=bed,
+            manning_n=manning,
+            active_mask=mask,
+            qx=qx_np,
+            qy=qy_np,
+            rainfall_rate=rain,
+            other_source_rate=np.zeros((ny, nx)),
+            infiltration_capacity=infil,
+            boundary_type_qx=b_qx,
+            boundary_stage_qx=b_stage,
+            boundary_type_qy=solver2.boundary_type_qy.numpy(),
+            boundary_stage_qy=solver2.boundary_stage_qy.numpy(),
+            dx=dx,
+            dy=dy,
+            dt=dt,  # Force numpy to use the exact same dt accepted by warp
+            gravity=9.80665,
+            dry_depth=1.0e-4,
+            depth_epsilon=1.0e-6,
+            cfl_number=0.4,
+            limiter_epsilon=1e-12,
+            negative_depth_tolerance=1e-8,
+        )
+        h_np = res["water_depth"]
+        qx_np = res["qx"]
+        qy_np = res["qy"]
+
+        assert np.allclose(solver2.get_water_depth(), h_np, atol=tol["atol"])
+        assert np.allclose(solver2.get_qx(), qx_np, atol=tol["atol"])
+        assert np.allclose(solver2.get_qy(), qy_np, atol=tol["atol"])
+
+
+def test_float32_free_operator_matches_reference_intermediate_rounding() -> None:
+    result = free_boundary_unit_discharge(
+        q_old=0.13,
+        edge_depth=0.3456789,
+        edge_bed=1000.125,
+        inward_depth=0.3123456,
+        inward_bed=1000.0,
+        manning_n=0.035,
+        spacing=10.0,
+        dt=0.25,
+        arithmetic="float32",
+    )
+    assert isinstance(result, np.float32)
+    assert float(result) == pytest.approx(0.14275598526000977, abs=1e-9)
+
+
+def create_valley_solver(ny=8, nx=8, device="cpu"):
+    wp.init()
+    downstream_slope = 0.002
+    bed = np.zeros((ny, nx), dtype=np.float64)
+    for j in range(ny):
+        bed[j, :] = downstream_slope * (ny - 1 - j) * 10.0
+    manning = np.full((ny, nx), 0.035, dtype=np.float64)
+    mask = np.ones((ny, nx), dtype=np.int32)
+    solver = LocalInertialSolver(
+        ny, nx, 10.0, 10.0, bed, manning, mask, device=device, adaptive_dt_growth_factor=None
+    )
+    boundary = solver.boundary_type_qy.numpy()
+    boundary[ny, :] = BOUNDARY_FREE_OUTFLOW
+    solver.set_boundary_type_qy(boundary)
+    return solver
+
+
+def run_lts(solver, duration, rainfall_hyetograph=None, **kwargs):
+    defaults = {"max_levels": 6, "wet_max_level": 2}
+    defaults.update(kwargs)
+    return solver.run_spatially_adaptive_loop(
+        duration=duration, rainfall_hyetograph=rainfall_hyetograph, **defaults
+    )
+
+
+def test_accuracy_control_conserves_mass_with_rainfall():
+    solver = create_valley_solver()
+    hyetograph = build_uniform_hyetograph(duration_s=3600.0, total_depth_m=0.02)
+    result = run_lts(solver, duration=1800.0, rainfall_hyetograph=hyetograph)
+    diagnostics = compute_diagnostics(solver)
+    assert abs(diagnostics["relative_mass_balance_error"]) < 1.0e-9
+    assert result["macro_steps"] > 0
+    assert result["base_steps"] >= result["macro_steps"]
+
+
+def build_solver(bed: np.ndarray) -> LocalInertialSolver:
+    """Build a closed mixed-precision solver with a supplied FP64 DEM."""
+    ny, nx = bed.shape
+    return LocalInertialSolver(
+        ny=ny,
+        nx=nx,
+        dx=10.0,
+        dy=10.0,
+        bed_elevation=bed,
+        manning_n=np.full((ny, nx), 0.035),
+        active_mask=np.ones((ny, nx), dtype=np.int32),
+        device="cpu",
+    )
+
+
+@pytest.mark.skipif(PRECISION_MODE != "mixed", reason="Conditioned face fields require mixed precision")
+def test_high_datum_still_water_remains_still() -> None:
+    """The relative formulation is invariant to an otherwise irrelevant datum."""
+    wp.init()
+    ny, nx = 4, 5
+    y, x = np.mgrid[0:ny, 0:nx]
+    bed = 1.0e6 + 0.001 * x + 0.0007 * y
+    solver = build_solver(bed=bed)
+    eta = 1.0e6 + 2.0
+    initial_depth = eta - bed
+    solver.set_water_depth(depth=initial_depth)
+
+    for _ in range(5):
+        solver.step(fixed_dt=0.1)
+
+    assert np.allclose(solver.get_water_depth(), initial_depth, rtol=0.0, atol=2.0e-6)
+    assert np.allclose(solver.get_qx(), 0.0, rtol=0.0, atol=2.0e-6)
+    assert np.allclose(solver.get_qy(), 0.0, rtol=0.0, atol=2.0e-6)

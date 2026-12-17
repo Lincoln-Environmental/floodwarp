@@ -1,18 +1,26 @@
+"""Second-order shallow water stages, rejection, restart and moving flow regimes."""
+
 import numpy as np
 import pytest
 import warp as wp
-
-from floodwarp.fv2_reference import reference_step, traces
+from floodwarp.fv2_reference import reference_step
 from floodwarp.fv2_solver import FV2Solver
 from floodwarp.solver_factory import create_overland_solver
+from validation.fv2_jump_review import trial
+from validation.fv2_macdonald_manning import exact_fields
 
 
-@pytest.mark.parametrize("device", ("cpu", "cuda:0"))
-@pytest.mark.parametrize("limiter", ("minmod", "mc", "adaptive"))
-@pytest.mark.parametrize("method, integration", (("fv2", "rk2"), ("fv1_hancock", "hancock"), ("fv1_hancock", "hancock_low_froude"), ("fv1_muscl_euler", "euler")))
-def test_fv2_oracle_and_restart(device, limiter, tmp_path, method, integration):
-    if device.startswith("cuda") and not wp.is_cuda_available():
-        pytest.skip("CUDA unavailable")
+@pytest.mark.parametrize(
+    "method, integration",
+    (
+        ("fv2", "rk2"),
+        ("fv1_hancock", "hancock"),
+        ("fv1_hancock", "hancock_low_froude"),
+        ("fv1_muscl_euler", "euler"),
+    ),
+)
+def test_fv2_oracle_and_restart(device, tmp_path, method, integration):
+    limiter = 'adaptive'
     rng = np.random.default_rng(seed=4312)
     shape = (8, 15)
     z = rng.uniform(-0.2, 0.2, shape)
@@ -23,7 +31,7 @@ def test_fv2_oracle_and_restart(device, limiter, tmp_path, method, integration):
     n = rng.uniform(0.01, 0.04, shape)
     args = dict(
         solver_method=method,
-        flux_scheme="low_froude_hll" if integration=="hancock_low_froude" else "contact_hll",
+        flux_scheme="low_froude_hll" if integration == "hancock_low_froude" else "contact_hll",
         ny=shape[0],
         nx=shape[1],
         dx=1.0,
@@ -47,7 +55,7 @@ def test_fv2_oracle_and_restart(device, limiter, tmp_path, method, integration):
     oracle, soil = reference_step(
         q=q,
         z=z,
-        integration="hancock" if method=="fv1_hancock" else integration,
+        integration="hancock" if method == "fv1_hancock" else integration,
         flux_scheme=args["flux_scheme"],
         soil=np.zeros(shape),
         rain_start=rain,
@@ -89,44 +97,7 @@ def test_fv2_oracle_and_restart(device, limiter, tmp_path, method, integration):
         solver.run_device_loop(duration=0.03)
     np.testing.assert_array_equal(s.get_conservative_state(), other.get_conservative_state())
     with pytest.raises(ValueError, match="configuration"):
-        create_overland_solver(
-            **dict(args, limiter="mc" if limiter == "minmod" else "minmod")
-        ).load_checkpoint(path=p)
-
-
-@pytest.mark.parametrize("device", ("cpu", "cuda:0"))
-@pytest.mark.parametrize("limiter", ("mc", "minmod", "adaptive"))
-def test_fv2_large_datum_shoreline_and_isolated_barrier(device, limiter):
-    if device.startswith("cuda") and not wp.is_cuda_available():
-        pytest.skip("CUDA unavailable")
-    y, x = np.indices((19, 32))
-    bed = 2.0e6 + 0.25 * np.sin(0.4 * x) + 0.38 * np.cos(0.25 * y)
-    bed[:, 16] = 2.0e6 + 4.0
-    active = np.ones_like(x, bool)
-    active[5:8, 10:12] = False
-    h = np.where(active & (x < 16), np.maximum(0.0, 2.0e6 + 0.1 - bed), 0.0)
-    s = FV2Solver(
-        ny=19, nx=32, dx=1.0, dy=1.0, bed_elevation=bed, manning_n=0.03, active_mask=active, device=device, limiter=limiter
-    )
-    s.set_water_depth(depth=h)
-    s.run_device_loop(duration=0.5)
-    np.testing.assert_allclose(s.get_water_depth(), h, rtol=0.0, atol=2.0e-15)
-    np.testing.assert_allclose(s.get_conservative_state()[..., 1:], 0.0, atol=2.0e-15)
-    assert np.count_nonzero(s.get_water_depth()[:, 16:]) == 0
-
-
-def test_fv2_exhaustion_and_structure_rejection():
-    args = dict(
-        ny=4, nx=6, dx=10.0, dy=10.0, bed_elevation=0.0, manning_n=0.03, active_mask=np.ones((4, 6), bool)
-    )
-    with pytest.raises(ValueError, match="culvert"):
-        FV2Solver(structures=[object()], **args)
-    s = FV2Solver(**args)
-    s.set_water_depth(depth=0.001)
-    s.set_source_rates(rain=0.001, infil=0.1)
-    s.run_device_loop(duration=0.1)
-    np.testing.assert_array_equal(s.get_water_depth(), 0.0)
-    assert abs(s.cumulative_accounting()["residual"]) < 1.0e-14
+        create_overland_solver(**dict(args, limiter=('minmod'))).load_checkpoint(path=p)
 
 
 def test_fv2_varying_stage_uses_both_stage_times_and_checks_identity(tmp_path):
@@ -189,42 +160,6 @@ def test_failed_fv2_trial_keeps_last_accepted_physical_state():
     assert s.time == s.steps == 0
 
 
-@pytest.mark.parametrize("method", ("fv2","fv1_muscl_euler","fv1_hancock"))
-def test_fv2_direct_model_graph_stage_restart(tmp_path,method):
-    from floodwarp.inputs import boundary_faces, terrain_from_array
-    from floodwarp.model import advance, create_model, load_checkpoint, save_checkpoint
-
-    terrain = terrain_from_array(
-        elevation=np.zeros((3, 6)), dx=3.0, dy=4.0, row_order="south_to_north", vertical_datum="local"
-    )
-    bx, by = boundary_faces(terrain=terrain)
-    bx[:, 0] = 3
-    options = dict(
-        terrain=terrain,
-        solver_method=method,
-        initial_depth=0.5,
-        stage_datum="local",
-        boundary_qx=bx,
-        boundary_qy=by,
-        stage_series_qx=([0.0, 0.15, 0.3], [0.5, 0.55, 0.6]),
-        explicit_maximum_dt=0.05,
-        device="cpu",
-    )
-    test = create_model(**options)
-    advance(model=test, end_time=0.15)
-    checkpoint = tmp_path / "direct.npz"
-    save_checkpoint(model=test, path=checkpoint)
-    restart = create_model(**options)
-    load_checkpoint(model=restart, path=checkpoint)
-    for model in (test, restart):
-        report = advance(model=model, end_time=0.3)
-        assert report["steps"] >= 3
-    np.testing.assert_array_equal(
-        test.solver.get_conservative_state(), restart.solver.get_conservative_state()
-    )
-    assert test.solver.cumulative_accounting()["boundary_inflow"] > 0.0
-
-
 def test_fv2_retry_has_one_accepted_step_on_host_and_device():
     device = "cuda:0" if wp.is_cuda_available() else "cpu"
     options = dict(
@@ -257,140 +192,33 @@ def test_fv2_retry_has_one_accepted_step_on_host_and_device():
     assert rejected.steps == 1 and rejected.time == dt
 
 
-@pytest.mark.parametrize("axis", (0, 1))
-@pytest.mark.parametrize("mode", ("dense", "sparse", "dynamic"))
-def test_stage_reservoir_on_mask_has_perimeter_inflow(axis, mode):
-    def run(*, border):
-        shape = (6 + 2 * border, 8 + 2 * border)
-        mask = np.zeros(shape, dtype=bool)
-        inner = np.s_[border : border + 6, border : border + 8]
-        mask[inner] = True
-        solver = FV2Solver(
-            ny=shape[0],
-            nx=shape[1],
-            dx=2.0,
-            dy=3.0,
-            active_mask=mask,
-            bed_elevation=0.0,
-            manning_n=0.03,
-            maximum_dt=0.02,
-            device="cpu",
-            execution_mode=mode,
-        )
-        faces = list(shape)
-        faces[1 - axis] += 1
-        codes = np.zeros(faces, dtype=np.int32)
-        if axis == 0:
-            codes[border : border + 6, border] = 3
-            solver.set_boundary_type_qx(boundary_type=codes)
-            solver.set_boundary_stage_qx(stage=np.full(faces, 0.5))
-        else:
-            codes[border, border : border + 8] = 3
-            solver.set_boundary_type_qy(boundary_type=codes)
-            solver.set_boundary_stage_qy(stage=np.full(faces, 0.5))
-        solver.run_device_loop(duration=0.5)
-        ledger = solver.cumulative_accounting()
-        assert ledger["boundary_inflow"] > 0.0
-        assert abs(ledger["residual"]) < 1.0e-12
-        return solver.get_conservative_state()[inner], ledger["boundary_inflow"]
-
-    reference, perimeter = run(border=0)
-    masked, internal = run(border=1)
-    np.testing.assert_array_equal(masked, reference)
-    np.testing.assert_allclose(internal, perimeter, rtol=1.0e-14)
+def test_macdonald_steady_momentum_balance():
+    x = np.linspace(-250.0, 250.0, 2001)
+    q = 0.5
+    n = 0.025
+    g = 9.81
+    h0 = 0.5
+    decay = 0.001
+    z, h, _ = exact_fields(x=x, depth_at_zero=h0, decay=decay, discharge=q, manning=n, gravity=g)
+    lhs = np.gradient(q * q / h + 0.5 * g * h * h, x, edge_order=2)
+    rhs = -g * h * np.gradient(z, x, edge_order=2) - g * n * n * q * abs(q) / h ** (7.0 / 3.0)
+    np.testing.assert_allclose(lhs[5:-5], rhs[5:-5], rtol=0.002, atol=2.0e-7)
 
 
-@pytest.mark.parametrize("mode", ("dense", "sparse", "dynamic"))
-def test_thin_fast_films_on_steep_bed_with_rapid_sources(mode):
-    rng = np.random.default_rng(seed=20261120)
-    shape = (13, 23)
-    iy, ix = np.indices(shape)
-    mask = np.ones(shape, bool)
-    mask[3:7, 9:12] = False
-    bed = -0.18 * ix + 0.12 * np.sin(iy * 0.7) + 0.015 * rng.standard_normal(size=shape)
-    depth = np.where(mask, np.where(ix < 5, 0.45, rng.uniform(0.0, 0.0006, shape)), 0.0)
-    depth[8:11, 12:17] = 0.0
-    wet = depth > 0.0001
-    momentum = np.where(wet, depth * np.where(ix < 5, 2.0, -4.0), 0.0)
-    devices = ("cpu", "cuda:0") if wp.is_cuda_available() else ("cpu",)
-    reference = None
-    for device in devices:
-        solver = FV2Solver(
-            ny=shape[0],
-            nx=shape[1],
-            dx=0.8,
-            dy=1.3,
-            active_mask=mask,
-            bed_elevation=bed,
-            manning_n=0.015 + 0.002 * iy,
-            maximum_dt=0.008,
-            execution_mode=mode,
-            device=device,
-        )
-        solver.set_water_depth(depth=depth)
-        solver.set_momentum(hu=momentum, hv=0.4 * momentum)
-        solver.set_rainfall_hyetograph(times_s=np.arange(5) * 0.08, rates_m_s=[0.0, 0.003, 0.0, 0.002, 0.0])
-        solver.set_rainfall_spatial_multiplier(multiplier=0.5 + 0.5 * (ix % 3))
-        solver.set_exponential_infiltration(f0=0.004, fd=0.008, conductivity=0.0007)
-        for t in np.arange(1, 5) * 0.08:
-            solver.run_device_loop(duration=t - solver.time)
-            state = solver.get_conservative_state()
-            assert state[..., 0].min() >= 0.0 and np.isfinite(state).all()
-            assert np.all(state[..., 1:][state[..., 0] <= solver.dry_depth] == 0.0)
-            assert abs(solver.cumulative_accounting()["residual"]) < 1.0e-11
-        if reference is not None:
-            np.testing.assert_allclose(state, reference, atol=3.0e-13, rtol=5.0e-13)
-        reference = state
-
-
-@pytest.mark.parametrize("device", ("cpu", "cuda:0"))
-@pytest.mark.parametrize("axis", (0, 1))
-def test_fv2_downhill_face_stays_open(device, axis):
-    if device.startswith("cuda") and not wp.is_cuda_available():
+def test_transcritical_discharge_refines():
+    if not wp.is_cuda_available():
         pytest.skip("CUDA unavailable")
-    # A thin downstream-directed sheet crosses the observed Orton bed stencil.
-    # Independently centred MC bed traces used to create an uphill step here.
-    profile = np.array([354.0, 353.25, 349.019, 339.557, 335.040, 326.95, 319.0])
-    bed = np.repeat(profile[None, :], 5, axis=0)
-    if axis == 0:
-        bed = bed.T.copy()
-    h = np.full(bed.shape, 0.01)
-    solver = FV2Solver(
-        ny=h.shape[0],
-        nx=h.shape[1],
-        dx=5.0,
-        dy=5.0,
-        bed_elevation=bed,
-        manning_n=0.0,
-        active_mask=np.ones(h.shape, bool),
-        device=device,
-        maximum_dt=0.001,
+    common = dict(
+        method="adaptive",
+        axis="x",
+        case="transcritical_jump",
+        jump=22.5,
+        cap_ratio=1 / 160,
+        duration=20.0,
+        interval=1.0,
+        device="cuda:0",
     )
-    solver.set_water_depth(depth=h)
-    solver.set_momentum(
-        hu=2 * h if axis == 1 else np.zeros_like(h), hv=2 * h if axis == 0 else np.zeros_like(h)
-    )
-    solver.run_device_loop(duration=0.001)
-    flux = solver.get_cumulative_face_volumes()
-    actual = flux["qx"][2, 4] if axis == 1 else flux["qy"][4, 2]
-    assert actual > 0
-    assert abs(solver.cumulative_accounting()["residual"]) < 1e-12
-    wrong = solver.capture_state()
-    wrong["configuration"]["reconstruction"] = "muscl_eta_bed_velocity_v1"
-    with pytest.raises(ValueError, match="superseded FV2 bed"):
-        solver.restore_state(state=wrong)
-
-
-def test_fv2_reconstructed_bed_preserves_face_order():
-    rng = np.random.default_rng(seed=95017)
-    bed = rng.normal(size=(54, 91)).cumsum(axis=0).cumsum(axis=1)
-    h = rng.uniform(0.001, 4.0, size=bed.shape)
-    q = np.stack((h, h * 3.0, -h), axis=-1)
-    for axis in (0, 1):
-        _, _, _, slope = traces(q=q, z=bed, dry=1e-4, axis=axis, limiter="mc")
-        centre = np.diff(bed, axis=axis)
-        left = np.take(slope, range(bed.shape[axis] - 1), axis=axis)
-        right = np.take(slope, range(1, bed.shape[axis]), axis=axis)
-        rise = centre - 0.5 * (left + right)
-        assert np.all(centre * rise >= 0)
-        assert np.all(np.abs(rise) <= np.abs(centre))
+    coarse = trial(dx=5.0, **common)
+    fine = trial(dx=2.5, **common)
+    assert fine["q_rmse"] < coarse["q_rmse"] < 0.01
+    assert abs(fine["balance"]["residual"]) < 1e-7

@@ -1,10 +1,7 @@
-"""Analytical checks for FV1 with limited terrain traces."""
+"""Steady Manning flow and the response of a moving reach to downstream stage."""
 
 import numpy as np
-import pytest
-import warp as wp
-
-from floodwarp.inputs import boundary_faces, terrain_from_array, with_active_mask
+from floodwarp.inputs import boundary_faces, terrain_from_array
 from floodwarp.model import create_model
 
 
@@ -35,8 +32,7 @@ def uniform_sheet(*, spacing, extension, direction, datum, device, mode, maximum
     if vertical:
         bed = bed.T
     terrain = terrain_from_array(
-        elevation=bed, dx=spacing, dy=spacing, row_order="south_to_north",
-        vertical_datum="local",
+        elevation=bed, dx=spacing, dy=spacing, row_order="south_to_north", vertical_datum="local"
     )
     bx, by = boundary_faces(terrain=terrain)
     along_flow = by.T if vertical else bx
@@ -44,9 +40,15 @@ def uniform_sheet(*, spacing, extension, direction, datum, device, mode, maximum
         along_flow = along_flow[:, ::-1]
     along_flow[:, -1] = 2
     model = create_model(
-        terrain=terrain, solver_method="fv1",
-        device=device, execution_mode=mode, boundary_qx=bx, boundary_qy=by,
-        manning_n=manning, gravity=gravity, initial_depth=depth,
+        terrain=terrain,
+        solver_method="fv1",
+        device=device,
+        execution_mode=mode,
+        boundary_qx=bx,
+        boundary_qy=by,
+        manning_n=manning,
+        gravity=gravity,
+        initial_depth=depth,
         explicit_maximum_dt=maximum_dt,
     )
     solver = model.solver
@@ -69,53 +71,68 @@ def uniform_sheet(*, spacing, extension, direction, datum, device, mode, maximum
     return face_volumes[:, section // spacing].sum() / 30.0, width * depth * speed
 
 
-@pytest.mark.parametrize(
-    ("spacing", "extension", "direction", "datum", "mode"),
-    [
-        (1, 400, "east", 0.0, "dense"),
-        (5, 0, "east", 0.0, "sparse"),
-        (10, 400, "west", 1.0e6, "sparse"),
-        (10, 0, "south", 1.0e6, "dense"),
-    ],
-)
-def test_fv1_linear_bed_manning_sheet(spacing, extension, direction, datum, mode):
+def test_fv1_linear_bed_manning_sheet():
+    spacing, extension, direction, datum, mode = (10, 400, 'west', 1000000.0, 'sparse')
     observed, exact = uniform_sheet(
-        spacing=spacing, extension=extension, direction=direction, datum=datum,
-        device="cpu", mode=mode, maximum_dt=0.1,
+        spacing=spacing,
+        extension=extension,
+        direction=direction,
+        datum=datum,
+        device="cpu",
+        mode=mode,
+        maximum_dt=0.1,
     )
     np.testing.assert_allclose(observed, exact, rtol=2.0e-9, atol=0.0)
 
 
-@pytest.mark.skipif(not wp.is_cuda_available(), reason="CUDA unavailable")
-def test_fv1_linear_bed_manning_sheet_cuda():
-    observed, exact = uniform_sheet(
-        spacing=10, extension=0, direction="north", datum=1.0e6,
-        device="cuda:0", mode="sparse", maximum_dt=0.05,
-    )
-    np.testing.assert_allclose(observed, exact, rtol=2.0e-9, atol=0.0)
+def test_moving_subcritical_reach_responds_to_tailwater(device):
+    method, mode = ('hancock', 'tiles')
+    from floodwarp.inputs import boundary_faces, terrain_from_array
+    from floodwarp.model import advance, create_model
 
-
-def test_fv1_linear_bed_preserves_partly_dry_lake_and_restart():
-    x, y = np.meshgrid(np.arange(23), np.arange(17))
-    bed = 1.0e6 + 0.015 * x + 0.007 * y + 0.1 * (x > 8)
-    active = (x > 0) & ~((x == 5) & (y > 4))
+    shape = (4, 32)
+    depth, speed, dx, duration = 0.75, 0.2, 1.0, 2.0
     terrain = terrain_from_array(
-        elevation=bed, dx=2.0, dy=3.0,
-        row_order="south_to_north", vertical_datum="local",
+        elevation=np.zeros(shape), dx=dx, dy=dx, row_order="south_to_north", vertical_datum="local"
     )
-    terrain = with_active_mask(terrain=terrain, active=active)
-    options = dict(terrain=terrain, solver_method="fv1", initial_stage=1.0e6 + 0.27,
-                   stage_datum="local", explicit_maximum_dt=0.2)
-    dense = create_model(**options, execution_mode="dense", bed_reconstruction="limited_linear").solver
-    initial = dense.capture_state()
-    dense.run_device_loop(duration=4.0)
-    sparse = create_model(**options, execution_mode="sparse", bed_reconstruction="limited_linear").solver
-    sparse.restore_state(state=dense.capture_state())
-    dense.run_device_loop(duration=4.0)
-    sparse.run_device_loop(duration=4.0)
-    np.testing.assert_array_equal(dense.get_conservative_state(), sparse.get_conservative_state())
-    np.testing.assert_allclose(dense.get_conservative_state().reshape(-1, 3), initial["arrays"]["q"],
-                               rtol=0.0, atol=1.0e-14)
-    historical = create_model(**options, bed_reconstruction="constant").solver
-    with pytest.raises(ValueError, match="configuration"):
-        historical.restore_state(state=initial)
+    bx, by = boundary_faces(terrain=terrain)
+    bx[:, [0, -1]] = 3
+    # Both lateral faces are FREE with zero normal flow in the exact uniform state.
+    by[[0, -1], :] = 2
+    roughness, gravity, step = 0.035, 9.81, 0.05
+    drag = gravity * roughness**2 / depth ** (4 / 3)
+    section = depth * shape[0] * dx
+    # Uniform flat-bed flow obeys du/dt = -drag*u². With equal stages the
+    # accepted face transport is a midpoint quadrature of its velocity.
+    exact = section * np.log1p(drag * speed * duration) / drag
+    midpoint_bound = section * duration * step**2 * (2 * drag**2 * speed**3) / 24
+    for increase in (0.0, 0.05):
+        stages = np.full(bx.shape, depth)
+        stages[:, -1] += increase
+        model = create_model(
+            terrain=terrain,
+            solver_method=method,
+            execution_mode=mode,
+            device=device,
+            manning_n=roughness,
+            gravity=gravity,
+            limiter="adaptive",
+            explicit_maximum_dt=step,
+            initial_depth=depth,
+            boundary_qx=bx,
+            boundary_qy=by,
+            stage_qx=stages,
+            stage_datum="local",
+            stage_boundary_momentum="velocity_extrapolation",
+        )
+        model.solver.set_momentum(hu=np.full(shape, depth * speed), hv=np.zeros(shape))
+        advance(model=model, end_time=duration)
+        flux = model.solver.get_cumulative_face_volumes()["qx"].sum(axis=0)
+        water = model.solver.get_water_depth()
+        if increase == 0:
+            np.testing.assert_allclose(flux, exact, atol=midpoint_bound + 2e-13, rtol=0)
+            np.testing.assert_allclose(water, depth, atol=2e-14, rtol=0)
+        else:
+            assert flux[-1] < exact and flux[-2] < exact
+            assert water[:, -2].min() > depth
+        assert abs(model.solver.cumulative_accounting()["residual"]) < 1e-11

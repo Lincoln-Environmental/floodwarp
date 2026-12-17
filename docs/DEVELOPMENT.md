@@ -189,7 +189,7 @@ preset. Run `python src/floodwarp/ui.py` in the editable UI environment.
 Leaflet is vendored; only optional basemap tiles require internet. Display
 reprojection never alters hydraulic inputs or outputs. Keep the matched
 benchmark profile explicit and preserve v0.1.2 artifacts. Focused controls are
-`python -m pytest -q tests/test_ui_spatial_inputs.py tests/test_ui_runner.py tests/test_ui_server.py`.
+`python -m pytest -q tests/test_ui_runner.py tests/test_ui_server.py tests/test_ui_saved_runs.py`.
 
 ## Numerical methods research
 
