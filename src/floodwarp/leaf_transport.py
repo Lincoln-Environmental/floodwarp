@@ -148,10 +148,12 @@ class LeafGraph:
 @wp.kernel
 def _face_action(g: Connections, w: Stencil, x: wp.array(dtype=wp.float64),
                  scale: wp.array(dtype=wp.float64), adv: wp.array(dtype=wp.float64),
-                 flux: wp.array(dtype=wp.float64)):
+                 counter: wp.array(dtype=wp.float64), flux: wp.array(dtype=wp.float64)):
     e = wp.tid()
     donor = wp.where(adv[e] >= wp.float64(0.), g.left[e], g.right[e])
     v = adv[e] * x[donor]
+    if counter.shape[0] > 0:
+        v += counter[e]*(x[g.left[e]]-x[g.right[e]])
     if scale[e] != wp.float64(0.):
         v += scale[e] * face_drop(g, w, x, e)
     flux[e] = v
@@ -172,12 +174,14 @@ def _cell_action(g: Connections, flux: wp.array(dtype=wp.float64),
 @wp.kernel
 def _jacobi(g: Connections, w: Stencil, diag: wp.array(dtype=wp.float64),
             scale: wp.array(dtype=wp.float64), adv: wp.array(dtype=wp.float64),
-            inverse: wp.array(dtype=wp.float64)):
+            counter: wp.array(dtype=wp.float64), inverse: wp.array(dtype=wp.float64)):
     i = wp.tid()
     d = diag[i]
     for p in range(g.offsets[i], g.offsets[i+1]):
         k = g.edges[p]
         e = wp.abs(k)-1
+        if counter.shape[0] > 0:
+            d += counter[e]
         d += scale[e]*w.primary[e] + wp.max(wp.float64(0.), wp.where(k > 0, adv[e], -adv[e]))
     inverse[i] = wp.float64(1.) / wp.max(wp.float64(1.e-30), d)
 
@@ -191,6 +195,7 @@ class FaceOperator:
         self.adv = graph.empty(graph.m) if adv is None else adv
         self.inverse = graph.empty()
         self.scale, self.flux = graph.empty(graph.m), graph.empty(graph.m)
+        self.counter = graph.empty(0)
         # One explicit CPU batch selects Warp's direct dot products. CUDA
         # uses parallel tiled reductions over the full vector.
         offsets = None
@@ -203,7 +208,7 @@ class FaceOperator:
         g = self.graph
         if g.m:
             wp.launch(_face_action, dim=g.m, device=g.device, inputs=[
-                g.conn, self.stencil, x, self.scale, self.adv, self.flux])
+                g.conn, self.stencil, x, self.scale, self.adv, self.counter, self.flux])
         wp.launch(_cell_action, dim=g.n, device=g.device, inputs=[
             g.conn, self.flux, self.diag, x, y, z, wp.float64(alpha), wp.float64(beta)])
 
@@ -213,7 +218,7 @@ class FaceOperator:
             raise ValueError("Invalid linear solver controls")
         g = self.graph
         wp.launch(_jacobi, dim=g.n, device=g.device, inputs=[
-            g.conn, self.stencil, self.diag, self.scale, self.adv, self.inverse])
+            g.conn, self.stencil, self.diag, self.scale, self.adv, self.counter, self.inverse])
         it, error, tolerance = bicgstab(self.operator, rhs, result, M=self.inverse, tol=rtol,
                                         atol=atol, maxiter=maxiter, check_every=4,
                                         use_cuda_graph=g.device.is_cuda)
@@ -238,16 +243,21 @@ class LeafWaterReceipt:
     rainfall_m3: wp.array | None = None
     bed_shear_pa: wp.array | None = None
 
+    # Gross transfers are max(+/-face_volumes, 0) + counterflow_m3.
+    counterflow_m3: wp.array | None = None
+
     def __post_init__(self):
         end = self.start_time_s+self.duration_s
         if (not math.isfinite(end) or not 0. <= self.start_time_s < end
                 or not math.isfinite(self.tolerance_m3) or self.tolerance_m3 < 0.):
             raise ValueError("Invalid water receipt duration, clock or tolerance")
         g = self.graph
-        for name in ("water_start", "water_end", "injection", "extraction", "face_volumes",
+        for name in ("water_start", "water_end", "injection", "extraction", "face_volumes", "counterflow_m3",
                      "interface_m3", "rainfall_m3", "bed_shear_pa"):
             value = getattr(self, name)
-            size = g.m if name == "face_volumes" else g.n
+            if name == "counterflow_m3" and value is None:
+                continue
+            size = g.m if name in ("face_volumes", "counterflow_m3") else g.n
             if name in ("interface_m3", "rainfall_m3", "bed_shear_pa"):
                 if value is None:
                     continue
@@ -281,9 +291,12 @@ def _coeff(g: Connections, fraction: wp.array(dtype=wp.float64),
 
 @wp.kernel
 def _normal(scale: wp.array(dtype=wp.float64), primary: wp.array(dtype=wp.float64),
-            conductance: wp.array(dtype=wp.float64)):
+            counter: wp.array(dtype=wp.float64), conductance: wp.array(dtype=wp.float64)):
     e = wp.tid()
-    conductance[e] = scale[e]*primary[e]
+    value = scale[e]*primary[e]
+    if counter.shape[0] > 0:
+        value += counter[e]
+    conductance[e] = value
 
 
 def _boundary_faces(graph, shape, side):
@@ -326,6 +339,10 @@ def _load(g: Connections, transfer: wp.array(dtype=wp.float64),
         q = transfer[wp.abs(k)-1]
         residual += wp.where(k > 0, q, -q)
         traffic += wp.abs(q)
+        if normal.shape[0] > 0:
+            back = normal[wp.abs(k)-1]
+            if not wp.isfinite(back) or back < wp.float64(0.):
+                wp.atomic_max(invalid, 0, 1)
     if (not wp.isfinite(traffic) or not wp.isfinite(residual)
             or wp.min(wp.min(start[i], end[i]), wp.min(incoming[i], outgoing[i])) < wp.float64(0.)
             or wp.abs(residual) > tolerance+wp.float64(3.e-14)*traffic):
@@ -455,6 +472,7 @@ class LeafTransport:
         self._diag, self._work = graph.empty(), graph.empty()
         self._adv = graph.empty(graph.m)
         self._zero = graph.empty(0)
+        self._counter = None
         self._empty_forcing = wp.empty(0, dtype=wp.vec4d, device=graph.device)
         self._sink = graph.empty()
         self.rhs, self.source, self._candidate, self._next_retained = (graph.empty() for _ in range(4))
@@ -528,7 +546,7 @@ class LeafTransport:
             self.totals.zero_()
             if device.is_cuda and count == 4:
                 # The two candidate buffers alternate after each committed step.
-                key = self._candidate.ptr, normal.size
+                key = self._candidate.ptr, normal.ptr
                 if key not in self._graphs:
                     with wp.ScopedCapture(device=device) as capture:
                         self._sweeps(count, normal)
@@ -554,18 +572,27 @@ class LeafTransport:
             transmitted = self._zero
         candidate, retained = self._candidate, self._next_retained
         wp.copy(self._adv, receipt.face_volumes)
+        counter = self._zero
+        if receipt.counterflow_m3 is not None and g.m:
+            # Reuse a stable address for captured upwind sweeps. Two
+            # opposing donor fluxes are a net flux plus symmetric mixing.
+            if self._counter is None:
+                self._counter = g.empty(g.m)
+            counter = self._counter
+            wp.copy(counter, receipt.counterflow_m3)
         diffuse = bool(dispersion and g.m)
         if diffuse:
             if self.op is None:
                 self.op = FaceOperator(g, g.stencil(), adv=self._adv, diag=self._diag)
                 self.fraction = g.fraction
+            self.op.counter = counter
             wp.launch(_coeff, dim=g.m, device=g.device, inputs=[
                 g.conn, self.fraction, g.volumes, receipt.water_end, self.extra,
                 receipt.duration_s*dispersion, self.op.scale])
 
         size, lanes = reduction_size(g.n, g.device)
         self._invalid.zero_()
-        it, limited, normal = 0, False, self._zero
+        it, limited, normal = 0, False, counter
         while True:
             wp.copy(candidate, self.values)
             mixture = limited or not diffuse
@@ -596,7 +623,7 @@ class LeafTransport:
             # the concentrations directly would introduce a mass defect.
             limited, normal = True, self.op.flux
             wp.launch(_normal, dim=g.m, device=g.device, inputs=[
-                self.op.scale, self.op.stencil.primary, normal])
+                self.op.scale, self.op.stencil.primary, counter, normal])
         self._commit_candidate(receipt.duration_s)
         return dict(mass_error=error, inventory=float(total), supplied=float(supplied),
                     exported=float(exported), iterations=it,

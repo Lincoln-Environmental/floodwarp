@@ -47,10 +47,13 @@ class Cells:
 
 @wp.kernel
 def _begin(ctrl: wp.array(dtype=wp.float64), cap: wp.float64):
-    # elapsed, duration, dt, accepted steps, error, rounding correction
+    # elapsed, duration, dt, steps, error, rounding, stage CFL limit, retries
     remaining = (ctrl[1]-ctrl[0])+ctrl[5]
     active = ctrl[4] == wp.float64(0.) and ctrl[0] < ctrl[1]
     ctrl[2] = wp.where(active, wp.min(cap, remaining), wp.float64(0.))
+    if ctrl[7] > wp.float64(0.):
+        ctrl[2] = wp.min(ctrl[2], ctrl[6])
+    ctrl[6] = wp.float64(1.e300)
 
 
 @wp.func
@@ -117,7 +120,8 @@ def _riemann(c: Cells, f: Faces, ctrl: wp.array(dtype=wp.float64),
 
 
 @wp.kernel
-def _draining(c: Cells, f: Faces, ctrl: wp.array(dtype=wp.float64)):
+def _draining(c: Cells, f: Faces, ctrl: wp.array(dtype=wp.float64),
+              donor: wp.array(dtype=wp.vec3d)):
     if ctrl[2] <= wp.float64(0.):
         return
     i = wp.tid()
@@ -129,7 +133,7 @@ def _draining(c: Cells, f: Faces, ctrl: wp.array(dtype=wp.float64)):
         total += wp.max(wp.float64(0.), wp.where(e > 0, q, -q))
     c.theta[i] = wp.float64(1.)
     if total > wp.float64(0.):
-        c.theta[i] = wp.min(wp.float64(1.), c.q[i][0]*c.area[i]/(ctrl[2]*total))
+        c.theta[i] = wp.min(wp.float64(1.), donor[i][0]*c.area[i]/(ctrl[2]*total))
 
 
 @wp.kernel
@@ -228,8 +232,12 @@ def _exchange(c: Cells, down: wp.array(dtype=wp.float64), dry: wp.float64,
 
 
 @wp.kernel
-def _finish(ctrl: wp.array(dtype=wp.float64)):
+def _finish(ctrl: wp.array(dtype=wp.float64), minimum: wp.float64):
     if ctrl[0] < ctrl[1]:
+        if ctrl[2] <= wp.float64(0.):
+            if ctrl[7] == wp.float64(0.):
+                ctrl[4] = wp.float64(1.)
+            return
         # Compensated summation prevents an extra step after long runs
         # of identical time increments that are inexact in binary.
         delta = ctrl[2]-ctrl[5]
@@ -241,6 +249,9 @@ def _finish(ctrl: wp.array(dtype=wp.float64)):
         # A rounded sum such as ten 0.1 s steps must finish the interval.
         if ctrl[1]-elapsed <= wp.float64(8.881784197001252e-16)*ctrl[1]:
             elapsed = ctrl[1]
+        if ctrl[2] < minimum and elapsed < ctrl[1]:
+            ctrl[4] = wp.float64(2.)
+            return
         ctrl[0] = elapsed
         ctrl[3] += wp.float64(1.)
 
@@ -252,11 +263,14 @@ class LocalFV1Solver:
     A stage is in metres. Use "free" for one-way outflow. Unspecified sides are walls.
     """
 
+    method_name = "fv1"
+
     def __init__(self, grid, *, bed_elevation=0., manning_n=.03, boundaries=None,
-                 gravity=9.81, dry_depth=1.e-8, cfl=.8, maximum_dt=60., device="cpu"):
-        if not all(map(math.isfinite, (gravity, dry_depth, cfl, maximum_dt))) or not (
-                0 < cfl <= 1 and gravity > 0 and dry_depth >= 0 and maximum_dt > 0):
-            raise ValueError("Invalid FV1 time control or gravity")
+                 gravity=9.81, dry_depth=1.e-8, cfl=.8, maximum_dt=60., minimum_dt=0., device="cpu"):
+        if not all(map(math.isfinite, (gravity, dry_depth, cfl, maximum_dt, minimum_dt))) or not (
+                0 < cfl <= 1 and gravity > 0 and dry_depth >= 0 and maximum_dt > 0 and 0 <= minimum_dt <= maximum_dt):
+            raise ValueError("Invalid local SWE time control or gravity")
+        self.minimum_dt = minimum_dt
         self.grid, self.device = grid, wp.get_device(device)
         self.gravity, self.dry_depth, self.cfl, self.maximum_dt = gravity, dry_depth, cfl, maximum_dt
         self.time, self.steps, self.initial_volume = 0., 0, 0.
@@ -271,7 +285,7 @@ class LocalFV1Solver:
         self.has_prescribed_infiltration = False
         c.precipitation, c.transfer, c.returned = g.empty(), g.empty(), wp.zeros_like(c.area)
         c.theta, c.start, c.end, c.incoming, c.outgoing = (g.empty() for _ in range(5))
-        self.ctrl = wp.zeros(6, dtype=wp.float64, device=device)
+        self.ctrl = wp.zeros(8, dtype=wp.float64, device=device)
         sides = dict(boundaries or {})
         self.closed_boundaries = all(value is None for value in sides.values())
         left, right, axes = [grid.left], [grid.right], [grid.axis]
@@ -306,6 +320,7 @@ class LocalFV1Solver:
         self.cells, self.faces = c, f
         self._graph = None
         self._record_shear = False
+        self._counterflow = None
         self._backup = wp.empty_like(c.q), wp.empty_like(c.totals), wp.empty_like(c.returned)
 
     def set_water_depth(self, depth):
@@ -356,43 +371,48 @@ class LocalFV1Solver:
         size, lanes = reduction_size(m, self.device)
         wp.launch(_riemann, dim=size, block_dim=lanes, device=self.device, inputs=[
             c, f, ctrl, self.gravity, self.dry_depth, self.cfl, lanes])
-        wp.launch(_draining, dim=n, inputs=[c, f, ctrl], device=self.device)
+        wp.launch(_draining, dim=n, inputs=[c, f, ctrl, c.q], device=self.device)
         wp.launch(_accept, dim=m, inputs=[f, c, ctrl], device=self.device)
         wp.launch(_update, dim=n, inputs=[c, f, ctrl, self.graph.m, self.gravity, self.dry_depth], device=self.device)
-        wp.launch(_finish, dim=1, inputs=[ctrl], device=self.device)
+        wp.launch(_finish, dim=1, inputs=[ctrl, self.minimum_dt], device=self.device)
 
     def _run(self, duration, limit, one=False, fixed=False):
         if (not math.isfinite(duration) or duration <= 0 or isinstance(limit, bool)
                 or not isinstance(limit, (int, np.integer)) or limit < 1):
             raise ValueError("Expected positive duration and step limit")
-        self.ctrl.assign(np.array([0., duration, 0., 0., 0., 0.]))
+        self.ctrl.assign(np.array([0., duration, 0., 0., 0., 0., 0., 0.]))
         state = self.cells.q, self.cells.totals, self.cells.returned
         for backup, value in zip(self._backup, state):
             wp.copy(backup, value)
         try:
             if self.device.is_cuda and self._graph is None:
                 wp.load_module(module=__name__, device=self.device)
+                if self.method_name != "fv1":
+                    wp.load_module(module=__package__+".local_fv2", device=self.device)
                 with wp.ScopedCapture(device=self.device) as capture:
                     self._enqueue()
                 self._graph = capture.graph
-            count = 0
-            while count < limit:
-                batch = min(32 if self._graph is not None else 1, limit-count)
+            steps = 0
+            while steps < limit:
+                batch = min(32 if self._graph is not None else 1, limit-int(steps))
                 for _ in range(batch):
                     if self._graph is None:
                         self._enqueue()
                     else:
                         wp.capture_launch(self._graph)
-                elapsed, _, dt, steps, invalid, _ = self.ctrl.numpy()
-                count += batch
+                elapsed, _, dt, steps, invalid, _, _, retries = self.ctrl.numpy()
+                if retries >= 12:
+                    raise ArithmeticError("Local stage CFL retry limit exceeded")
+                if invalid == 2.:
+                    raise ArithmeticError("Local CFL step below minimum_dt")
                 if invalid or not math.isfinite(elapsed) or not dt >= 0:
-                    raise ArithmeticError("Invalid local FV1 state")
-                if elapsed >= duration or (one and not fixed):
+                    raise ArithmeticError(f"Invalid local {self.method_name.upper()} state")
+                if elapsed >= duration or (one and (fixed or steps > 0)):
                     break
-            if not math.isfinite(self.time+elapsed) or self.time+elapsed <= self.time:
-                raise ArithmeticError("Flow interval cannot advance the clock")
             if (not one or fixed) and elapsed < duration:
                 raise ArithmeticError("CFL restricted the requested interval or exceeded the step limit")
+            if not math.isfinite(self.time+elapsed) or self.time+elapsed <= self.time:
+                raise ArithmeticError("Flow interval cannot advance the clock")
         except Exception:
             for backup, value in zip(self._backup, state):
                 wp.copy(value, backup)
@@ -422,7 +442,9 @@ class LocalFV1Solver:
                                 wp.clone(self.faces.volume[:self.graph.m]) if self.graph.m else self.graph.empty(0),
                                 wp.clone(c.incoming), wp.clone(c.outgoing),
                                 interface_m3=wp.clone(c.transfer), rainfall_m3=wp.clone(c.precipitation),
-                                bed_shear_pa=self._shear())
+                                bed_shear_pa=self._shear(),
+                                counterflow_m3=(wp.clone(self._counterflow)
+                                                if self._counterflow is not None else None))
 
     def _finish_exchange(self, receipt, down):
         """Finish a provisional water step inside advance_local_infiltration."""

@@ -9,6 +9,8 @@ and [reconstruction investigation](validation/static_reconstruction_review/REPOR
 
 [Grid refinement](docs/grid_refinement.md) covers graded rectilinear grids,
 balanced blocks and quadtrees, active masks and conservative transfers.
+Use `create_overland_solver(grid=grid, solver_method="hancock")` for local
+MUSCL–Hancock or choose `"fv2"` for second-order Runge–Kutta stepping.
 Install the `grid` extra for feature-based refinement. Run the
 [Orton Bradley crop](examples/local_terrain.py) with rainfall and tracer,
 or see the guide for local sediment transport and soil exchange.

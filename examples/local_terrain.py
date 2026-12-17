@@ -10,10 +10,10 @@ from pathlib import Path
 
 import numpy as np
 
-from floodwarp import GridBuilder, LocalFV1Solver, RectilinearGrid
+from floodwarp import GridBuilder, create_local_solver, RectilinearGrid
 
 
-def run(method, device="cpu"):
+def run(method, device="cpu", solver_method="hancock"):
     data = Path(__file__).parent / "purau"
     metadata = json.loads((data / "provenance.json").read_text())
     step, _, x0, _, _, y1 = metadata["transform"][:6]
@@ -32,17 +32,19 @@ def run(method, device="cpu"):
     raster = RectilinearGrid.uniform(nx=terrain.shape[1], ny=terrain.shape[0], dx=1.,
                                      x_origin=x0, y_origin=y0)
     bed = grid.remap(terrain[::-1], source=raster)
-    flow = LocalFV1Solver(grid, bed_elevation=bed, manning_n=.035, device=device,
-                          boundaries={"north": "free"}, maximum_dt=.5)
+    flow = create_local_solver(grid, solver_method=solver_method, bed_elevation=bed, manning_n=.035, device=device,
+                               boundaries={"north": "free"}, maximum_dt=.5)
     tracer = flow.create_solute_transport()
     exported = 0.
     dt = .5
     # The breakpoints of the supplied piecewise-linear storm align with dt.
     for t in np.arange(0., times[-1], dt):
         flow.set_source_rates(rain=np.interp(t+.5*dt, times, rates))
-        water = flow.step_with_receipt(fixed_dt=dt)
-        mass = tracer.advance(water, inflow=2.)
-        exported += mass["exported"]
+        # Keep the same integrated rainfall if a stage shortens the step.
+        while flow.time < t+dt:
+            water = flow.step_with_receipt(remaining_time=t+dt-flow.time)
+            mass = tracer.advance(water, inflow=2.)
+            exported += mass["exported"]
     volumes = flow.cumulative_accounting()
     expected = grid.areas.sum()*np.trapezoid(rates, times)
     defect = mass["inventory"]+exported-2.*expected
@@ -56,6 +58,8 @@ def run(method, device="cpu"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--solver", choices=["hancock", "fv2", "fv1_muscl_euler", "fv1"],
+                        default="hancock")
     args = parser.parse_args()
     for method in ("blocks", "quadtree"):
-        run(method, args.device)
+        run(method, args.device, args.solver)

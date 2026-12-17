@@ -194,6 +194,11 @@ class LocalGrid(_FeatureMapping):
                        self.left, self.right, self.axis, self._edges):
             values.setflags(write=False)
 
+    @property
+    def solver_kwargs(self):
+        """Pass this leaf mesh to create_overland_solver without rasterisation."""
+        return {"grid": self}
+
     def boundary_cells(self, side):
         """Leaf IDs on a cardinal exterior side, ordered by leaf ID."""
         if side not in self._sides:

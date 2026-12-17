@@ -11,13 +11,30 @@ from floodwarp.local_inertial_solver import LocalInertialSolver
 from floodwarp.full_swe_solver import FullSWESolver
 
 
-def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, ny, nx, dx, dy,
-                           bed_elevation, manning_n, active_mask, device="cpu",
-                           validation_profile=None, explicit_minimum_dt=1.e-3,
+def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
+                           ny=None, nx=None, dx=None, dy=None,
+                           bed_elevation=0., manning_n=.03, active_mask=None, device="cpu",
+                           validation_profile=None, explicit_minimum_dt=None,
                            explicit_maximum_dt=60., adaptive_dt_growth_factor=1.5,
                            hydraulic_geometry_mode="coarse", subgrid_bed_elevation=None,
                            subgrid_resolution_m=None, structures=(), **options):
+    """Use grid for local meshes or the four raster dimensions for structured solvers."""
     solver_method = canonical_solver_method(method=solver_method)
+    if explicit_minimum_dt is None:
+        explicit_minimum_dt = 0. if grid is not None else 1.e-3
+    if grid is not None:
+        if any(x is not None for x in (nx, ny, dx, dy, active_mask)):
+            raise ValueError("Use grid alone for local meshes and grid.restrict() for masks")
+        if (hydraulic_geometry_mode != "coarse" or structures or validation_profile is not None
+                or subgrid_bed_elevation is not None or subgrid_resolution_m is not None):
+            raise ValueError("Local meshes require coarse SWE geometry without structures or profiles")
+        from .local_fv2 import create_local_solver
+
+        return create_local_solver(grid, solver_method=solver_method, bed_elevation=bed_elevation,
+                                   manning_n=manning_n, device=device, maximum_dt=explicit_maximum_dt,
+                                   minimum_dt=explicit_minimum_dt, **options)
+    if any(x is None for x in (nx, ny, dx, dy)):
+        raise ValueError("Supply local grid or structured nx, ny, dx and dy")
     common = dict(ny=ny, nx=nx, dx=dx, dy=dy, bed_elevation=bed_elevation,
                   manning_n=manning_n, active_mask=active_mask, device=device,
                   minimum_dt=explicit_minimum_dt, maximum_dt=explicit_maximum_dt)

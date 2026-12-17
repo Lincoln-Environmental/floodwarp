@@ -16,3 +16,7 @@ from .local_refinement import LocalGrid
 from .local_fv1 import LocalFV1Solver
 
 __all__ += ["GridBuilder", "RectilinearGrid", "LocalGrid", "LocalFV1Solver"]
+
+from .local_fv2 import LocalFV2Solver, LocalHancockSolver, LocalMUSCLEulerSolver, create_local_solver
+
+__all__ += ["LocalFV2Solver", "LocalHancockSolver", "LocalMUSCLEulerSolver", "create_local_solver"]

@@ -140,8 +140,9 @@ shared face. `grid.disv()` includes the extra vertices on coarse cells.
 Use `target.remap(field, source=source)` with common extents. This accepts
 both north-first structured arrays and leaf vectors, with optional leading
 dimensions. Set `extensive=True` for cell totals. Recompute well and line
-locations using `well_entries` and `line_entries`. A local plan goes directly
-into the local solver, with no row reversal or `solver_kwargs`.
+locations using `well_entries` and `line_entries`. Local solvers read leaf
+order directly. For a FloodWarp local plan, `grid.solver_kwargs` supplies
+the grid object to `create_overland_solver`.
 
 Both local solvers can also use an unmasked block or quadtree grid
 constructed by DarcyWarp. They derive the exposed lengths directly
@@ -171,12 +172,13 @@ portion inside the common active footprint.
 ### Surface flow
 
 ```python
-from floodwarp import GridBuilder, LocalFV1Solver
+from floodwarp import GridBuilder, create_overland_solver
 
 builder = GridBuilder(extent=(0., 0., 10., 6.), base_size=1.)
 builder.refine_points([(3.1, 3.4)], cell_size=.25)
 grid = builder.build(method="blocks", block_size=2)
-water = LocalFV1Solver(grid, bed_elevation=0., manning_n=.025, device="cpu")
+water = create_overland_solver(grid=grid, solver_method="hancock",
+                               bed_elevation=0., manning_n=.025, device="cpu")
 water.set_water_depth(.2)
 water.set_source_rates(rain=1.e-5, infil=2.e-6)
 tracer = water.create_solute_transport(1.)
@@ -185,10 +187,29 @@ budget = tracer.advance(receipt, inflow=.5)
 print(receipt.duration_s, abs(receipt.defect()).max(), budget)
 ```
 
-This opt-in solver uses first-order hydrostatic reconstruction, the HLL
-flux, a shared donor draining limit, rainfall and infiltration in m/s,
-and a semi-implicit Manning update. Each face transfers the same volume
-between its two cells. Exterior sides default to reflective walls.
+Use `grid=grid` for either `"blocks"` or `"quadtree"`, including a mesh
+from DarcyWarp or RichardsWarp. Omit the raster dimensions and pass fields
+in active leaf order. The following choices also work with
+`create_local_solver(grid, solver_method=...)`.
+
+| Method | Direct constructor | Spatial reconstruction and time update |
+| --- | --- | --- |
+| `"hancock"` or `"fv1_hancock"` (default) | `LocalHancockSolver` | MUSCL with an unsplit half-time predictor and one accepted flux |
+| `"fv2"` | `LocalFV2Solver` | MUSCL at both stages of SSP-RK2 |
+| `"fv1_muscl_euler"` | `LocalMUSCLEulerSolver` | MUSCL in space, first-order Euler in time |
+| `"fv1"` | `LocalFV1Solver` | Piecewise constant hydrostatic reconstruction and Euler |
+
+The MUSCL methods reconstruct surface elevation, bed and velocity. On
+a split face the solver removes transverse variation from the directional
+slopes and evaluates both traces at the subface midpoint. A blocked or
+dry neighbour disables the affected directional slope. Traces at risk
+of negative depth fall back to constant reconstruction. Choose
+`limiter="adaptive"` (default), `"mc"` or `"minmod"`. Rainfall,
+infiltration and Manning drag bracket the conservative flux update.
+Rain and infiltration rates use m/s. The contact HLL flux and donor
+limit are shared by the two cells on each subface.
+
+Exterior sides default to reflective walls.
 For example, `boundaries={"west": .4, "east": "free"}` imposes a stage
 of 0.4 m on the west and allows one-way outflow on the east. Arrays for
 a side follow `grid.boundary_cells(side)`. Use `cumulative_accounting()`
@@ -197,9 +218,20 @@ to inspect accepted rainfall, infiltration and open-boundary exchanges.
 Use `remaining_time` for a single CFL-limited step, or `fixed_dt` to require
 an exact interval and reject it if unsafe. For water alone,
 `run_device_loop(duration=...)` batches CUDA graph launches. A failed call
-restores water and accounting. This path is separate from the experimental
-fixed-block raster solver. Higher-order reconstruction, local inertia,
-structures and particles keep their existing structured paths.
+restores water and accounting. Each MUSCL stage checks reconstructed
+wave speeds against the local face width. Unsafe proposals retry on
+device before publishing any transfer. Set `explicit_minimum_dt` and
+`explicit_maximum_dt` at the overland factory or `minimum_dt` and
+`maximum_dt` at the local factory. The local minimum defaults to zero
+and permits a shorter final interval to hit the requested end time.
+Local inertia, structures and particle tracking use structured grids.
+
+On FV2 the receipt contains the half-weighted sum of both accepted
+stage volumes. If the flow reverses, `counterflow_m3` retains the smaller
+of the two opposing volumes. Gross positive and negative transfers are
+`max(±face_volumes, 0) + counterflow_m3`. The solute, heat and sediment
+solvers use both donors. Their implicit upwind advection remains
+first order. The order of the water update is independent of tracer order.
 
 To couple to layered soil, give both solvers the same grid and terrain
 and call RichardsWarp's `advance_local_infiltration`. The default transfers
@@ -281,10 +313,11 @@ and graph replay for repeated operations. Run these checks from the checkout.
 
 ```sh
 python -m examples.local_refinement
-python -m examples.local_terrain
-python -m pytest -q tests/test_local_refinement.py tests/test_local_regressions.py
+python -m examples.local_refinement --solver hancock
+python -m examples.local_terrain --solver fv2
+python -m pytest -q tests/test_local_refinement.py tests/test_local_regressions.py tests/test_local_order.py
 python -m examples.local_refinement --device cuda:0
-python -m benchmarks.local_refinement --device cuda:0 --size 64 --steps 20
+python -m benchmarks.local_refinement --device cuda:0 --size 64 --steps 20 --solver fv2
 ```
 
 The benchmark excludes mesh construction, compilation and warmup. It
@@ -299,3 +332,11 @@ The [masked terrain example](../examples/local_terrain.py) runs the
 both meshes. It applies the supplied storm for 120 s over 18,975 m²,
 opens north-facing edges and checks water and tracer balances. The
 storm and boundary conditions are illustrative.
+
+The smooth-wave test integrates the exact nonlinear shallow-water
+characteristic solution over each leaf before shock formation. It moves
+the crest across a 2:1 transition. With 80 and 160 base columns the
+area-weighted mean absolute depth error fell from 6.36×10⁻⁵ to 1.55×10⁻⁵ m
+for Hancock and from 1.12×10⁻⁴ to 3.03×10⁻⁵ m for SSP-RK2. These rates
+apply to smooth flow. The dry-bed Ritter test separately checks convergence
+at a wetting front, where limiting reduces the order.
