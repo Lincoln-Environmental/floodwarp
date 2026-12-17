@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+from floodwarp.refinement import axis_edges
 
 from floodwarp._transport_core.mesh import StructuredGrid3D
 
@@ -28,8 +29,8 @@ def transport_grid(hydraulics) -> StructuredGrid3D:
         geometry["nx"],
         geometry["ny"],
         1,
-        x_faces=np.arange(geometry["nx"] + 1, dtype=float) * geometry["dx"],
-        y_faces=np.arange(geometry["ny"] + 1, dtype=float) * geometry["dy"],
+        x_faces=axis_edges(geometry["dx"], geometry["nx"]),
+        y_faces=axis_edges(geometry["dy"], geometry["ny"]),
         z_faces=[0.0, 1.0],
         active=np.asarray(geometry["active_mask"], dtype=bool)[None, ...],
     )

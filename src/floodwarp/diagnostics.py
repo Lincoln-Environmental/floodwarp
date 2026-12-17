@@ -1,26 +1,11 @@
 import warp as wp
 import numpy as np
 from floodwarp.config import WP_FLOAT
+from floodwarp.local_inertial_kernels import sum_array_kernel
 from floodwarp.boundary_conditions import (
     BOUNDARY_INTERNAL, BOUNDARY_CLOSED,
     BOUNDARY_FREE_OUTFLOW, BOUNDARY_SPECIFIED_STAGE
 )
-
-@wp.kernel
-def compute_volume_kernel(
-    water_depth: wp.array2d(dtype=WP_FLOAT),
-    active_mask: wp.array2d(dtype=wp.int32),
-    dx: WP_FLOAT,
-    dy: WP_FLOAT,
-    vol_out: wp.array(dtype=wp.float64)
-):
-    j, i = wp.tid()
-    if active_mask[j, i] == 1:
-        wp.atomic_add(
-            vol_out,
-            0,
-            wp.float64(water_depth[j, i]) * wp.float64(dx) * wp.float64(dy),
-        )
 
 @wp.kernel
 def compute_extrema_kernel(
@@ -68,9 +53,9 @@ def compute_diagnostics(solver) -> dict:
     wet_cells = wp.zeros(1, dtype=wp.int32, device=device)
 
     wp.launch(
-        kernel=compute_volume_kernel,
+        kernel=sum_array_kernel,
         dim=(solver.ny, solver.nx),
-        inputs=[solver.water_depth, solver.active_mask, solver.dx, solver.dy, vol_out],
+        inputs=[solver.water_depth, solver.active_mask, solver._dx, solver._dy, vol_out, solver._metrics],
         device=device
     )
 

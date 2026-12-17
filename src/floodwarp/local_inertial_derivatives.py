@@ -60,8 +60,12 @@ def factors(
     epsilon: wp.float64, mode: int,
     ordinary: wp.array2d(dtype=wp.float64),
     free: wp.array2d(dtype=wp.float64),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = wp.float64(metrics[i, 0])
+        dy = wp.float64(metrics[depth.shape[1] + 1 + j, 0])
     if active[j, i] == 1:
         alpha, beta = _outflow_limiter_alphas(
             j, i, depth, qx[j, i+1], qx[j, i], qy[j+1, i], qy[j, i],
@@ -99,8 +103,12 @@ def exchange(
     out_f: wp.array2d(dtype=wp.float64),
     out_b: wp.array2d(dtype=wp.float64),
     uptake: wp.array2d(dtype=wp.float64),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = wp.float64(metrics[i, 0])
+        dy = wp.float64(metrics[depth.shape[1] + 1 + j, 0])
     if active[j, i] != 1:
         out_h[j, i] = depth[j, i]
         out_f[j, i] = history[j, i]

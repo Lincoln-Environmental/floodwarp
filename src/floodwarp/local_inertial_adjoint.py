@@ -137,7 +137,7 @@ class _RoutingStep:
         self.source = Operation(exchange, self.shape, [
             *src, a, b, s.active_mask, s.infiltration_exclusion_mask, s.infiltration_method,
             s.source_mode, s.dry_depth, s.infiltration_cap_active, int(self.after),
-            s.dx, s.dy, 1., *[outputs[key] for key in ga._OUTPUTS],
+            s._dx, s._dy, 1., *[outputs[key] for key in ga._OUTPUTS], s._metrics,
         ], self.device)
         if self.green:
             self.green_source(s, v, outputs, a, b)
@@ -146,24 +146,24 @@ class _RoutingStep:
         depth = h if self.after else mid
         self.add(k.update_momentum_kernel, shape, [
             raw_x, raw_y, ux, uy, depth, bed, v["manning_n"], bx, v["boundary_stage_qx"],
-            by, v["boundary_stage_qy"], s.dx, s.dy, 1., s.gravity, s.dry_depth,
-            s.depth_epsilon, s.manning_face_mode, s.use_two_dimensional_friction, s.free_outflow_mode,
+            by, v["boundary_stage_qy"], s._dx, s._dy, 1., s.gravity, s.dry_depth,
+            s.depth_epsilon, s.manning_face_mode, s.use_two_dimensional_friction, s.free_outflow_mode, s._metrics,
         ])
-        self.add(factors, self.shape, [depth, raw_x, raw_y, s.active_mask, bx, by, s.dx, s.dy,
-                                      1., s.limiter_epsilon, s.free_outflow_limiter_mode, ordinary, free])
+        self.add(factors, self.shape, [depth, raw_x, raw_y, s.active_mask, bx, by, s._dx, s._dy,
+                                      1., s.limiter_epsilon, s.free_outflow_limiter_mode, ordinary, free, s._metrics])
         self.add(k.apply_limiter_qx_kernel, a.shape, [a, ordinary, free, bx], overwrite=raw_x)
         self.add(k.apply_limiter_qy_kernel, b.shape, [b, ordinary, free, by], overwrite=raw_y)
         if self.volumes:
             for axis, flux, width, kernel in (
-                ("qx", a, s.dy, k.accumulate_face_volume_qx_kernel),
-                ("qy", b, s.dx, k.accumulate_face_volume_qy_kernel),
+                ("qx", a, s._dy, k.accumulate_face_volume_qx_kernel),
+                ("qy", b, s._dx, k.accumulate_face_volume_qy_kernel),
             ):
                 net = self.f[f"cumulative_net_{axis}_volume_m3"]
                 absolute = self.f.get(f"cumulative_abs_{axis}_volume_m3", dummy)
                 peaks = wp.zeros(flux.shape[0], dtype=wp.float64, device=self.device)
                 self.passive.append(peaks)
                 self.add(kernel, flux.shape, [flux, net, absolute, peaks, width,
-                                              1., int(s.track_absolute_face_volumes)])
+                                              1., int(s.track_absolute_face_volumes), s._metrics])
         if self.after:
             self.ops.append(self.source)
         control = wp.zeros_like(s.lisflood_step_control)
@@ -177,10 +177,10 @@ class _RoutingStep:
             routed.grad = self.f["water_depth"].grad
             self.passive.append(routed)
         self.add(k.continuity_update_and_check_kernel, self.shape, [
-            routed, a, b, s.active_mask, s.dx, s.dy, 1.,
+            routed, a, b, s.active_mask, s._dx, s._dy, 1.,
             s.negative_depth_tolerance, control, 0, bx, by, totals,
             s._mass_rain_sum, s._mass_infil_sum, s._mass_other_sum,
-            float(s.dx) * float(s.dy), 0,
+            s._sum_factor, 0, s._metrics,
         ], overwrite=mid)
         if s.structures:
             self.structures(s, routed)
@@ -274,7 +274,7 @@ class _RoutingStep:
         cfg.excluded = solver.infiltration_exclusion_mask
         cfg.capped = solver.infiltration_cap_active
         cfg.committed = int(self.after)
-        cfg.dx, cfg.dy = solver.dx, solver.dy
+        cfg.dx, cfg.dy, cfg.metrics = solver._dx, solver._dy, solver._metrics
         self.values = ga._Inputs()
         self.d = ga._Inputs()
         self.e = ga._Outputs()

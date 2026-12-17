@@ -39,7 +39,7 @@ def test_limited_neighbours_share_one_flux_even_when_the_donor_list_wraps(device
     work = solver._work_indices
     wp.launch(k.donor_budget, dim=nx * ny, device=device, inputs=[
         solver.q, f["theta"], *raw, solver.ctrl, nx, solver.dx, solver.dy,
-        f["active"], solver._donors, solver._donor_count, work[0],
+        f["active"], solver._donors, solver._donor_count, solver._metrics, work[0],
     ])
     assert int(solver._donor_count.numpy()[0]) == mask.sum() > 8192
     wp.launch(k.limit_donors, dim=8192, device=device, inputs=[
@@ -55,12 +55,15 @@ def test_limited_neighbours_share_one_flux_even_when_the_donor_list_wraps(device
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("mode,policy", [("dense", "legacy"), ("tiles", "directional"),
                                          ("sparse", "legacy"), ("dynamic", "legacy")])
-def test_compact_step_matches_two_stage_knots_rain_retries_and_restart(device, mode, policy):
+@pytest.mark.parametrize("graded", [False, True])
+def test_compact_step_matches_two_stage_knots_rain_retries_and_restart(device, mode, policy, graded):
     y, x = np.indices((13, 99))
     mask = (y != 7) | (x < 40)
     options = dict(ny=13, nx=99, dx=1.25, dy=2.5, active_mask=mask, bed_elevation=50.0 - 0.002 * x,
                    manning_n=0.035, maximum_dt=1.0, device=device, cfl_policy=policy,
                    execution_mode=mode, manning_precision="fp32_power")
+    if graded:
+        options.update(dx=np.linspace(1.1, 1.4, 99), dy=np.linspace(2.8, 2.2, 13))
     reference = HancockSolver(**options, compact_step=False)
     candidate = HancockSolver(**options)
     before = reference.execution_diagnostics()

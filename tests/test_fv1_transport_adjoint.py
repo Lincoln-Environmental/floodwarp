@@ -12,11 +12,12 @@ from floodwarp.transport_adjoint import FV1TransportStep, FV1TransportTrajectory
 
 
 def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False, trajectory=0, device="cpu", raw=False,
-             method=FullSWESolver, mode="sparse"):
+             method=FullSWESolver, mode="sparse", graded=False):
     rng = np.random.default_rng(320)
     shape = (ny, nx)
     n = nx * ny
-    area = 1.20 * 0.90
+    dx, dy = (np.linspace(.9, 1.5, nx), np.linspace(.8, 1., ny)) if graded else (1.2, .9)
+    area = np.outer(dy, dx).ravel() if graded else 1.20 * .90
     bed = rng.uniform(-0.01, 0.01, shape)
     q = np.column_stack([rng.uniform(0.10, 0.22, n), rng.uniform(-0.03, 0.03, n),
                          rng.uniform(-0.02, 0.02, n)])
@@ -28,7 +29,7 @@ def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False, trajectory=0, device
         "injection_concentration": rng.normal(size=n) * 0.15,
     }
     manning = 0.04 + eps * fields["manning"].reshape(shape)
-    h = method(nx=nx, ny=ny, dx=1.20, dy=0.90, active_mask=np.ones(shape),
+    h = method(nx=nx, ny=ny, dx=dx, dy=dy, active_mask=np.ones(shape),
                       bed_elevation=bed, manning_n=manning, maximum_dt=0.02,
                       device=device, execution_mode=mode)
     h.q.assign(q + eps * fields["q"])
@@ -50,8 +51,8 @@ def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False, trajectory=0, device
         fields["bed_mass"] = rng.normal(size=n) * area * 0.05
         args["infiltration_transmission"] = 0.4 + eps * 0.2
         s = create_sediment_transport(
-            h, c, **options, bed_inventory=0.2 + eps * fields["bed_mass"].reshape(shape) / area,
-            settling_velocity=0.02 + eps * fields["settling_volume_rate"].reshape(shape) / area,
+            h, c, **options, bed_inventory=0.2 + eps * fields["bed_mass"].reshape(shape) / (area.reshape(shape) if graded else area),
+            settling_velocity=0.02 + eps * fields["settling_volume_rate"].reshape(shape) / (area.reshape(shape) if graded else area),
             erosion_coefficient=0.03 + eps * fields["erosion_coefficient"].reshape(shape),
             critical_shear_stress=0.1 + eps * fields["critical_shear_stress"].reshape(shape),
         )
@@ -84,8 +85,9 @@ def physical(sediment, eps=0.0, nx=8, ny=4, implicit=False, trajectory=0, device
 
 
 @pytest.mark.parametrize("sediment,implicit", [(False, False), (True, False), (True, True)])
-def test_live_fv1_transport_derivative(sediment, implicit):
-    op, fields = physical(sediment, implicit=implicit)
+@pytest.mark.parametrize("graded", [False, True])
+def test_live_fv1_transport_derivative(sediment, implicit, graded):
+    op, fields = physical(sediment, implicit=implicit, graded=graded)
     rng = np.random.default_rng(55)
     weights = {k: rng.normal(size=v.shape) for k, v in op.values.items()}
     grad = op.vjp(weights)
@@ -102,8 +104,8 @@ def test_live_fv1_transport_derivative(sediment, implicit):
     slope = sum(np.sum(gradient[k].numpy() * d) for k, d in fields.items())
     errors = []
     for h in (2e-5, 2e-6):
-        plus = physical(sediment, h, implicit=implicit)
-        minus = physical(sediment, -h, implicit=implicit)
+        plus = physical(sediment, h, implicit=implicit, graded=graded)
+        minus = physical(sediment, -h, implicit=implicit, graded=graded)
         residual = (plus["concentration"].ravel() - target["concentration"]) * scale["concentration"]
         errors.append(abs(0.5 * (residual @ residual) - objective - h * slope))
         for key in tangent:

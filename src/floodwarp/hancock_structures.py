@@ -47,7 +47,7 @@ def request_links(
     ends: wp.array(dtype=wp.vec2i),
     openings: wp.array(dtype=Opening),
     ctrl: wp.array(dtype=wp.float64),
-    area: wp.float64,
+    areas: wp.array(dtype=wp.float64),
     gravity: wp.float64,
     request: wp.array(dtype=wp.float64),
     head_room: wp.array(dtype=wp.float64),
@@ -81,7 +81,11 @@ def request_links(
         gravity,
     )
     volume = flow * ctrl[2]
-    limit = wp.abs(ea - eb) * wp.float64(0.5) * area
+    area_a = areas[ends[link][0]]
+    area_b = areas[ends[link][1]]
+    limit = wp.abs(ea - eb) * wp.float64(0.5) * area_a
+    if area_a != area_b:
+        limit = wp.abs(ea - eb) / (wp.float64(1.) / area_a + wp.float64(1.) / area_b)
     head_room[link] = limit
     request[link] = wp.sign(volume) * wp.min(wp.abs(volume), limit)
     records[link, 4] = wp.max(records[link, 4], wp.abs(ea - eb))
@@ -99,10 +103,11 @@ def budget_endpoints(
     request: wp.array(dtype=wp.float64),
     head_room: wp.array(dtype=wp.float64),
     scale: wp.array(dtype=wp.vec2d),
-    area: wp.float64,
+    areas: wp.array(dtype=wp.float64),
 ):
     slot = wp.tid()
     cell = cells[slot]
+    area = areas[slot]
     total = wp.float64(0.0)
     incoming = wp.float64(0.0)
     receive_limit = wp.float64(1.0e100)
@@ -176,13 +181,14 @@ def update_endpoints(
     maximum: wp.array(dtype=wp.float64),
     old: wp.array(dtype=wp.float64),
     ctrl: wp.array(dtype=wp.float64),
-    area: wp.float64,
+    areas: wp.array(dtype=wp.float64),
     dry: wp.float64,
 ):
     if ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0):
         return
     slot = wp.tid()
     cell = cells[slot]
+    area = areas[slot]
     incoming = wp.float64(0.0)
     outgoing = wp.float64(0.0)
     for i in range(offsets[slot], offsets[slot + 1]):
@@ -321,6 +327,8 @@ class HancockStructures:
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()
+        area = np.broadcast_to(solver.dx, solver.nx)[cells % solver.nx] * np.broadcast_to(solver.dy, solver.ny)[cells // solver.nx]
+        self.areas = wp.array(area, dtype=wp.float64, device=solver.device)
         self.cells = wp.array(cells, dtype=int, device=solver.device)
         self.ends = wp.array(indices, dtype=wp.vec2i, device=solver.device)
         self.openings = wp.array(openings, dtype=Opening, device=solver.device)
@@ -343,7 +351,6 @@ class HancockStructures:
         )
 
     def enqueue(self, *, solver):
-        area = solver.dx * solver.dy
         f = solver._fields
         solver._launch(
             kernel=request_links,
@@ -355,7 +362,7 @@ class HancockStructures:
                 self.ends,
                 self.openings,
                 solver.ctrl,
-                area,
+                self.areas,
                 solver.gravity,
                 self.request,
                 self.head_room,
@@ -375,7 +382,7 @@ class HancockStructures:
                 self.request,
                 self.head_room,
                 self.scale,
-                area,
+                self.areas,
             ],
         )
         solver._launch(
@@ -402,7 +409,7 @@ class HancockStructures:
                 f["maximum"],
                 self.old,
                 solver.ctrl,
-                area,
+                self.areas,
                 solver.dry_depth,
             ],
         )

@@ -72,18 +72,18 @@ class SparseFV1Execution:
                 inputs=[solver.q, f['bed'], f['active'], f['types_' + axis], f['stages_' + axis],
                         f['flux_' + axis], f['pressure_' + axis], *common, index, solver.gravity,
                         solver.dry_depth, solver._stage_momentum_mode, solver.ctrl, solver._flux_mode, solver._linear_bed,
-                        *tail], device=solver.device)
+                        solver._metrics, *tail], device=solver.device)
         wp.launch(kernels.sparse_draining, dim=self.stride,
             inputs=[solver.q, f['flux_x'], f['flux_y'], f['theta'], solver.ctrl, solver.nx,
-                    solver.dx, solver.dy, solver.ny, *tail], device=solver.device)
-        for axis, index, width in (('x', 0, solver.dy), ('y', 1, solver.dx)):
+                    solver._dx, solver._dy, solver.ny, solver._metrics, *tail], device=solver.device)
+        for axis, index, width in (('x', 0, solver._dy), ('y', 1, solver._dx)):
             wp.launch(kernels.sparse_limit_faces, dim=self.stride,
                 inputs=[f['flux_' + axis], f['theta'], f['active'], f['volume_' + axis],
-                        solver.ctrl, *common, index, width, *tail], device=solver.device)
+                        solver.ctrl, *common, index, width, solver._metrics, *tail], device=solver.device)
         wp.launch(kernels.sparse_update, dim=self.stride,
             inputs=[solver.q, f['flux_x'], f['flux_y'], f['pressure_x'], f['pressure_y'],
                     f['active'], f['manning'], f['maximum'], f['inflow'], f['outflow'], solver.ctrl,
-                    *common, solver.dx, solver.dy, solver.gravity, solver.dry_depth, solver._linear_bed, *tail], device=solver.device)
+                    *common, solver._dx, solver._dy, solver.gravity, solver.dry_depth, solver._linear_bed, solver._metrics, *tail], device=solver.device)
 
     def diagnostics(self, *, solver):
         """Explicit, optional host readback; never called by the step loop."""

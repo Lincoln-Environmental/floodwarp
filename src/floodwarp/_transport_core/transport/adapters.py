@@ -164,7 +164,7 @@ def floodwarp_interval(
     after native availability caps. Reversal detection requires interval
     absolute-volume increments, not cumulative totals from the start of a run.
 
-    :param grid: One-layer grid with uniform horizontal spacing and physical cell area.
+    :param grid: One-layer grid with rectilinear horizontal spacing and physical cell area.
     :param start_time: Accepted interval start, seconds.
     :param end_time: Accepted interval end, seconds.
     :param water_depth_start: Initial native cell depths, metres, shape (ny, nx).
@@ -199,11 +199,6 @@ def floodwarp_interval(
         raise ValueError(
             "FloodWarp structures require additional accepted transfer links."
         )
-    for widths in (grid.dx, grid.dy):
-        if not np.allclose(widths, widths[0], rtol=1.0e-12, atol=0.0):
-            raise ValueError(
-                "The coarse FloodWarp grid must have uniform horizontal spacing."
-            )
     explicit = qx_volume is not None or qy_volume is not None
     cumulative = (
         cumulative_face_volumes_start is not None

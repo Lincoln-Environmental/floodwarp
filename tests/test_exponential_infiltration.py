@@ -469,6 +469,7 @@ def _committed_subgrid_source_result(device: str, execution_path: str) -> tuple[
                 solver.infiltration_exclusion_mask,
                 solver.infiltration_cap_active,
                 solver.infiltration_cap_remaining_m,
+                solver._metrics,
             ],
             device=device,
         )

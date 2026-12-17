@@ -10,6 +10,7 @@ existing exact-window variant; no LI/FV1 channel equivalence is assumed.
 import numpy as np
 import warp as wp
 from floodwarp import boundary_conditions
+from floodwarp.grid_metrics import face_span
 from floodwarp.full_swe_solver import FullSWESolver
 
 
@@ -20,12 +21,13 @@ def accepted_face_diagnostics(
     width: wp.float64,
     absolute: wp.array(dtype=wp.float64),
     peak: wp.array(dtype=wp.float64),
+    metrics: wp.array(dtype=wp.vec3d), nx: int, axis: int,
 ):
     i = wp.tid()
     if ctrl[7] != wp.float64(0.0):
         return
     discharge = wp.abs(flux[i][0])
-    absolute[i] += discharge * ctrl[2] * width
+    absolute[i] += discharge * ctrl[2] * face_span(metrics, i, nx, axis, width)
     peak[i] = wp.max(peak[i], discharge)
 
 
@@ -45,14 +47,14 @@ class DiagnosticSolver(FullSWESolver):
 
     def _enqueue_step(self):
         super()._enqueue_step()
-        for axis, width in (('x', self.dy), ('y', self.dx)):
+        for axis, width in (('x', self._dy), ('y', self._dx)):
             flux = self._fields['flux_' + axis]
             absolute = self.face_absolute[axis]
             peak = self.face_peak[axis]
             wp.launch(
                 kernel=accepted_face_diagnostics,
                 dim=absolute.size,
-                inputs=[flux, self.ctrl, width, absolute, peak],
+                inputs=[flux, self.ctrl, width, absolute, peak, self._metrics, self.nx, int(axis == "y")],
                 device=self.device,
             )
 
@@ -142,7 +144,7 @@ class FV1Diagnostic:
         )
         return dict(
             activity_m2_per_s=activity,
-            surface_volume_m3=float(depth.sum() * self.solver.dx * self.solver.dy),
+            surface_volume_m3=self.solver._integrate(depth),
             peak_discharge_m2_per_s=self._peak_discharge(),
         )
 

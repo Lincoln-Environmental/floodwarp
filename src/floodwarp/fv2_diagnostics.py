@@ -2,6 +2,7 @@
 
 import numpy as np
 import warp as wp
+from floodwarp.grid_metrics import face_span, increments
 
 from floodwarp.fv2_kernels import stencil_rule, indices, neighbor, surface_bed_slopes
 
@@ -17,8 +18,7 @@ def reason(
     ny: int,
     dry: wp.float64,
     mc: int,
-    gravity: wp.float64,
-):
+    gravity: wp.float64, metrics: wp.array(dtype=wp.vec3d)):
     if k < 0 or active[wp.max(0, k)] == 0:
         return 0
     a = neighbor(k, axis, -1, nx, ny)
@@ -34,7 +34,9 @@ def reason(
     rule = mc
     if mc == 2:
         rule = stencil_rule(k, a, b, axis, q, active, nx, ny, dry, gravity)
-    geometry = surface_bed_slopes(la, rb, q[k][0] - q[a][0], q[b][0] - q[k][0], rule)
+    factors = increments(metrics, k, nx, axis)
+    geometry = surface_bed_slopes(la * factors[0], rb * factors[1], (q[k][0] - q[a][0]) * factors[0],
+                                  (q[b][0] - q[k][0]) * factors[1], rule)
     dh = geometry[0] - geometry[1]
     if wp.abs(dh) >= wp.float64(2.0) * q[k][0]:
         return 2
@@ -57,8 +59,7 @@ def measure(
     width: wp.float64,
     dry: wp.float64,
     mc: int,
-    gravity: wp.float64,
-):
+    gravity: wp.float64, metrics: wp.array(dtype=wp.vec3d)):
     if ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0):
         return
     k = wp.tid()
@@ -69,13 +70,13 @@ def measure(
         cell = pair[side]
         if cell >= 0 and active[wp.max(0, cell)] != 0:
             depth = wp.max(depth, q[cell][0])
-            why = wp.max(why, reason(cell, axis, q, bed, active, nx, ny, dry, mc, gravity))
+            why = wp.max(why, reason(cell, axis, q, bed, active, nx, ny, dry, mc, gravity, metrics))
     if depth > wp.float64(0.0) or f[k][0] != wp.float64(0.0):
         band = int(0)
         for i in range(edges.shape[0]):
             if depth >= edges[i]:
                 band += 1
-        weight = wp.float64(0.5) * ctrl[2] * width * wp.abs(f[k][0])
+        weight = wp.float64(0.5) * ctrl[2] * face_span(metrics, k, nx, axis, width) * wp.abs(f[k][0])
         wp.atomic_add(counts, band, why, 0, wp.float64(1.0))
         wp.atomic_add(counts, band, why, 1, weight)
         if why > 0:
@@ -97,7 +98,7 @@ class ReconstructionDiagnostics:
         s = solver
         for stage, q in enumerate((s._start, s._stage)):
             for axis, f in enumerate(s._flux[stage]):
-                width = s.dy if axis == 0 else s.dx
+                width = s._dy if axis == 0 else s._dx
                 s._launch(
                     measure,
                     f.size,
@@ -116,7 +117,7 @@ class ReconstructionDiagnostics:
                         width,
                         s.dry_depth,
                         s._limiter_code,
-                        s.gravity,
+                        s.gravity, s._metrics,
                     ],
                 )
 

@@ -105,9 +105,12 @@ def calc_cfl_dt_x_kernel(
     gravity: WP_FLOAT,
     dry_depth: WP_FLOAT,
     cfl_number: WP_FLOAT,
-    dt_min_out: wp.array(dtype=WP_FLOAT)
+    dt_min_out: wp.array(dtype=WP_FLOAT),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 2])
     ny = water_depth.shape[0]
     nx = water_depth.shape[1]
 
@@ -196,9 +199,12 @@ def calc_cfl_dt_y_kernel(
     gravity: WP_FLOAT,
     dry_depth: WP_FLOAT,
     cfl_number: WP_FLOAT,
-    dt_min_out: wp.array(dtype=WP_FLOAT)
+    dt_min_out: wp.array(dtype=WP_FLOAT),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 2])
     ny = water_depth.shape[0]
     nx = water_depth.shape[1]
 
@@ -327,8 +333,11 @@ def calc_conditioned_cfl_dt_x_kernel(
     dry_depth: WP_FLOAT,
     cfl_number: WP_FLOAT,
     dt_min_out: wp.array(dtype=WP_FLOAT),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 2])
     nx = water_depth.shape[1]
     btype = boundary_type_qx[j, i]
     if btype == BOUNDARY_CLOSED:
@@ -378,8 +387,11 @@ def calc_conditioned_cfl_dt_y_kernel(
     dry_depth: WP_FLOAT,
     cfl_number: WP_FLOAT,
     dt_min_out: wp.array(dtype=WP_FLOAT),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 2])
     ny = water_depth.shape[0]
     btype = boundary_type_qy[j, i]
     if btype == BOUNDARY_CLOSED:
@@ -654,8 +666,11 @@ def update_qx_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 1])
     qx[j, i] = _update_qx_face(
         i, j, qx_old, qy_old, water_depth, bed_elevation, manning_n,
         boundary_type_qx, boundary_stage_qx,
@@ -872,8 +887,11 @@ def update_qy_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 1])
     qy[j, i] = _update_qy_face(
         i, j, qy_old, qx_old, water_depth, bed_elevation, manning_n,
         boundary_type_qy, boundary_stage_qy,
@@ -904,6 +922,7 @@ def update_momentum_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Fused qx + qy momentum update over the union face grid (ny+1, nx+1).
 
@@ -912,6 +931,9 @@ def update_momentum_kernel(
     are independent within a thread and may be computed together without hazards.
     """
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 1])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 1])
     if j < qx.shape[0]:
         qx[j, i] = _update_qx_face(
             i, j, qx_old, qy_old, water_depth, bed_elevation, manning_n,
@@ -1229,8 +1251,11 @@ def update_conditioned_qx_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 1])
     qx[j, i] = _update_conditioned_qx_face(
         i, j, qx_old, qy_old, water_depth, bed_slope_qx, manning_n,
         boundary_type_qx, boundary_stage_depth_qx, boundary_free_slope_qx,
@@ -1258,8 +1283,11 @@ def update_conditioned_qy_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 1])
     qy[j, i] = _update_conditioned_qy_face(
         i, j, qy_old, qx_old, water_depth, bed_slope_qy, manning_n,
         boundary_type_qy, boundary_stage_depth_qy, boundary_free_slope_qy,
@@ -1293,8 +1321,12 @@ def update_conditioned_momentum_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 1])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 1])
     if j < qx.shape[0]:
         qx[j, i] = _update_conditioned_qx_face(
             i, j, qx_old, qy_old, water_depth, bed_slope_qx, manning_n,
@@ -1327,8 +1359,12 @@ def calc_outflow_limiter_kernel(
     free_outflow_limiter_mode: int,
     free_outflow_diagnostics: wp.array(dtype=wp.float64),
     collect_free_outflow_diagnostics: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 0])
     if active_mask[j, i] == 1:
         qx_east = qx[j, i+1]
         qx_west = qx[j, i]
@@ -1419,6 +1455,7 @@ def apply_outflow_limiter_kernel(
     free_outflow_limiter_mode: int,
     free_outflow_diagnostics: wp.array(dtype=wp.float64),
     collect_free_outflow_diagnostics: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Fused cell-centric outflow limiter: compute alpha and apply it in one pass.
 
@@ -1432,6 +1469,9 @@ def apply_outflow_limiter_kernel(
     single-pass compute-then-apply race-free and bit-equal to the two-phase form.
     """
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 0])
     _apply_outflow_limiter_cell(
         j, i, water_depth, qx, qy, active_mask, boundary_type_qx,
         boundary_type_qy, dx, dy, dt, epsilon, free_outflow_limiter_mode,
@@ -1684,9 +1724,13 @@ def accumulate_free_outlet_trace_kernel(
     gravity: WP_FLOAT,
     depth_epsilon: WP_FLOAT,
     stats: wp.array(dtype=wp.float64),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Reduce outlet state and FREE momentum terms into a tiny trace array."""
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 0])
     ny = water_depth.shape[0]
     nx = water_depth.shape[1]
     if active_mask[j, i] != 1:
@@ -1970,8 +2014,12 @@ def continuity_update_kernel(
     other_sum: wp.array(dtype=wp.float64),
     cell_area: wp.float64,
     fold_source_mass: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 0])
     _accumulate_boundary_flux_edges(
         j, i, qx, qy, boundary_type_qx, boundary_type_qy, dx, dy, dt, cumulative_totals
     )
@@ -2009,6 +2057,7 @@ def continuity_update_and_check_kernel(
     other_sum: wp.array(dtype=wp.float64),
     cell_area: wp.float64,
     fold_source_mass: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Fused continuity update + negative-depth check + (optional) depth reduction.
 
@@ -2023,6 +2072,9 @@ def continuity_update_and_check_kernel(
     chunked reduction was measured to be slower (it re-reads N cells).
     """
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 0])
     _accumulate_boundary_flux_edges(
         j, i, qx, qy, boundary_type_qx, boundary_type_qy, dx, dy, dt, cumulative_totals
     )
@@ -2083,8 +2135,12 @@ def apply_sources_kernel(
     infiltration_exclusion_mask: wp.array2d(dtype=wp.int32),
     infiltration_cap_active: int,
     infiltration_cap_remaining_m: wp.array2d(dtype=WP_FLOAT),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 0])
     # Sources lead momentum on this path, so no committed fluxes exist yet:
     # pass inert dummies with the cap disabled (never dereferenced).
     _apply_sources_cell(
@@ -2140,6 +2196,7 @@ def apply_sources_committed_flux_kernel(
     infiltration_exclusion_mask: wp.array2d(dtype=wp.int32),
     infiltration_cap_active: int,
     infiltration_cap_remaining_m: wp.array2d(dtype=WP_FLOAT),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """apply_sources_kernel for sources-after-momentum profiles.
 
@@ -2148,6 +2205,9 @@ def apply_sources_committed_flux_kernel(
     those committed outfluxes (see _apply_sources_cell).
     """
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 0])
     _apply_sources_cell(
         j, i, water_depth, rainfall_rate[j, i], other_source_rate[j, i],
         additional_source_rate[j, i],
@@ -2631,9 +2691,13 @@ def sum_array_kernel(
     active_mask: wp.array2d(dtype=wp.int32),
     dx: WP_FLOAT,
     dy: WP_FLOAT,
-    total_vol: wp.array(dtype=wp.float64)
+    total_vol: wp.array(dtype=wp.float64),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[arr.shape[1] + 1 + j, 0])
     if active_mask[j, i] == 1:
         wp.atomic_add(
             total_vol,
@@ -3181,9 +3245,13 @@ def device_loop_apply_sources_kernel(
     infiltration_exclusion_mask: wp.array2d(dtype=wp.int32),
     infiltration_cap_active: int,
     infiltration_cap_remaining_m: wp.array2d(dtype=WP_FLOAT),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """apply_sources_kernel with dt (and optionally a uniform rate) on-device."""
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 0])
     if control[DL_DONE] != 0.0:
         return
     rain_value = rainfall_rate[j, i]
@@ -3229,9 +3297,13 @@ def device_loop_update_momentum_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Fused momentum update with dt read from the control array."""
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 1])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 1])
     if control[DL_DONE] != 0.0:
         return
     dt = WP_FLOAT(control[DL_DT])
@@ -3270,6 +3342,7 @@ def device_loop_update_conditioned_qx_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Conditioned mixed x-momentum update with device-resident timestep.
 
@@ -3279,6 +3352,8 @@ def device_loop_update_conditioned_qx_kernel(
     ping-pong buffers, so the two launches are numerically independent.
     """
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 1])
     if control[DL_DONE] != 0.0:
         return
     qx[j, i] = _update_conditioned_qx_face(
@@ -3308,9 +3383,12 @@ def device_loop_update_conditioned_qy_kernel(
     manning_face_mode: int,
     use_two_dimensional_friction: int,
     free_outflow_mode: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Conditioned mixed y-momentum update with device-resident timestep."""
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 1])
     if control[DL_DONE] != 0.0:
         return
     qy[j, i] = _update_conditioned_qy_face(
@@ -3336,9 +3414,13 @@ def device_loop_apply_outflow_limiter_kernel(
     free_outflow_limiter_mode: int,
     free_outflow_diagnostics: wp.array(dtype=wp.float64),
     collect_free_outflow_diagnostics: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Fused outflow limiter with dt read from the control array."""
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 0])
     if control[DL_DONE] != 0.0:
         return
     _apply_outflow_limiter_cell(
@@ -3381,6 +3463,7 @@ def device_loop_continuity_kernel(
     dt_history: wp.array(dtype=wp.float64),
     history_capacity: int,
     record_history: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Legacy device-loop continuity without checkpoint tracing.
 
@@ -3389,6 +3472,9 @@ def device_loop_continuity_kernel(
     float64 max result is order-exact, hence bit-identical).
     """
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 0])
     if control[DL_DONE] != 0.0:
         return
     dt = WP_FLOAT(control[DL_DT])
@@ -3435,6 +3521,7 @@ def device_loop_continuity_checkpoint_kernel(
     checkpoint_volume_out: wp.array(dtype=wp.float64),
     checkpoint_depth_out: wp.array3d(dtype=WP_FLOAT),
     checkpoint_count: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Device-loop continuity: update + check + accounting + clock advance.
 
@@ -3448,6 +3535,9 @@ def device_loop_continuity_checkpoint_kernel(
     update first, then ``simulation_time += dt``).
     """
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[i, 0])
+        dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 0])
     if control[DL_DONE] != 0.0:
         return
     dt = WP_FLOAT(control[DL_DT])
@@ -5454,9 +5544,12 @@ def accumulate_face_volume_qx_kernel(
     face_width: WP_FLOAT,
     dt: WP_FLOAT,
     track_absolute: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Accumulate accepted x-face transport for an opt-in diagnostic."""
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        face_width = WP_FLOAT(metrics[qx.shape[1] + j, 0])
     volume = wp.float64(qx[j, i]) * wp.float64(face_width) * wp.float64(dt)
     cumulative_net_volume[j, i] = cumulative_net_volume[j, i] + volume
     if track_absolute == 1:
@@ -5473,9 +5566,12 @@ def accumulate_face_volume_qy_kernel(
     face_width: WP_FLOAT,
     dt: WP_FLOAT,
     track_absolute: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Accumulate accepted y-face transport for an opt-in diagnostic."""
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        face_width = WP_FLOAT(metrics[i, 0])
     volume = wp.float64(qy[j, i]) * wp.float64(face_width) * wp.float64(dt)
     cumulative_net_volume[j, i] = cumulative_net_volume[j, i] + volume
     if track_absolute == 1:
@@ -5492,9 +5588,12 @@ def device_loop_accumulate_face_volume_qx_kernel(
     face_width: WP_FLOAT,
     control: wp.array(dtype=wp.float64),
     track_absolute: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Accumulate accepted x-face transport using the device-loop timestep."""
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        face_width = WP_FLOAT(metrics[qx.shape[1] + j, 0])
     if control[DL_DONE] != 0.0:
         return
     volume = wp.float64(qx[j, i]) * wp.float64(face_width) * wp.float64(control[DL_DT])
@@ -5513,9 +5612,12 @@ def device_loop_accumulate_face_volume_qy_kernel(
     face_width: WP_FLOAT,
     control: wp.array(dtype=wp.float64),
     track_absolute: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Accumulate accepted y-face transport using the device-loop timestep."""
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        face_width = WP_FLOAT(metrics[i, 0])
     if control[DL_DONE] != 0.0:
         return
     volume = wp.float64(qy[j, i]) * wp.float64(face_width) * wp.float64(control[DL_DT])
@@ -5535,6 +5637,7 @@ def reduce_hydraulic_diagnostic_state_kernel(
     peak_qx_rows: wp.array(dtype=wp.float64),
     peak_qy_rows: wp.array(dtype=wp.float64),
     output: wp.array(dtype=wp.float64),
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Reduce current activity/storage and copy the running diagnostic peak.
 
@@ -5543,6 +5646,8 @@ def reduce_hydraulic_diagnostic_state_kernel(
     hydraulic rasters to the host.
     """
     j, i = wp.tid()
+    if metrics.shape[0] != 0:
+        cell_area = metrics[i, 0] * metrics[water_depth.shape[1] + 1 + j, 0]
     if j < water_depth.shape[0] and i < water_depth.shape[1]:
         if active_mask[j, i] == 1:
             wp.atomic_add(output, 1, wp.float64(water_depth[j, i]) * cell_area)
@@ -5580,3 +5685,9 @@ def device_loop_graph_condition_kernel(
         and control[DL_ERROR] == wp.float64(0.0) and control[DL_TIME] < end_time
         and (progress_budget[0] <= wp.float64(0.0)
             or control[DL_COUNTER] < progress_budget[0]))
+
+@wp.kernel
+def weight_source_depth(depth: wp.array2d(dtype=wp.float64),
+                        metrics: wp.array2d(dtype=wp.float64), volume: wp.array2d(dtype=wp.float64)):
+    j, i = wp.tid()
+    volume[j, i] = depth[j, i] * metrics[i, 0] * metrics[depth.shape[1] + 1 + j, 0]

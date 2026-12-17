@@ -59,7 +59,7 @@ class StaticBlockExecution:
                 inputs=[s['faces_' + axis], solver.q, f['bed'], f['active'], f['types_' + axis],
                         f['stages_' + axis], f['flux_' + axis], f['pressure_' + axis], *common, index,
                         solver.gravity, solver.dry_depth, solver._stage_momentum_mode,
-                        solver.ctrl, solver._flux_mode], device=solver.device)
+                        solver.ctrl, solver._flux_mode, solver._metrics], device=solver.device)
         for axis, index, width in (('x', 0, solver.dy), ('y', 1, solver.dx)):
             wp.launch(kernels.collect_outflows, dim=s['faces_' + axis].size,
                 inputs=[s['faces_' + axis], f['flux_' + axis], s['owner'], s['outgoing'],
@@ -90,6 +90,8 @@ class StaticBlockFV1Solver(FullSWESolver):
     @classmethod
     def from_solver(cls, *, solver, block_size, protected, surface_tolerance,
                     momentum_tolerance, geometry_tolerance, source_tolerance, requested_roots=None):
+        if solver._metrics.size:
+            raise ValueError("Static block FV1 requires uniform spacing")
         if solver.bed_reconstruction != "constant":
             raise ValueError("Static block FV1 requires constant FV1 bed reconstruction")
         state = solver.capture_state()

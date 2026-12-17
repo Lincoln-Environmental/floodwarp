@@ -1,6 +1,7 @@
 """Source-aware CFL bounds for limited-linear FV1."""
 
 import warp as wp
+from floodwarp.grid_metrics import cell_size, increments
 
 from floodwarp.full_swe_kernels import fv1_minmod
 from floodwarp.fv2_kernels import warp_cfl_extremum
@@ -60,8 +61,7 @@ def source_depth_intervals(
 @wp.func
 def trace_depth_interval(
     k: int, depths: wp.array(dtype=wp.vec2d), bed: wp.array(dtype=wp.float64),
-    types: wp.array(dtype=wp.int32), nx: int, ny: int, axis: int, dry: wp.float64,
-):
+    types: wp.array(dtype=wp.int32), nx: int, ny: int, axis: int, dry: wp.float64, metrics: wp.array(dtype=wp.vec3d)):
     """Enclose both positivity-limited traces before the hydrostatic cut.
 
     :param k: Flattened centre-cell index.
@@ -85,26 +85,27 @@ def trace_depth_interval(
     right = k + stride
     wet_left = position > 0 and depths[left][1] > dry
     wet_right = position + 1 < length and depths[right][1] > dry
+    factors = increments(metrics, k, nx, axis)
     excursion = wp.float64(0.0)
     if wet_left and wet_right:
         dl = bed[k] - bed[left]
         dr = bed[right] - bed[k]
-        dz = fv1_minmod(dl, dr)
+        dz = fv1_minmod(dl * factors[0], dr * factors[1])
         # Minmod is monotone in each argument. Bound the surface increment
         # with the endpoint differences, preserving the original grouping.
-        lower = fv1_minmod((centre[0] - depths[left][1]) + dl,
-                           (depths[right][0] - high) + dr)
-        upper = fv1_minmod((high - depths[left][0]) + dl,
-                           (depths[right][1] - centre[0]) + dr)
+        lower = fv1_minmod(((centre[0] - depths[left][1]) + dl) * factors[0], ((depths[right][0] - high) + dr) * factors[1])
+        upper = fv1_minmod(((high - depths[left][0]) + dl) * factors[0], ((depths[right][1] - centre[0]) + dr) * factors[1])
         excursion = wp.max(wp.abs(lower - dz), wp.abs(upper - dz))
     elif wet_left and types[face + stride] == 2:
         dz = bed[k] - bed[left]
         excursion = wp.max(wp.abs(((centre[0] - depths[left][1]) + dz) - dz),
                            wp.abs(((high - depths[left][0]) + dz) - dz))
+        excursion *= factors[0]
     elif wet_right and types[face] == 2:
         dz = bed[right] - bed[k]
         excursion = wp.max(wp.abs(((depths[right][0] - high) + dz) - dz),
                            wp.abs(((depths[right][1] - centre[0]) + dz) - dz))
+        excursion *= factors[1]
     # A rejected slope falls back to the centre depth. A retained slope
     # stays above the existing dry threshold at the shallower trace.
     excursion *= wp.float64(0.5)
@@ -142,8 +143,7 @@ def fan_signal(
     active: wp.array(dtype=wp.int32), depths: wp.array(dtype=wp.vec2d),
     bed: wp.array(dtype=wp.float64), types: wp.array(dtype=wp.int32),
     stages: wp.array(dtype=wp.float64), nx: int, ny: int, dry: wp.float64,
-    gravity: wp.float64, momentum: wp.float64, momentum_mode: int,
-):
+    gravity: wp.float64, momentum: wp.float64, momentum_mode: int, metrics: wp.array(dtype=wp.vec3d)):
     """Bound the two incident HLL fans owned by this endpoint.
 
     :param velocity: Signed pre-source velocity in this axis.
@@ -171,7 +171,7 @@ def fan_signal(
             drop = wp.max(zero, bed_step)
             lower = depths[adjacent][0]
             if drop > zero and lower > dry + drop:
-                lower = trace_depth_interval(adjacent, depths, bed, types, nx, ny, axis, dry)[0]
+                lower = trace_depth_interval(adjacent, depths, bed, types, nx, ny, axis, dry, metrics)[0]
             # Do not certify a wet trace at a rounded threshold.
             wet_threshold = (dry + drop) * wp.float64(1.0000000000000018)
             if lower <= wet_threshold:
@@ -220,8 +220,7 @@ def reduce_trace_cfl(
     nx: int, ny: int,
     ctrl: wp.array(dtype=wp.float64),
     dx: wp.float64, dy: wp.float64, gravity: wp.float64,
-    dry: wp.float64, cfl: wp.float64, momentum_mode: int, fan_revision: int,
-):
+    dry: wp.float64, cfl: wp.float64, momentum_mode: int, fan_revision: int, metrics: wp.array(dtype=wp.vec3d)):
     """Reduce FP64 wave bounds for the FV1 CFL rule.
 
     :param depths: Post-source bounds calculated for the current trial.
@@ -246,17 +245,17 @@ def reduce_trace_cfl(
         # dilute velocity. Hydrostatic and terrain traces preserve it.
         u = qk[1] / qk[0]
         v = qk[2] / qk[0]
-    hx = trace_depth_interval(k, depths, bed, bx, nx, ny, 0, dry)[1]
-    hy = trace_depth_interval(k, depths, bed, by, nx, ny, 1, dry)[1]
+    hx = trace_depth_interval(k, depths, bed, bx, nx, ny, 0, dry, metrics)[1]
+    hy = trace_depth_interval(k, depths, bed, by, nx, ny, 1, dry, metrics)[1]
     cx = wp.sqrt(gravity * hx)
     cy = wp.sqrt(gravity * hy)
     ax = wp.abs(u) + cx
     ay = wp.abs(v) + cy
     if fan_revision == 2:
         ax = fan_signal(k, u, cx, 0, active, depths, bed, bx, sx, nx, ny, dry,
-                        gravity, qk[1], momentum_mode)
+                        gravity, qk[1], momentum_mode, metrics)
         ay = fan_signal(k, v, cy, 1, active, depths, bed, by, sy, nx, ny, dry,
-                        gravity, qk[2], momentum_mode)
+                        gravity, qk[2], momentum_mode, metrics)
     else:
         west = k + k / nx
         for offset in range(2):
@@ -266,7 +265,8 @@ def reduce_trace_cfl(
                 ax = wp.max(ax, stage_signal(sx[fx], bed[k], qk[1], wp.abs(u), gravity, dry, momentum_mode))
             if by[fy] == 3:
                 ay = wp.max(ay, stage_signal(sy[fy], bed[k], qk[2], wp.abs(v), gravity, dry, momentum_mode))
-    rate = ax / dx + ay / dy
+    size = cell_size(metrics, k, nx, dx, dy)
+    rate = ax / size[0] + ay / size[1]
     if rate > zero:
         bound = warp_cfl_extremum(cfl / rate, False)
         if bound >= zero:

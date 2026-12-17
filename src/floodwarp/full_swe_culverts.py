@@ -56,7 +56,7 @@ def exchange(q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
              maximum: wp.array(dtype=wp.float64), cells: wp.array2d(dtype=wp.int32),
              parameters: wp.array2d(dtype=wp.float64), previous: wp.array2d(dtype=wp.float64),
              records: wp.array2d(dtype=wp.float64), ctrl: wp.array(dtype=wp.float64),
-             area: wp.float64, dry: wp.float64, gravity: wp.float64):
+             areas: wp.array2d(dtype=wp.float64), dry: wp.float64, gravity: wp.float64):
     s = wp.tid()
     if ctrl[7] != wp.float64(0.0):
         return
@@ -75,22 +75,32 @@ def exchange(q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
     receiver = vb
     invert = parameters[s, 1]
     donor_bed = bed[a]
+    area = areas[s, 0]
+    other_area = areas[s, 1]
     if rate < wp.float64(0.0):
         donor = vb
         receiver = va
         invert = parameters[s, 2]
         donor_bed = bed[b]
+        area = areas[s, 1]
+        other_area = areas[s, 0]
     available = wp.min(donor[0], wp.max(wp.float64(0.0), donor_bed + donor[0] - invert))
-    # Equal-area, disjoint endpoints: do not reverse their head difference
+    # Disjoint endpoints: do not reverse their head difference
     # within one split step, even if a large barrel empties the donor quickly.
-    limit = wp.min(available * area, wp.abs(eta_a - eta_b) * area * wp.float64(0.5))
+    equalization = wp.abs(eta_a - eta_b) * area * wp.float64(0.5)
+    if area != other_area:
+        equalization = wp.abs(eta_a - eta_b) / (wp.float64(1.)/area + wp.float64(1.)/other_area)
+    limit = wp.min(available * area, equalization)
     volume = wp.min(request, limit)
     dh = wp.min(donor[0], volume / area)
     retained = wp.float64(0.0)
     if donor[0] > wp.float64(0.0):
         retained = wp.max(wp.float64(0.0), wp.float64(1.0) - dh / donor[0])
     donor = wp.vec3d(wp.max(wp.float64(0.0), donor[0] - dh), donor[1] * retained, donor[2] * retained)
-    receiver = wp.vec3d(receiver[0] + dh, receiver[1], receiver[2])
+    gain = dh
+    if area != other_area:
+        gain = dh * area / other_area
+    receiver = wp.vec3d(receiver[0] + gain, receiver[1], receiver[2])
     if donor[0] <= dry:
         donor = wp.vec3d(donor[0], wp.float64(0.0), wp.float64(0.0))
     if receiver[0] <= dry:
@@ -165,6 +175,9 @@ class FV1Culverts:
         records, cells, parameters = validate_culvert_definitions(
             structures=structures, ny=solver.ny, nx=solver.nx, active=solver._active
         )
+        ids = np.asarray(cells)
+        area = np.broadcast_to(solver.dx, solver.nx)[ids % solver.nx] * np.broadcast_to(solver.dy, solver.ny)[ids // solver.nx]
+        self.areas = wp.array(area, dtype=wp.float64, device=solver.device)
         self.definitions = records
         self.count = len(records)
         self.identity = hashlib.sha256(json.dumps(records, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -183,7 +196,7 @@ class FV1Culverts:
         wp.launch(kernel=exchange, dim=self.count,
             inputs=[solver.q, solver._fields['bed'], solver._fields['maximum'], self.cells,
                     self.parameters, self.previous, self.records, solver.ctrl,
-                    solver.dx*solver.dy, solver.dry_depth, solver.gravity], device=solver.device)
+                    self.areas, solver.dry_depth, solver.gravity], device=solver.device)
 
     def diagnostics(self):
         records = self.records.numpy()

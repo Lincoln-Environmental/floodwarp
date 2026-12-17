@@ -256,6 +256,7 @@ def _committed_constant_source_result(device: str, execution_path: str):
                 solver.infiltration_exclusion_mask,
                 solver.infiltration_cap_active,
                 solver.infiltration_cap_remaining_m,
+                solver._metrics,
             ],
             device=device,
         )

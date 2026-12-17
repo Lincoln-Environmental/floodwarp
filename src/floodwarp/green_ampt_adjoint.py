@@ -51,6 +51,7 @@ class _Step:
     dt: wp.float64
     dx: wp.float64
     dy: wp.float64
+    metrics: wp.array2d(dtype=wp.float64)
 
 
 @wp.func
@@ -155,16 +156,21 @@ def _product(s: _Step, v: _Inputs, d: _Inputs, e: _Outputs, reverse: int):
     drain = zero
     face = wp.vec4d(zero)
     if s.committed != 0:
+        dx = s.dx
+        dy = s.dy
+        if s.metrics.shape[0] != 0:
+            dx = s.metrics[i, 0]
+            dy = s.metrics[s.active.shape[1] + 1 + j, 0]
         west = v.committed_qx[j, i]
         east = v.committed_qx[j, i + 1]
         south = v.committed_qy[j, i]
         north = v.committed_qy[j + 1, i]
-        drain = s.dt * ((wp.max(zero, east) + wp.max(zero, -west)) / s.dx
-                        + (wp.max(zero, north) + wp.max(zero, -south)) / s.dy)
-        face = wp.vec4d(wp.where(west < zero, -s.dt / s.dx, zero),
-                        wp.where(east > zero, s.dt / s.dx, zero),
-                        wp.where(south < zero, -s.dt / s.dy, zero),
-                        wp.where(north > zero, s.dt / s.dy, zero))
+        drain = s.dt * ((wp.max(zero, east) + wp.max(zero, -west)) / dx
+                        + (wp.max(zero, north) + wp.max(zero, -south)) / dy)
+        face = wp.vec4d(wp.where(west < zero, -s.dt / dx, zero),
+                        wp.where(east > zero, s.dt / dx, zero),
+                        wp.where(south < zero, -s.dt / dy, zero),
+                        wp.where(north > zero, s.dt / dy, zero))
     state, source, soil = _uptake(s, v, j, i, drain)
     use_cap = wp.where(s.capped != 0 and s.excluded[j, i] == 0, one, zero)
     dr = wp.where(v.rainfall_rate[j, i] >= zero, one, zero)
@@ -268,7 +274,8 @@ class GreenAmptSourceLinearization:
         self.inputs = (*_STATE, *_SOURCE, *_SOIL)
         self.outputs = _OUTPUTS
         self.config = config = _Step()
-        config.dt, config.dx, config.dy = float(dt), solver.dx, solver.dy
+        config.dt, config.dx, config.dy = float(dt), solver._dx, solver._dy
+        config.metrics = solver._metrics
         config.capped = int(solver.infiltration_cap_active)
         config.committed = int(committed_qx is not None)
         config.active = wp.clone(solver.active_mask)

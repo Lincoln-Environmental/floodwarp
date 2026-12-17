@@ -41,7 +41,8 @@ def test_channel_wakes_for_rain_and_releases_after_dense_fallback(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_contact_pressure_and_film_transport_at_mask_and_run_edges(device):
+@pytest.mark.parametrize("graded", [False, True])
+def test_contact_pressure_and_film_transport_at_mask_and_run_edges(device, graded):
     ny, nx = 19, 117
     rng = np.random.default_rng(87)
     z = rng.uniform(-0.00002, 0.00002, (ny, nx))
@@ -55,6 +56,8 @@ def test_contact_pressure_and_film_transport_at_mask_and_run_edges(device):
     h[13, 39:42] = [1.e-4, np.nextafter(1.e-4, np.inf), 0.]
     args = dict(nx=nx, ny=ny, dx=2., dy=1.25, manning_n=0.04, bed_elevation=z,
                 active_mask=active, device=device, maximum_dt=0.125, cfl_policy="directional")
+    if graded:
+        args.update(dx=np.linspace(1.5, 2.5, nx), dy=np.linspace(1., 1.5, ny))
     dense = HancockSolver(**args, compact_step=False)
     hybrid = HancockSolver(**args, execution_mode="hybrid")
     for s in (dense, hybrid):

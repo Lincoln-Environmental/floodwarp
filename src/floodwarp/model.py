@@ -118,7 +118,7 @@ def create_model(*, terrain: Terrain, solver_method=DEFAULT_SOLVER_METHOD, manni
     if solver_method in ('fv2', 'fv1_muscl_euler', 'fv1_hancock'):
         solver.set_stage_series(axis='x', series=tx)
         solver.set_stage_series(axis='y', series=ty)
-    identity = dict(numerical=solver.numerical_configuration(), dx=terrain.dx, dy=terrain.dy,
+    identity = dict(numerical=solver.numerical_configuration(), dx=np.asarray(terrain.dx).tolist(), dy=np.asarray(terrain.dy).tolist(),
                     vertical_datum=terrain.metadata['vertical_datum'])
     fields = dict(bed=bed, roughness=roughness, active=terrain.active, bx=x, by=y, sx=sx, sy=sy, rain=rain, infil=infil)
     if hasattr(solver, '_native_bed'):
@@ -196,7 +196,9 @@ def advance(*, model, end_time, use_cuda_graph=None):
 def diagnostics(*, model):
     solver = model.solver
     ledger = solver.cumulative_accounting()
-    storage = float(np.sum(solver.get_water_depth()[model.terrain.active])*model.terrain.dx*model.terrain.dy)
+    from floodwarp.refinement import cell_area
+    area = cell_area(model.terrain.dx, model.terrain.dy, model.terrain.active.shape)
+    storage = float(np.sum((solver.get_water_depth() * area)[model.terrain.active]))
     residual = (solver.initial_volume + ledger['rain'] + ledger.get('other_sources', 0.) +
         ledger.get('additional_sources', 0.) + ledger['boundary_inflow'] -
         ledger['infiltration'] - ledger.get('evaporation', 0.) - ledger['boundary_outflow'] - storage)

@@ -4,6 +4,7 @@
 from dataclasses import dataclass
 
 import warp as wp
+from floodwarp.grid_metrics import face_span
 
 from floodwarp.transport_receipts import (
     AcceptedHydraulicStage, AcceptedHydraulicStep, AcceptedSourceStage,
@@ -20,11 +21,12 @@ def _depth(state: wp.array(dtype=wp.vec3d), depth: wp.array(dtype=wp.float64)):
 
 
 @wp.kernel
-def _volume(flux: wp.array(dtype=wp.vec3d), weight: wp.float64,
+def _volume(flux: wp.array(dtype=wp.vec3d), weight: wp.float64, width: wp.float64,
+        nx: int, axis: int, metrics: wp.array(dtype=wp.vec3d),
         result: wp.array(dtype=wp.float64), net: wp.array(dtype=wp.float64),
         absolute: wp.array(dtype=wp.float64)):
     face = wp.tid()
-    value = weight * flux[face][0]
+    value = weight * face_span(metrics, face, nx, axis, width) * flux[face][0]
     result[face] = value
     net[face] = net[face] + value
     absolute[face] = absolute[face] + wp.abs(value)
@@ -180,9 +182,9 @@ def accepted_device_step(solver, *, start_time, duration, entry_q):
     stages = []
     for index, stage in enumerate(fluxes):
         volumes = []
-        for axis, width in enumerate((solver.dy, solver.dx)):
+        for axis, width in enumerate((solver._dy, solver._dx)):
             values = wp.empty(sizes[axis], dtype=wp.float64, device=device)
-            wp.launch(_volume, dim=sizes[axis], inputs=[stage[axis], weights[index] * duration * width,
+            wp.launch(_volume, dim=sizes[axis], inputs=[stage[axis], weights[index] * duration, width, solver.nx, axis, solver._metrics,
                 values, net[axis], gross[axis]], device=device)
             volumes.append(values)
         stages.append(DeviceHydraulicStage(index, start_time + fractions[index] * duration,

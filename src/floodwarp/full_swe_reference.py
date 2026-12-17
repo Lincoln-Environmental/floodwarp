@@ -252,6 +252,7 @@ def stable_timestep(*, state, active, dx, dy, gravity, dry_depth, cfl, maximum_d
     h = state[..., 0]
     velocity = np.divide(state[..., 1:], h[..., None], out=np.zeros_like(state[..., 1:]), where=h[..., None] > dry_depth)
     wave = np.sqrt(gravity * (h + maximum_dt * rain_rate))
+    dy = np.asarray(dy).reshape(-1, 1)
     rate = (np.abs(velocity[..., 0]) + wave) / dx + (np.abs(velocity[..., 1]) + wave) / dy
     maximum_rate = np.max(np.where(active, rate, 0.))
     return min(maximum_dt, cfl / maximum_rate) if maximum_rate > 0 else maximum_dt
@@ -266,6 +267,7 @@ def numpy_step(*, state, bed, active, manning, dx, dy, gravity, dry_depth, dt,
     semi-implicit vector Manning drag follows the conservative hydraulic step.
     Returns state and explicitly integrated source/boundary volumes.
     """
+    dx, dy = np.asarray(dx), np.asarray(dy).reshape(-1, 1)
     q = state.copy()
     rain = np.where(active, rain_rate * dt, 0.)
     available = q[..., 0] + rain
@@ -282,7 +284,7 @@ def numpy_step(*, state, bed, active, manning, dx, dy, gravity, dry_depth, dt,
     tx, ty = np.pad(theta, ((0, 0), (1, 1)), constant_values=1.), np.pad(theta, ((1, 1), (0, 0)), constant_values=1.)
     fx *= np.where(fx[..., 0] >= 0, tx[:, :-1], tx[:, 1:])[..., None]
     fy *= np.where(fy[..., 0] >= 0, ty[:-1], ty[1:])[..., None]
-    q -= dt / dx * (fx[:, 1:] - fx[:, :-1]) + dt / dy * (fy[1:] - fy[:-1])
+    q -= (dt / dx)[..., None] * (fx[:, 1:] - fx[:, :-1]) + (dt / dy)[..., None] * (fy[1:] - fy[:-1])
     q[..., 1] += dt / dx * (pxl[:, 1:] - pxr[:, :-1])
     q[..., 2] += dt / dy * (pyl[1:] - pyr[:-1])
     q[..., 0] = np.maximum(q[..., 0], 0.)
@@ -294,6 +296,6 @@ def numpy_step(*, state, bed, active, manning, dx, dy, gravity, dry_depth, dt,
     ax, ay = np.pad(active, ((0, 0), (1, 1))), np.pad(active, ((1, 1), (0, 0)))
     bx = fx[..., 0] * (ax[:, :-1].astype(int) - ax[:, 1:].astype(int)) * dy * dt
     by = fy[..., 0] * (ay[:-1].astype(int) - ay[1:].astype(int)) * dx * dt
-    return q, dict(rain=float(rain.sum() * dx * dy), infiltration=float(infil.sum() * dx * dy),
+    return q, dict(rain=float(np.sum(rain * dx * dy)), infiltration=float(np.sum(infil * dx * dy)),
                    boundary_outflow=float(np.maximum(bx, 0.).sum() + np.maximum(by, 0.).sum()),
                    boundary_inflow=float(-np.minimum(bx, 0.).sum() - np.minimum(by, 0.).sum()))

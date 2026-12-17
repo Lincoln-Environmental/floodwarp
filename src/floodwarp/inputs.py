@@ -3,14 +3,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from floodwarp.refinement import spacing
 
 
 @dataclass(frozen=True)
 class Terrain:
     elevation: np.ndarray
     active: np.ndarray
-    dx: float
-    dy: float
+    dx: float | np.ndarray
+    dy: float | np.ndarray
     metadata: dict
 
 
@@ -21,8 +22,8 @@ def terrain_from_array(*, elevation, dx, dy, row_order, vertical_datum,
         raise ValueError("Terrain must be a nonempty 2D array")
     if units != "m" or not vertical_datum:
         raise ValueError("Supply metre elevations and an explicit vertical datum (or 'local')")
-    if not np.isfinite([dx, dy]).all() or min(dx, dy) <= 0:
-        raise ValueError("dx and dy must be finite positive metres")
+    dx = spacing(dx, bed.shape[1], "dx")
+    dy = spacing(dy, bed.shape[0], "dy")
     if row_order not in ("south_to_north", "north_to_south"):
         raise ValueError("Explicit row_order must be south_to_north or north_to_south")
     valid = np.isfinite(bed)
@@ -35,8 +36,10 @@ def terrain_from_array(*, elevation, dx, dy, row_order, vertical_datum,
     if np.any(mask & ~valid) or not mask.any():
         raise ValueError("Active domain must be nonempty and exclude all nodata elevations")
     if row_order == "north_to_south":
+        if np.ndim(dy):
+            dy = dy[::-1]
         bed, mask = bed[::-1].copy(), mask[::-1].copy()
-    return Terrain(elevation=bed, active=mask, dx=float(dx), dy=float(dy),
+    return Terrain(elevation=bed, active=mask, dx=dx, dy=dy,
         metadata=dict(crs=crs, vertical_datum=vertical_datum, units=units,
                       nodata=nodata, source_row_order=row_order, row_order="south_to_north"))
 

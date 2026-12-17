@@ -10,3 +10,7 @@ from floodwarp.experimental import ExperimentalSGSWarning
 
 __version__ = "0.2.0.dev0"
 __all__ = ["LocalInertialSolver", "FullSWESolver", "create_overland_solver", "ExperimentalSGSWarning"]
+
+from .refinement import GridBuilder, RectilinearGrid
+
+__all__ += ["GridBuilder", "RectilinearGrid"]

@@ -388,7 +388,7 @@ class _Step:
         indices = self.solver._work_indices[layout]
         threads = indices.size or count
         if kernel is muscl.faces and self.solver._dynamic:
-            threads = (args[-1].size - 1) * muscl.TILE_FACES
+            threads = (args[-2].size - 1) * muscl.TILE_FACES
         if getattr(kernel, "ranged", False) and self.device.is_cpu:
             threads = (threads + hancock_tiles.CPU_BATCH - 1) // hancock_tiles.CPU_BATCH
         self.add(kernel, threads, [*args, indices], save)
@@ -404,16 +404,16 @@ class _Step:
             flux = f["flux_" + name]
             self.add(fv1.faces, flux.size, [q, f["bed"], a, f["types_" + name], f["stages_" + name],
                                            flux, f["pressure_" + name], s.nx, s.ny, axis, s.gravity,
-                                           s.dry_depth, s._stage_momentum_mode, ctrl, s._flux_mode, s._linear_bed])
+                                           s.dry_depth, s._stage_momentum_mode, ctrl, s._flux_mode, s._linear_bed, s._metrics])
         fx, fy, theta = f["flux_x"], f["flux_y"], f["theta"]
-        self.add(fv1.draining, q.size, [q, fx, fy, theta, ctrl, s.nx, s.dx, s.dy])
-        for axis, name, width in ((0, "x", s.dy), (1, "y", s.dx)):
+        self.add(fv1.grid_draining, q.size, [q, fx, fy, theta, ctrl, s.nx, s._dx, s._dy, s._metrics])
+        for axis, name, width in ((0, "x", s._dy), (1, "y", s._dx)):
             flux = f["flux_" + name]
             self.add(fv1.limit_faces, flux.size, [flux, theta, a, f["volume_" + name],
-                                                ctrl, s.nx, s.ny, axis, width], [flux])
+                                                ctrl, s.nx, s.ny, axis, width, s._metrics], [flux])
         self.add(fv1.update, q.size, [q, fx, fy, f["pressure_x"], f["pressure_y"], a,
                                      f["manning"], f["maximum"], f["inflow"], f["outflow"],
-                                     ctrl, s.nx, s.ny, s.dx, s.dy, s.gravity, s.dry_depth, s._linear_bed], [q])
+                                     ctrl, s.nx, s.ny, s._dx, s._dy, s.gravity, s.dry_depth, s._linear_bed, s._metrics], [q])
 
     def higher_order(self):
         s, f, ctrl = self.solver, self.f, self.ctrl
@@ -455,16 +455,16 @@ class _Step:
             if midpoint:
                 trace, face_inv = self.array(q), self.array(inv)
                 args = [stage_in, trace, inv, face_inv, *slopes, a, wp.zeros_like(s._predictor_fallback),
-                        ctrl, s.dx, s.dy, s.gravity, s.dry_depth, s.cfl]
+                        ctrl, s._dx, s._dy, s.gravity, s.dry_depth, s.cfl]
                 if compact and s.limiter == "adaptive" and free and not s._mixed_predictor:
-                    self.grid(hancock.adaptive_predict, n, [*args, flags, f["bed"], s.nx, s.ny, *types])
+                    self.grid(hancock.adaptive_predict, n, [*args, flags, f["bed"], s.nx, s.ny, *types, s._metrics])
                 else:
                     self.grid(hancock.slopes_predict, n, [*args, s._mixed_predictor, flags, f["bed"],
-                                                          s.nx, s.ny, s._limiter_code, *types, free])
+                                                          s.nx, s.ny, s._limiter_code, *types, free, s._metrics])
             else:
                 trace, face_inv = stage_in, inv
                 self.grid(muscl.slopes, n, [stage_in, inv, flags, f["bed"], a, *slopes,
-                                            s.nx, s.ny, s.dry_depth, s._limiter_code, *types, free, s._mixed_predictor])
+                                            s.nx, s.ny, s.dry_depth, s._limiter_code, *types, free, s._mixed_predictor, s._metrics])
             fluxes.append([self.array(v) for v in s._flux[stage]])
             pressure = [self.array(f["pressure_" + name]) for name in ("x", "y")] if stage else [
                 f["pressure_x"], f["pressure_y"]]
@@ -474,7 +474,7 @@ class _Step:
                 face_tiles = [wp.empty_like(v) for v in s._face_tiles]
                 self.dynamic_work.extend(face_tiles)
                 self.add(muscl.reset_tiles, 1, face_tiles)
-            for axis, name, width in ((0, "x", s.dx), (1, "y", s.dy)):
+            for axis, name, width in ((0, "x", s._dx), (1, "y", s._dy)):
                 sample = self.array(s._samples[axis])
                 if s._stage_identity[name] is not None:
                     times, levels = s._stage_series[name]
@@ -494,28 +494,28 @@ class _Step:
                 self.grid(muscl.faces, raw.size, [trace, face_inv, f["bed"], a, slopes[axis],
                           types[axis], f["stages_" + name], sample, ctrl, raw, pressure[axis],
                           s.nx, s.ny, axis, width, s.gravity, s.dry_depth, s.cfl, s._stage_momentum_mode,
-                          s._flux_mode, int(compact or s._omit_dry), s._mixed_flux, face_tiles[axis]], axis + 1)
+                          s._flux_mode, int(compact or s._omit_dry), s._mixed_flux, face_tiles[axis], s._metrics], axis + 1)
             if self.tiles is not None:
                 self.reset_on_seek.extend([start, inv, flags, trace, face_inv, *slopes, *fluxes[stage],
                                            *pressure, f["flux_x"], f["flux_y"]])
             theta = self.array(f["theta"]) if stage else f["theta"]
             self.grid(muscl.donor_budget, n, [stage_in, theta, *fluxes[stage], ctrl, s.nx,
-                                             s.dx, s.dy, a, donors, empty])
+                                             s._dx, s._dy, a, donors, empty, s._metrics])
             for axis, raw in enumerate(fluxes[stage]):
                 self.grid(muscl.limit_faces, raw.size, [raw, theta, a, s.nx, s.ny, axis], axis + 1, [raw])
             next_inv, next_flags = self.array(inv), wp.zeros_like(flags)
             self.grid(muscl.euler, n, [stage_in, trace, stage_out, next_inv, next_flags, stage, a, *slopes,
-                                      *fluxes[stage], *pressure, ctrl, s.nx, s.dx, s.dy, s.gravity, s.dry_depth, scale])
+                                      *fluxes[stage], *pressure, ctrl, s.nx, s._dx, s._dy, s.gravity, s.dry_depth, scale, s._metrics])
             stage_in = stage_out
         if compact:
             self.grid(muscl.end_sources, n, [q, end, *fields, f["rain_sum"], f["maximum"], *params, carry], save=[q, soil])
         else:
             self.grid(muscl.split_sources, n, [*sources, 1 if rk else 2], save=[q, soil])
-        for axis, name, width in ((0, "x", s.dy), (1, "y", s.dx)):
+        for axis, name, width in ((0, "x", s._dy), (1, "y", s._dx)):
             flux = f["flux_" + name]
             self.grid(muscl.accept_faces, flux.size, [fluxes[0][axis], fluxes[-1][axis], flux,
                       f["volume_" + name], a, f["inflow"], f["outflow"], ctrl, s.nx, s.ny,
-                      axis, width, int(compact)], axis + 1)
+                      axis, width, int(compact), s._metrics], axis + 1)
 
 
     def culverts(self):
@@ -541,7 +541,7 @@ class _Step:
         ledger = self.array(links.records)
         q = self.f["q"]
         self.add(exchange, links.count, [q, self.f["bed"], self.f["maximum"], links.cells,
-                    self.openings, previous, ledger, self.ctrl, solver.dx*solver.dy,
+                    self.openings, previous, ledger, self.ctrl, links.areas,
                     solver.dry_depth, solver.gravity], [q])
         volume = wp.zeros(links.count, dtype=wp.float64, device=self.device, requires_grad=True)
         self.scratch.append(volume)

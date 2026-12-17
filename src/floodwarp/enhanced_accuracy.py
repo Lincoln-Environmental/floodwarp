@@ -498,7 +498,7 @@ def substep(*, solver, control, options, part):
             kernel = device_loop_accumulate_face_volume_qx_kernel if axis=='x' else device_loop_accumulate_face_volume_qy_kernel
             wp.launch(kernel=kernel,dim=dim,inputs=[getattr(solver,'q'+axis),getattr(solver,'cumulative_net_q'+axis+'_volume_m3'),
                 getattr(solver,'cumulative_abs_q'+axis+'_volume_m3') if solver.track_absolute_face_volumes else solver._diagnostic_absolute_placeholder,
-                getattr(solver,'_diagnostic_peak_q'+axis+'_rows'),width,trial,int(solver.track_absolute_face_volumes)],device=solver.device)
+                getattr(solver,'_diagnostic_peak_q'+axis+'_rows'),width,trial,int(solver.track_absolute_face_volumes),solver._metrics],device=solver.device)
     solver._component_coefficients(control=trial,use_stage_qx=options['use_stage_qx'],use_stage_qy=options['use_stage_qy'])
     wp.launch(kernel=wave,dim=solver._component_count,inputs=[trial,solver._ec_status,
         solver._ec_adjacency_offsets,solver._ec_adjacency,solver._ec_d,solver._ec_area,

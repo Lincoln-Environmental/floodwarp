@@ -15,13 +15,14 @@ def _budget_reverse(
     q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
     cells: wp.array(dtype=int), offsets: wp.array(dtype=int), incident: wp.array(dtype=int),
     sill: wp.array(dtype=wp.float64), request: wp.array(dtype=wp.float64),
-    head_room: wp.array(dtype=wp.float64), scale: wp.array(dtype=wp.vec2d), area: wp.float64,
+    head_room: wp.array(dtype=wp.float64), scale: wp.array(dtype=wp.vec2d), areas: wp.array(dtype=wp.float64),
     q_bar: wp.array(dtype=wp.vec3d), sill_bar: wp.array(dtype=wp.float64),
     request_bar: wp.array(dtype=wp.float64), room_bar: wp.array(dtype=wp.float64),
     scale_bar: wp.array(dtype=wp.vec2d),
 ):
     slot = wp.tid()
     cell = cells[slot]
+    area = areas[slot]
     depth = q[cell][0]
     start, end = offsets[slot], offsets[slot+1]
     margin = wp.float64(1.)-wp.float64(2.e-15)
@@ -94,13 +95,14 @@ def _update_reverse(
     q: wp.array(dtype=wp.vec3d), cells: wp.array(dtype=int), offsets: wp.array(dtype=int),
     incident: wp.array(dtype=int), actual: wp.array(dtype=wp.float64),
     maximum: wp.array(dtype=wp.float64), old: wp.array(dtype=wp.float64),
-    ctrl: wp.array(dtype=wp.float64), area: wp.float64, dry: wp.float64,
+    ctrl: wp.array(dtype=wp.float64), areas: wp.array(dtype=wp.float64), dry: wp.float64,
     q_bar: wp.array(dtype=wp.vec3d), actual_bar: wp.array(dtype=wp.float64),
 ):
     if ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.):
         return
     slot = wp.tid()
     cell = cells[slot]
+    area = areas[slot]
     start, end = offsets[slot], offsets[slot+1]
     state, seed = q[cell], q_bar[cell]
     incoming = wp.float64(0.)

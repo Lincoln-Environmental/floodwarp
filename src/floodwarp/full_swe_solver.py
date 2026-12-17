@@ -14,6 +14,8 @@ from time import perf_counter
 
 import numpy as np
 import warp as wp
+from floodwarp.grid_metrics import upload
+from floodwarp.refinement import spacing, cell_area
 
 from floodwarp import full_swe_kernels as kernels
 from floodwarp._transport_api import NativeTransportAPI
@@ -107,17 +109,20 @@ class FullSWESolver(NativeTransportAPI):
             bed_reconstruction=bed_reconstruction, cfl_depth_bound=cfl_depth_bound,
             cfl_trace_revision=cfl_trace_revision,
         )
-        if not np.isfinite([nx, ny, dx, dy, gravity, dry_depth, cfl, maximum_dt, minimum_dt]).all():
+        if not np.isfinite([nx, ny, gravity, dry_depth, cfl, maximum_dt, minimum_dt]).all():
             raise ValueError("Finite numerical parameters required")
-        if nx < 1 or ny < 1 or min(dx, dy, gravity, maximum_dt) <= 0:
+        if nx < 1 or ny < 1 or min(gravity, maximum_dt) <= 0:
             raise ValueError("Positive grid dimensions, spacing, gravity and timestep required")
         if not 0 < cfl <= .45 or dry_depth <= 0 or not 0 <= minimum_dt <= maximum_dt:
             raise ValueError("Require 0 < CFL <= 0.45, positive dry threshold and nonnegative minimum_dt")
         self.ny, self.nx = int(ny), int(nx)
-        self.dx, self.dy = float(dx), float(dy)
+        self.dx = spacing(dx, self.nx, "dx")
+        self.dy = spacing(dy, self.ny, "dy")
+        self._dx, self._dy = float(np.min(self.dx)), float(np.min(self.dy))
         self.gravity, self.dry_depth = float(gravity), float(dry_depth)
         self.cfl, self.maximum_dt, self.minimum_dt = float(cfl), float(maximum_dt), float(minimum_dt)
         self.device = wp.get_device(device)
+        self._metrics = upload(self.dx, self.dy, self.nx, self.ny, self.device)
         self.time = 0.
         self.initial_volume = 0.
         self.steps = 0
@@ -190,7 +195,12 @@ class FullSWESolver(NativeTransportAPI):
         q[q[:, 0] <= self.dry_depth, 1:] = 0.
         self.q.assign(q)
         self._assign(name="maximum", values=q[:, 0])
-        self.initial_volume = float(q[:, 0].sum() * self.dx * self.dy)
+        self.initial_volume = self._integrate(q[:, 0])
+
+    def _integrate(self, depth):
+        if not self._metrics.size:
+            return float(depth.sum() * self.dx * self.dy)
+        return float(np.sum(depth.reshape(self._shape) * cell_area(self.dx, self.dy, self._shape)))
 
     def set_momentum(self, *, hu, hv):
         if self.steps:
@@ -308,7 +318,7 @@ class FullSWESolver(NativeTransportAPI):
             # stage faces, where the later source safeguard does not run.
             linear_bed = self._linear_bed if self._source_depths is None else 0
             wp.launch(kernels.cfl_reduce, dim=self.q.size,
-                inputs=[self.q, f["active"], f["rain"], f["multiplier"], f["bed"], f["types_x"], f["types_y"], f["stages_x"], f["stages_y"], self.nx, self.ctrl, self.dx, self.dy, self.gravity, self.dry_depth, self.cfl,self._stage_momentum_mode,linear_bed], device=self.device)
+                inputs=[self.q, f["active"], f["rain"], f["multiplier"], f["bed"], f["types_x"], f["types_y"], f["stages_x"], f["stages_y"], self.nx, self.ctrl, self._dx, self._dy, self.gravity, self.dry_depth, self.cfl,self._stage_momentum_mode,linear_bed, self._metrics], device=self.device)
         if self._source_depths is not None:
             from floodwarp import fv1_cfl
 
@@ -319,19 +329,19 @@ class FullSWESolver(NativeTransportAPI):
             wp.launch(kernel=fv1_cfl.reduce_trace_cfl, dim=self.q.size,
                 inputs=[self.q, f["active"], self._source_depths, f["bed"], f["types_x"],
                         f["types_y"], f["stages_x"], f["stages_y"], self.nx, self.ny, self.ctrl,
-                        self.dx, self.dy, self.gravity, self.dry_depth, self.cfl, self._stage_momentum_mode,
-                        self.cfl_trace_revision],
+                        self._dx, self._dy, self.gravity, self.dry_depth, self.cfl, self._stage_momentum_mode,
+                        self.cfl_trace_revision, self._metrics],
                 device=self.device)
         if self._flux_mode >= 2:
             wp.launch(kernels.star_cfl_reduce,dim=self.nx*self.ny,
                 inputs=[self.q,f['active'],f['bed'],f['rain'],f['multiplier'],f['infil'],f['f0'],f['fd'],
                     f['conductivity'],f['soil'],f['types_x'],f['types_y'],f['stages_x'],f['stages_y'],self.nx,self.ny,
-                    self.ctrl,self.dx,self.dy,self.gravity,self.dry_depth,self.cfl,self._stage_momentum_mode],device=self.device)
+                    self.ctrl,self._dx,self._dy,self.gravity,self.dry_depth,self.cfl,self._stage_momentum_mode, self._metrics],device=self.device)
         if self._stage_momentum_mode == 2:
             wp.launch(kernels.characteristic_source_bound, dim=self.nx*self.ny,
                 inputs=[self.q, f['active'], f['rain'], f['multiplier'], f['infil'], f['f0'],
                     f['types_x'], f['types_y'], f['stages_x'], f['stages_y'], f['bed'], self.nx,
-                    self.ctrl, self.dx, self.dy, self.gravity, self.dry_depth, self.cfl], device=self.device)
+                    self.ctrl, self._dx, self._dy, self.gravity, self.dry_depth, self.cfl, self._metrics], device=self.device)
             wp.launch(kernels.validate_characteristic, dim=self.nx*self.ny,
                 inputs=[self.q, f['active'], f['rain'], f['multiplier'], f['infil'], f['f0'], f['fd'],
                     f['conductivity'], f['soil'], f['bed'], f['types_x'], f['types_y'], f['stages_x'],
@@ -371,14 +381,14 @@ class FullSWESolver(NativeTransportAPI):
         common = [self.nx, self.ny]
         for axis, index in (("x", 0), ("y", 1)):
             wp.launch(kernels.faces, dim=f["flux_" + axis].size,
-                inputs=[self.q, f["bed"], f["active"], f["types_" + axis], f["stages_" + axis], f["flux_" + axis], f["pressure_" + axis], *common, index, self.gravity, self.dry_depth,self._stage_momentum_mode,self.ctrl,self._flux_mode,self._linear_bed], device=self.device)
-        wp.launch(kernels.draining, dim=self.nx * self.ny,
-            inputs=[self.q, f["flux_x"], f["flux_y"], f["theta"], self.ctrl, self.nx, self.dx, self.dy], device=self.device)
-        for axis, index, width in (("x", 0, self.dy), ("y", 1, self.dx)):
+                inputs=[self.q, f["bed"], f["active"], f["types_" + axis], f["stages_" + axis], f["flux_" + axis], f["pressure_" + axis], *common, index, self.gravity, self.dry_depth,self._stage_momentum_mode,self.ctrl,self._flux_mode,self._linear_bed, self._metrics], device=self.device)
+        wp.launch(kernels.grid_draining, dim=self.nx * self.ny,
+            inputs=[self.q, f["flux_x"], f["flux_y"], f["theta"], self.ctrl, self.nx, self._dx, self._dy, self._metrics], device=self.device)
+        for axis, index, width in (("x", 0, self._dy), ("y", 1, self._dx)):
             wp.launch(kernels.limit_faces, dim=f["flux_" + axis].size,
-                inputs=[f["flux_" + axis], f["theta"], f["active"], f["volume_" + axis], self.ctrl, *common, index, width], device=self.device)
+                inputs=[f["flux_" + axis], f["theta"], f["active"], f["volume_" + axis], self.ctrl, *common, index, width, self._metrics], device=self.device)
         wp.launch(kernels.update, dim=self.nx * self.ny,
-            inputs=[self.q, f["flux_x"], f["flux_y"], f["pressure_x"], f["pressure_y"], f["active"], f["manning"], f["maximum"], f["inflow"], f["outflow"], self.ctrl, *common, self.dx, self.dy, self.gravity, self.dry_depth,self._linear_bed], device=self.device)
+            inputs=[self.q, f["flux_x"], f["flux_y"], f["pressure_x"], f["pressure_y"], f["active"], f["manning"], f["maximum"], f["inflow"], f["outflow"], self.ctrl, *common, self._dx, self._dy, self.gravity, self.dry_depth,self._linear_bed, self._metrics], device=self.device)
 
     def _enqueue_step(self):
         if self._culverts is not None:
@@ -578,7 +588,7 @@ class FullSWESolver(NativeTransportAPI):
         stages = (AcceptedHydraulicStage(
             index=0, evaluation_time=start_time, quadrature_weight=1.0,
             water_depth_start=source_depth, water_depth_end=after,
-            qx_volume=duration * self.dy * self.get_qx(),
+            qx_volume=duration * np.asarray(self.dy).reshape(-1, 1) * self.get_qx(),
             qy_volume=duration * self.dx * self.get_qy()),)
         sources = (AcceptedSourceStage("before_fluxes", duration, amounts[..., 0], amounts[..., 1]),)
         return stages, sources
@@ -743,13 +753,14 @@ class FullSWESolver(NativeTransportAPI):
         return dict(edges_s=edges, counts=self._fields["dt_histogram"].numpy().tolist())
 
     def cumulative_accounting(self):
-        area = self.dx * self.dy
-        result = {key: float(self._fields[name].numpy().sum() * factor) for key, name, factor in
-            (("rain", "rain_sum", area), ("infiltration", "soil", area), ("boundary_inflow", "inflow", 1.), ("boundary_outflow", "outflow", 1.))}
-        result["storage"] = float(self.get_water_depth().sum() * area)
+        result = dict(rain=self._integrate(self._fields["rain_sum"].numpy()),
+                      infiltration=self._integrate(self._fields["soil"].numpy()),
+                      boundary_inflow=float(self._fields["inflow"].numpy().sum()),
+                      boundary_outflow=float(self._fields["outflow"].numpy().sum()),
+                      storage=self._integrate(self.get_water_depth()))
         result["residual"] = self.initial_volume + result["rain"] + result["boundary_inflow"] - result["infiltration"] - result["boundary_outflow"] - result["storage"]
         if self.surface_evaporation:
-            result["evaporation"] = float(self.cumulative_evaporation_m().sum()*area)
+            result["evaporation"] = self._integrate(self.cumulative_evaporation_m())
             result["residual"] -= result["evaporation"]
         return result
 
@@ -758,7 +769,7 @@ class FullSWESolver(NativeTransportAPI):
                     qy=self._fields["volume_y"].numpy().reshape(self.ny + 1, self.nx).copy())
 
     def _configuration(self):
-        configuration = dict(nx=self.nx, ny=self.ny, dx=self.dx, dy=self.dy, gravity=self.gravity,
+        configuration = dict(nx=self.nx, ny=self.ny, dx=np.asarray(self.dx).tolist(), dy=np.asarray(self.dy).tolist(), gravity=self.gravity,
                     dry_depth=self.dry_depth, cfl=self.cfl, maximum_dt=self.maximum_dt, minimum_dt=self.minimum_dt,
                     stage_boundary_momentum=self.stage_boundary_momentum,flux_scheme=self.flux_scheme,
                     thin_film_flux_revision=THIN_FILM_FLUX_REVISION)

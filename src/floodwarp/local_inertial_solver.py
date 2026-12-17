@@ -1,3 +1,5 @@
+from floodwarp.refinement import spacing
+from floodwarp.local_inertial_kernels import weight_source_depth
 from floodwarp.experimental import warn_experimental_sgs
 import warp as wp
 import numpy as np
@@ -237,8 +239,10 @@ class LocalInertialSolver:
             raise ValueError("local-inertial surface_reconstruction must be level_pool")
         if ny <= 0 or nx <= 0:
             raise ValueError("ny and nx must be positive")
-        if dx <= 0 or dy <= 0:
-            raise ValueError("dx and dy must be positive")
+        dx, dy = spacing(dx, nx, "dx"), spacing(dy, ny, "dy")
+        graded = np.ndim(dx) or np.ndim(dy)
+        if graded and (hydraulic_geometry_mode != "coarse" or structures):
+            raise ValueError("Rectilinear LI requires coarse geometry without structures")
         if bed_elevation.shape != (ny, nx):
             raise ValueError("bed_elevation shape must be (ny, nx)")
         if manning_n.shape != (ny, nx):
@@ -257,10 +261,24 @@ class LocalInertialSolver:
 
         self.ny = ny
         self.nx = nx
-        self.dx = WP_FLOAT(dx)
+        self.dx = dx if np.ndim(dx) else WP_FLOAT(dx)
+        self._dx = WP_FLOAT(np.min(dx))
+        self._dy = WP_FLOAT(np.min(dy))
+        self._acc_width = WP_FLOAT(min(np.min(dx), np.min(dy))) if graded else self._dx
         self.structures = tuple(dict(record) for record in structures)
-        self.dy = WP_FLOAT(dy)
+        self.dy = dy if np.ndim(dy) else WP_FLOAT(dy)
         self.device = wp.get_device(device)
+        # Per axis, store cell width, momentum centre distance and the
+        # limiting adjacent CFL width. Exterior faces use a mirrored ghost.
+        table = np.empty((0, 3))
+        if graded:
+            axes = []
+            for value, count in ((dx, nx), (dy, ny)):
+                w = np.broadcast_to(value, count)
+                left, right = np.r_[w[0], w], np.r_[w, w[-1]]
+                axes.append(np.column_stack((right, .5*(left+right), np.minimum(left, right))))
+            table = np.vstack(axes)
+        self._metrics = wp.array(table, dtype=wp.float64, device=self.device)
         self._init_structures(self.structures, active_mask=active_mask, bed_elevation=bed_elevation)
 
         # Omission changes ordinary explicit LI, including ordinary subclasses.
@@ -654,6 +672,9 @@ class LocalInertialSolver:
         # where ~3*N global float64 atomics dominate apply_sources). Each call to
         # wp.utils.array_sum writes one tree-sum here; accumulate_mass_kernel folds
         # them (scaled by cell area) into cumulative_totals.
+        self._source_volume = (wp.empty((ny, nx), dtype=wp.float64, device=self.device)
+                               if graded and self.use_reduced_mass_accounting else None)
+        self._sum_factor = wp.float64(1.0 if graded else float(self._dx)*float(self._dy))
         self._mass_rain_sum = wp.zeros(1, dtype=wp.float64, device=self.device)
         self._mass_infil_sum = wp.zeros(1, dtype=wp.float64, device=self.device)
         self._mass_other_sum = wp.zeros(1, dtype=wp.float64, device=self.device)
@@ -907,10 +928,9 @@ class LocalInertialSolver:
                 self.bed_elevation, self.manning_n, self.active_mask,
                 self.boundary_type_qx, self.boundary_type_qy,
                 self.boundary_stage_qx, self.boundary_stage_qy,
-                self.dx, self.dy, WP_FLOAT(self.current_dt), self.gravity,
+                self._dx, self._dy, WP_FLOAT(self.current_dt), self.gravity,
                 self.depth_epsilon,
-                self._free_outlet_trace_stats,
-            ],
+                self._free_outlet_trace_stats, self._metrics],
             device=self.device,
         )
         values = np.asarray(self._free_outlet_trace_stats.numpy(), dtype=np.float64)
@@ -1015,7 +1035,7 @@ class LocalInertialSolver:
         wp.launch(
             kernel=sum_array_kernel,
             dim=(self.ny, self.nx),
-            inputs=[self.water_depth, self.active_mask, self.dx, self.dy, self.total_vol_arr],
+            inputs=[self.water_depth, self.active_mask, self._dx, self._dy, self.total_vol_arr, self._metrics],
             device=self.device
         )
         self.initial_volume = float(self.total_vol_arr.numpy()[0])
@@ -1435,7 +1455,7 @@ class LocalInertialSolver:
 
     def numerical_configuration(self) -> dict:
         """Resolved numerical identity, independent of an omitted input option."""
-        return dict(validation_profile=self.validation_profile,
+        config = dict(validation_profile=self.validation_profile,
             hydraulic_geometry_mode=self.hydraulic_geometry_mode,
             dry_depth=float(self.dry_depth), source_mode=self.source_mode,
             manning_face_mode=self.manning_face_mode,
@@ -1444,6 +1464,9 @@ class LocalInertialSolver:
             free_outflow_closure=('local_or_prescribed_slope' if self.free_outflow_mode == 1 else 'dry_exterior_head'),
             free_outflow_mode=self.free_outflow_mode,
             free_outflow_limiter_mode=self.free_outflow_limiter_mode)
+        if self._metrics.size:
+            config.update(dx=np.asarray(self.dx).tolist(), dy=np.asarray(self.dy).tolist())
+        return config
 
     def capture_state(self, *, device_buffers: dict | None = None,
                       excluded_device_fields=()) -> dict:
@@ -1832,9 +1855,8 @@ class LocalInertialSolver:
                 self.cumulative_net_qx_volume_m3,
                 self.cumulative_abs_qx_volume_m3 if self.track_absolute_face_volumes else self._diagnostic_absolute_placeholder,
                 self._diagnostic_peak_qx_rows,
-                self.dy,
-                dt_wp, 1 if self.track_absolute_face_volumes else 0,
-            ],
+                self._dy,
+                dt_wp, 1 if self.track_absolute_face_volumes else 0, self._metrics],
             device=self.device,
         )
         wp.launch(
@@ -1845,9 +1867,8 @@ class LocalInertialSolver:
                 self.cumulative_net_qy_volume_m3,
                 self.cumulative_abs_qy_volume_m3 if self.track_absolute_face_volumes else self._diagnostic_absolute_placeholder,
                 self._diagnostic_peak_qy_rows,
-                self.dx,
-                dt_wp, 1 if self.track_absolute_face_volumes else 0,
-            ],
+                self._dx,
+                dt_wp, 1 if self.track_absolute_face_volumes else 0, self._metrics],
             device=self.device,
         )
 
@@ -1933,11 +1954,10 @@ class LocalInertialSolver:
             dim=(self.ny + 1, self.nx + 1),
             inputs=[
                 self.water_depth, self.qx, self.qy, self.active_mask,
-                wp.float64(float(self.dx) * float(self.dy)),
+                self._sum_factor,
                 self._diagnostic_peak_qx_rows,
                 self._diagnostic_peak_qy_rows,
-                self._diagnostic_scalar_state,
-            ],
+                self._diagnostic_scalar_state, self._metrics],
             device=self.device,
         )
         values = self._diagnostic_scalar_state.numpy()
@@ -2107,9 +2127,8 @@ class LocalInertialSolver:
                 dim=(self.ny, self.nx + 1),
                 inputs=[
                     water_depth, self.bed_slope_qx, self.boundary_type_qx,
-                    self.boundary_stage_depth_qx, self.dx, self.gravity,
-                    self.dry_depth, self.cfl_number, self.dt_min_arr,
-                ],
+                    self.boundary_stage_depth_qx, self._dx, self.gravity,
+                    self.dry_depth, self.cfl_number, self.dt_min_arr, self._metrics],
                 device=self.device,
             )
             wp.launch(
@@ -2117,9 +2136,8 @@ class LocalInertialSolver:
                 dim=(self.ny + 1, self.nx),
                 inputs=[
                     water_depth, self.bed_slope_qy, self.boundary_type_qy,
-                    self.boundary_stage_depth_qy, self.dy, self.gravity,
-                    self.dry_depth, self.cfl_number, self.dt_min_arr,
-                ],
+                    self.boundary_stage_depth_qy, self._dy, self.gravity,
+                    self.dry_depth, self.cfl_number, self.dt_min_arr, self._metrics],
                 device=self.device,
             )
         else:
@@ -2128,8 +2146,7 @@ class LocalInertialSolver:
                 dim=(self.ny, self.nx + 1),
                 inputs=[
                     water_depth, self.bed_elevation, self.boundary_type_qx, self.boundary_stage_qx,
-                    self.dx, self.gravity, self.dry_depth, self.cfl_number, self.dt_min_arr
-                ],
+                    self._dx, self.gravity, self.dry_depth, self.cfl_number, self.dt_min_arr, self._metrics],
                 device=self.device
             )
             wp.launch(
@@ -2137,8 +2154,7 @@ class LocalInertialSolver:
                 dim=(self.ny + 1, self.nx),
                 inputs=[
                     water_depth, self.bed_elevation, self.boundary_type_qy, self.boundary_stage_qy,
-                    self.dy, self.gravity, self.dry_depth, self.cfl_number, self.dt_min_arr
-                ],
+                    self._dy, self.gravity, self.dry_depth, self.cfl_number, self.dt_min_arr, self._metrics],
                 device=self.device
             )
 
@@ -2191,7 +2207,7 @@ class LocalInertialSolver:
             self.last_timestep_max_depth_m = maximum_depth_m
             lisflood_dt=max_dt
             if maximum_depth_m > float(self.dry_depth):
-                lisflood_dt = float(self.cfl_number) * float(self.dx) / np.sqrt(
+                lisflood_dt = float(self.cfl_number) * float(self._acc_width) / np.sqrt(
                     float(self.gravity) * maximum_depth_m
                 )
             if self._has_prescribed_stage_boundaries():
@@ -2272,16 +2288,15 @@ class LocalInertialSolver:
                     out_rain,
                     out_other,
                     out_infil,
-                    self.dx,
-                    self.dy,
+                    self._dx,
+                    self._dy,
                     self.cumulative_totals,
                     accumulate_accounting,
                     1 if defer else 0,
                     self.additional_source_rate,
                     self.infiltration_exclusion_mask,
                     self.infiltration_cap_active,
-                    self.infiltration_cap_remaining_m,
-                ],
+                    self.infiltration_cap_remaining_m, self._metrics],
                 device=self.device,
             )
         else:
@@ -2312,16 +2327,15 @@ class LocalInertialSolver:
                     out_rain,
                     out_other,
                     out_infil,
-                    self.dx,
-                    self.dy,
+                    self._dx,
+                    self._dy,
                     self.cumulative_totals,
                     accumulate_accounting,
                     1 if defer else 0,
                     self.additional_source_rate,
                     self.infiltration_exclusion_mask,
                     self.infiltration_cap_active,
-                    self.infiltration_cap_remaining_m,
-                ],
+                    self.infiltration_cap_remaining_m, self._metrics],
                 device=self.device,
             )
         if self.use_reduced_mass_accounting and flush:
@@ -2335,9 +2349,13 @@ class LocalInertialSolver:
         off-cycle flush via cumulative_accounting() folds with
         accumulate_mass_kernel instead.
         """
-        wp.utils.array_sum(rain_arr, out=self._mass_rain_sum)
-        wp.utils.array_sum(infil_arr, out=self._mass_infil_sum)
-        wp.utils.array_sum(other_arr, out=self._mass_other_sum)
+        for depth, total in ((rain_arr, self._mass_rain_sum), (infil_arr, self._mass_infil_sum),
+                             (other_arr, self._mass_other_sum)):
+            if self._source_volume is not None:
+                wp.launch(weight_source_depth, dim=(self.ny, self.nx),
+                          inputs=[depth, self._metrics, self._source_volume], device=self.device)
+                depth = self._source_volume
+            wp.utils.array_sum(depth, out=total)
 
     def _flush_pending_mass_accounting(self) -> None:
         """Off-cycle flush of a deferred accounting window (exact totals)."""
@@ -2351,7 +2369,7 @@ class LocalInertialSolver:
                 self._mass_rain_sum,
                 self._mass_infil_sum,
                 self._mass_other_sum,
-                wp.float64(float(self.dx) * float(self.dy)),
+                self._sum_factor,
                 self.cumulative_totals,
             ],
             device=self.device,
@@ -2777,10 +2795,9 @@ class LocalInertialSolver:
                     self.boundary_type_qx, self.boundary_stage_depth_qx,
                     self.boundary_free_slope_qx, self.boundary_type_qy,
                     self.boundary_stage_depth_qy, self.boundary_free_slope_qy,
-                    self.dx, self.dy, dt_wp, self.gravity, self.dry_depth,
+                    self._dx, self._dy, dt_wp, self.gravity, self.dry_depth,
                     self.depth_epsilon, self.manning_face_mode,
-                    self.use_two_dimensional_friction, self.free_outflow_mode,
-                ],
+                    self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
                 device=self.device,
             )
         elif USE_CONDITIONED_MIXED_KERNELS:
@@ -2791,10 +2808,9 @@ class LocalInertialSolver:
                     qx_next, qx_old, qy_old, self.water_depth,
                     self.bed_slope_qx, self.manning_n, self.boundary_type_qx,
                     self.boundary_stage_depth_qx, self.boundary_free_slope_qx,
-                    self.dx, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
+                    self._dx, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
                     self.manning_face_mode, self.use_two_dimensional_friction,
-                    self.free_outflow_mode,
-                ],
+                    self.free_outflow_mode, self._metrics],
                 device=self.device,
             )
             wp.launch(
@@ -2804,10 +2820,9 @@ class LocalInertialSolver:
                     qy_next, qy_old, qx_old, self.water_depth,
                     self.bed_slope_qy, self.manning_n, self.boundary_type_qy,
                     self.boundary_stage_depth_qy, self.boundary_free_slope_qy,
-                    self.dy, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
+                    self._dy, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
                     self.manning_face_mode, self.use_two_dimensional_friction,
-                    self.free_outflow_mode,
-                ],
+                    self.free_outflow_mode, self._metrics],
                 device=self.device,
             )
         elif self.use_fused_momentum:
@@ -2818,9 +2833,8 @@ class LocalInertialSolver:
                     qx_next, qy_next, qx_old, qy_old, self.water_depth, self.bed_elevation,
                     self.manning_n, self.boundary_type_qx, self.boundary_stage_qx,
                     self.boundary_type_qy, self.boundary_stage_qy,
-                    self.dx, self.dy, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
-                    self.manning_face_mode, self.use_two_dimensional_friction, self.free_outflow_mode,
-                ],
+                    self._dx, self._dy, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
+                    self.manning_face_mode, self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
                 device=self.device,
             )
         else:
@@ -2830,9 +2844,8 @@ class LocalInertialSolver:
                 inputs=[
                     qx_next, qx_old, qy_old, self.water_depth, self.bed_elevation, self.manning_n,
                     self.boundary_type_qx, self.boundary_stage_qx,
-                    self.dx, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
-                    self.manning_face_mode, self.use_two_dimensional_friction, self.free_outflow_mode,
-                ],
+                    self._dx, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
+                    self.manning_face_mode, self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
                 device=self.device,
             )
             wp.launch(
@@ -2841,9 +2854,8 @@ class LocalInertialSolver:
                 inputs=[
                     qy_next, qy_old, qx_old, self.water_depth, self.bed_elevation, self.manning_n,
                     self.boundary_type_qy, self.boundary_stage_qy,
-                    self.dy, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
-                    self.manning_face_mode, self.use_two_dimensional_friction, self.free_outflow_mode,
-                ],
+                    self._dy, dt_wp, self.gravity, self.dry_depth, self.depth_epsilon,
+                    self.manning_face_mode, self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
                 device=self.device,
             )
 
@@ -2854,9 +2866,8 @@ class LocalInertialSolver:
                 inputs=[
                     self.water_depth, qx_next, qy_next, self.active_mask,
                     self.boundary_type_qx, self.boundary_type_qy,
-                    self.dx, self.dy, dt_wp, self.limiter_epsilon,
-                    self.free_outflow_limiter_mode, self.free_outflow_diagnostics, 0,
-                ],
+                    self._dx, self._dy, dt_wp, self.limiter_epsilon,
+                    self.free_outflow_limiter_mode, self.free_outflow_diagnostics, 0, self._metrics],
                 device=self.device,
             )
         else:
@@ -2867,9 +2878,8 @@ class LocalInertialSolver:
                     self.water_depth, qx_next, qy_next, self.outflow_limiter,
                     self.free_outflow_limiter, self.active_mask,
                     self.boundary_type_qx, self.boundary_type_qy,
-                    self.dx, self.dy, dt_wp, self.limiter_epsilon,
-                    self.free_outflow_limiter_mode, self.free_outflow_diagnostics, 0,
-                ],
+                    self._dx, self._dy, dt_wp, self.limiter_epsilon,
+                    self.free_outflow_limiter_mode, self.free_outflow_diagnostics, 0, self._metrics],
                 device=self.device,
             )
             wp.launch(
@@ -2905,13 +2915,12 @@ class LocalInertialSolver:
                 dim=(self.ny, self.nx),
                 inputs=[
                     self.water_depth, qx_next, qy_next, self.active_mask,
-                    self.dx, self.dy, dt_wp, self.negative_depth_tolerance,
+                    self._dx, self._dy, dt_wp, self.negative_depth_tolerance,
                     self.lisflood_step_control, reduce_max_depth,
                     self.boundary_type_qx, self.boundary_type_qy, self.cumulative_totals,
                     self._mass_rain_sum, self._mass_infil_sum, self._mass_other_sum,
-                    wp.float64(float(self.dx) * float(self.dy)),
-                    1 if flush_mass else 0,
-                ],
+                    self._sum_factor,
+                    1 if flush_mass else 0, self._metrics],
                 device=self.device,
             )
             if self.use_lisflood_acc_timestep:
@@ -2941,12 +2950,11 @@ class LocalInertialSolver:
                 dim=(self.ny, self.nx),
                 inputs=[
                     self.water_depth, qx_next, qy_next, self.active_mask,
-                    self.dx, self.dy, dt_wp,
+                    self._dx, self._dy, dt_wp,
                     self.boundary_type_qx, self.boundary_type_qy, self.cumulative_totals,
                     self._mass_rain_sum, self._mass_infil_sum, self._mass_other_sum,
-                    wp.float64(float(self.dx) * float(self.dy)),
-                    1 if flush_mass else 0,
-                ],
+                    self._sum_factor,
+                    1 if flush_mass else 0, self._metrics],
                 device=self.device,
             )
 
@@ -3036,9 +3044,9 @@ class LocalInertialSolver:
                     self.water_depth,self.bed_elevation,
                     self._subgrid_face_z_min_x if traditional else self.bed_elevation,
                     self._subgrid_face_z_min_y if traditional else self.bed_elevation,int(traditional),
-                    self.qx,self.qy,self.dx,self.dy,self._source_subgrid_cell_z,
+                    self.qx,self.qy,self._dx,self._dy,self._source_subgrid_cell_z,
                     self._source_subgrid_cell_breakpoints,self._source_subgrid_cell_count,
-                    *common[2:]],device=self.device)
+                    *common[2:], self._metrics],device=self.device)
 
     @staticmethod
     def _validate_time_series(name: str, series) -> tuple[np.ndarray, np.ndarray]:
@@ -3425,16 +3433,16 @@ class LocalInertialSolver:
                         kernel=calc_conditioned_cfl_dt_x_kernel,
                         dim=(self.ny, self.nx + 1),
                         inputs=[self.cfl_depth, self.bed_slope_qx, self.boundary_type_qx,
-                                self.boundary_stage_depth_qx, self.dx, self.gravity,
-                                self.dry_depth, self.cfl_number, dt_min_scratch],
+                                self.boundary_stage_depth_qx, self._dx, self.gravity,
+                                self.dry_depth, self.cfl_number, dt_min_scratch, self._metrics],
                         device=self.device,
                     )
                     wp.launch(
                         kernel=calc_conditioned_cfl_dt_y_kernel,
                         dim=(self.ny + 1, self.nx),
                         inputs=[self.cfl_depth, self.bed_slope_qy, self.boundary_type_qy,
-                                self.boundary_stage_depth_qy, self.dy, self.gravity,
-                                self.dry_depth, self.cfl_number, dt_min_scratch],
+                                self.boundary_stage_depth_qy, self._dy, self.gravity,
+                                self.dry_depth, self.cfl_number, dt_min_scratch, self._metrics],
                         device=self.device,
                     )
                 else:
@@ -3442,16 +3450,16 @@ class LocalInertialSolver:
                         kernel=calc_cfl_dt_x_kernel,
                         dim=(self.ny, self.nx + 1),
                         inputs=[self.cfl_depth, self.bed_elevation, self.boundary_type_qx,
-                                self.boundary_stage_qx, self.dx, self.gravity, self.dry_depth,
-                                self.cfl_number, dt_min_scratch],
+                                self.boundary_stage_qx, self._dx, self.gravity, self.dry_depth,
+                                self.cfl_number, dt_min_scratch, self._metrics],
                         device=self.device,
                     )
                     wp.launch(
                         kernel=calc_cfl_dt_y_kernel,
                         dim=(self.ny + 1, self.nx),
                         inputs=[self.cfl_depth, self.bed_elevation, self.boundary_type_qy,
-                                self.boundary_stage_qy, self.dy, self.gravity, self.dry_depth,
-                                self.cfl_number, dt_min_scratch],
+                                self.boundary_stage_qy, self._dy, self.gravity, self.dry_depth,
+                                self.cfl_number, dt_min_scratch, self._metrics],
                         device=self.device,
                     )
             wp.launch(
@@ -3460,7 +3468,7 @@ class LocalInertialSolver:
                 inputs=[control, dt_min_scratch, wp.float64(end_time),
                         wp.float64(self.minimum_dt), wp.float64(self.maximum_dt),
                         wp.float64(self.adaptive_dt_growth_factor or 0.0),
-                        use_acc, self.cfl_number, self.dx, self.gravity, self.dry_depth,
+                        use_acc, self.cfl_number, self._acc_width, self.gravity, self.dry_depth,
                         hyeto_times, hyeto_rates, use_hyetograph, wp.float64(storm_duration),
                         sample_at_half_step,
                         stage_times_qx_wp, stage_values_qx_wp, use_stage_qx,
@@ -3490,10 +3498,10 @@ class LocalInertialSolver:
                             self.active_mask, control, use_hyetograph,
                             self.source_mode, self.dry_depth, qx_next, qy_next, 0,
                             out_rain, out_other, out_infil,
-                            self.dx, self.dy, self.cumulative_totals,
+                            self._dx, self._dy, self.cumulative_totals,
                             accumulate_accounting, accumulate_output,
                             self.additional_source_rate, self.infiltration_exclusion_mask,
-                            self.infiltration_cap_active, self.infiltration_cap_remaining_m],
+                            self.infiltration_cap_active, self.infiltration_cap_remaining_m, self._metrics],
                     device=self.device,
                 )
             if self.is_subgrid():
@@ -3522,9 +3530,9 @@ class LocalInertialSolver:
                     inputs=[qx_next, qx_old, qy_old, self.water_depth,
                             self.bed_slope_qx, self.manning_n, self.boundary_type_qx,
                             self.boundary_stage_depth_qx, self.boundary_free_slope_qx,
-                            self.dx, control, self.gravity, self.dry_depth,
+                            self._dx, control, self.gravity, self.dry_depth,
                             self.depth_epsilon, self.manning_face_mode,
-                            self.use_two_dimensional_friction, self.free_outflow_mode],
+                            self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
                     device=self.device,
                 )
                 wp.launch(
@@ -3533,9 +3541,9 @@ class LocalInertialSolver:
                     inputs=[qy_next, qy_old, qx_old, self.water_depth,
                             self.bed_slope_qy, self.manning_n, self.boundary_type_qy,
                             self.boundary_stage_depth_qy, self.boundary_free_slope_qy,
-                            self.dy, control, self.gravity, self.dry_depth,
+                            self._dy, control, self.gravity, self.dry_depth,
                             self.depth_epsilon, self.manning_face_mode,
-                            self.use_two_dimensional_friction, self.free_outflow_mode],
+                            self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
                     device=self.device,
                 )
             else:
@@ -3545,9 +3553,9 @@ class LocalInertialSolver:
                     inputs=[qx_next, qy_next, qx_old, qy_old, self.water_depth, self.bed_elevation,
                             self.manning_n, self.boundary_type_qx, self.boundary_stage_qx,
                             self.boundary_type_qy, self.boundary_stage_qy,
-                            self.dx, self.dy, control, self.gravity, self.dry_depth,
+                            self._dx, self._dy, control, self.gravity, self.dry_depth,
                             self.depth_epsilon, self.manning_face_mode,
-                            self.use_two_dimensional_friction, self.free_outflow_mode],
+                            self.use_two_dimensional_friction, self.free_outflow_mode, self._metrics],
                     device=self.device,
                 )
             wp.launch(
@@ -3555,9 +3563,9 @@ class LocalInertialSolver:
                 dim=(self.ny, self.nx),
                 inputs=[self.water_depth, qx_next, qy_next, self.active_mask,
                         self.boundary_type_qx, self.boundary_type_qy,
-                        self.dx, self.dy, control, self.limiter_epsilon,
+                        self._dx, self._dy, control, self.limiter_epsilon,
                         self.free_outflow_limiter_mode, self.free_outflow_diagnostics,
-                        1 if collect_free_outflow_diagnostics else 0],
+                        1 if collect_free_outflow_diagnostics else 0, self._metrics],
                 device=self.device,
             )
             if self.track_cumulative_face_volumes:
@@ -3570,9 +3578,8 @@ class LocalInertialSolver:
                         qx_next, self.cumulative_net_qx_volume_m3,
                         self.cumulative_abs_qx_volume_m3 if self.track_absolute_face_volumes else self._diagnostic_absolute_placeholder,
                         self._diagnostic_peak_qx_rows,
-                        self.dy,
-                        control, 1 if self.track_absolute_face_volumes else 0,
-                    ],
+                        self._dy,
+                        control, 1 if self.track_absolute_face_volumes else 0, self._metrics],
                     device=self.device,
                 )
                 wp.launch(
@@ -3582,9 +3589,8 @@ class LocalInertialSolver:
                         qy_next, self.cumulative_net_qy_volume_m3,
                         self.cumulative_abs_qy_volume_m3 if self.track_absolute_face_volumes else self._diagnostic_absolute_placeholder,
                         self._diagnostic_peak_qy_rows,
-                        self.dx,
-                        control, 1 if self.track_absolute_face_volumes else 0,
-                    ],
+                        self._dx,
+                        control, 1 if self.track_absolute_face_volumes else 0, self._metrics],
                     device=self.device,
                 )
             if self.apply_sources_after_momentum:
@@ -3598,10 +3604,10 @@ class LocalInertialSolver:
                             self.active_mask, control, use_hyetograph,
                             self.source_mode, self.dry_depth, qx_next, qy_next, 1,
                             out_rain, out_other, out_infil,
-                            self.dx, self.dy, self.cumulative_totals,
+                            self._dx, self._dy, self.cumulative_totals,
                             accumulate_accounting, accumulate_output,
                             self.additional_source_rate, self.infiltration_exclusion_mask,
-                            self.infiltration_cap_active, self.infiltration_cap_remaining_m],
+                            self.infiltration_cap_active, self.infiltration_cap_remaining_m, self._metrics],
                     device=self.device,
                 )
             if checkpoint_count:
@@ -3609,13 +3615,13 @@ class LocalInertialSolver:
                     kernel=device_loop_continuity_checkpoint_kernel,
                     dim=(self.ny, self.nx),
                     inputs=[self.water_depth, qx_next, qy_next, self.active_mask,
-                            self.dx, self.dy, self.negative_depth_tolerance, control,
+                            self._dx, self._dy, self.negative_depth_tolerance, control,
                             self.boundary_type_qx, self.boundary_type_qy, self.cumulative_totals,
                             dt_history, history_capacity, record_history,
                             checkpoint_outlet_rows_wp, checkpoint_field_indices_wp,
                             checkpoint_times_out, checkpoint_outlet_out,
                             checkpoint_volume_out, checkpoint_depth_out,
-                            checkpoint_count],
+                            checkpoint_count, self._metrics],
                     device=self.device,
                 )
             else:
@@ -3623,9 +3629,9 @@ class LocalInertialSolver:
                     kernel=device_loop_continuity_kernel,
                     dim=(self.ny, self.nx),
                     inputs=[self.water_depth, qx_next, qy_next, self.active_mask,
-                            self.dx, self.dy, self.negative_depth_tolerance, control,
+                            self._dx, self._dy, self.negative_depth_tolerance, control,
                             self.boundary_type_qx, self.boundary_type_qy, self.cumulative_totals,
-                            dt_history, history_capacity, record_history],
+                            dt_history, history_capacity, record_history, self._metrics],
                     device=self.device,
                 )
             if self.track_cumulative_face_volumes and self.track_diagnostic_max_depth:
@@ -3811,11 +3817,10 @@ class LocalInertialSolver:
                 "times_s": trace_times,
                 "outlet_m3_per_s": (
                     np.sum(
-                        checkpoint_outlet_out.numpy()[:checkpoint_count],
+                        checkpoint_outlet_out.numpy()[:checkpoint_count] * (self.dy if self._metrics.size else 1.),
                         axis=1,
                         dtype=np.float64,
-                    )
-                    * float(self.dy)
+                    ) * (1. if self._metrics.size else float(self.dy))
                 ),
                 "volume_m3": checkpoint_volume_out.numpy()[:checkpoint_count],
                 "field_checkpoint_indices": field_indices.copy(),
@@ -3850,6 +3855,8 @@ class LocalInertialSolver:
 
     def _ensure_lts_buffers(self, max_levels: int) -> None:
         """Allocate persistent buffers for conservative spatial local timestepping."""
+        if self._metrics.size:
+            raise ValueError("Local time stepping requires uniform spacing")
         if max_levels < 0:
             raise ValueError("max_levels must be nonnegative")
         required_capacity = max_levels + 1

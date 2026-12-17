@@ -84,7 +84,7 @@ def _cell_receipt(
     active: wp.array(dtype=wp.int32), c0: wp.array(dtype=wp.float64),
     injection: wp.array(dtype=wp.float64), concentration: wp.array(dtype=wp.float64),
     extraction_depth: wp.array(dtype=wp.float64),
-    area: wp.float64, dt: wp.float64, transmission: wp.array(dtype=wp.float64), rho_g: wp.float64,
+    areas: wp.array(dtype=wp.float64), dt: wp.float64, transmission: wp.array(dtype=wp.float64), rho_g: wp.float64,
     dry: wp.float64, knot: int, fraction: wp.float64, rate: wp.float64,
     dq0: wp.array(dtype=wp.vec3d), dq1: wp.array(dtype=wp.vec3d),
     dsoil0: wp.array(dtype=wp.float64), dsoil1: wp.array(dtype=wp.float64),
@@ -99,6 +99,7 @@ def _cell_receipt(
 ):
     i = wp.tid()
     zero = wp.float64(0.0)
+    area = areas[i]
     dw0 = zero
     dw1 = zero
     dm = zero
@@ -247,7 +248,7 @@ class SurfaceTransportStep(NativeProducts):
             self.fixed = [
                 self.start["q"], receipt.q_end, h._fields["manning"], h._fields["multiplier"],
                 h._fields["active"], wp.clone(tracer.backend.accepted), packet.injection_volume,
-                packet.injection_concentration, receipt.extraction_depth, wp.float64(h.dx * h.dy),
+                packet.injection_concentration, receipt.extraction_depth, device_geometry(tracer.grid, h.device).native_surface_area,
                 wp.float64(self.duration),
                 _native_field(transmission, device_geometry(tracer.grid, h.device), "infiltration_transmission"),
                 wp.float64(water_density * h.gravity),

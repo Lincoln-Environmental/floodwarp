@@ -138,3 +138,10 @@ are included in wheels and source distributions. Receipt recording uses the
 native accepted FV1/FV2 source and face transfers without changing their
 physical update. Native receipt compatibility follows API version 1, while
 source revisions remain provenance metadata.
+
+## Horizontal grid refinement
+
+`refinement.py` adapts the rectilinear portions of `DARCY_WARP_PACKAGE/grid.py`
+and `refinement.py` from [DarcyWarp](https://github.com/Lincoln-Environmental/DarcyWarp/tree/cbb51839089818b061eaab1fc8694ce0e4d60db3)
+under AGPL-3.0-or-later. Changes include south-first solver adapters and removal
+of groundwater package and local mesh dependencies.

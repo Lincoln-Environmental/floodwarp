@@ -1045,11 +1045,11 @@ class EnhancedSGSSolver(LocalInertialSolver):
             wp.launch(kernel=device_loop_accumulate_face_volume_qx_kernel,dim=(self.ny,self.nx+1),
                 inputs=[self.qx,self.cumulative_net_qx_volume_m3,
                     self.cumulative_abs_qx_volume_m3 if self.track_absolute_face_volumes else self._diagnostic_absolute_placeholder,
-                    self._diagnostic_peak_qx_rows,self.dy,control,int(self.track_absolute_face_volumes)],device=self.device)
+                    self._diagnostic_peak_qx_rows,self.dy,control,int(self.track_absolute_face_volumes),self._metrics],device=self.device)
             wp.launch(kernel=device_loop_accumulate_face_volume_qy_kernel,dim=(self.ny+1,self.nx),
                 inputs=[self.qy,self.cumulative_net_qy_volume_m3,
                     self.cumulative_abs_qy_volume_m3 if self.track_absolute_face_volumes else self._diagnostic_absolute_placeholder,
-                    self._diagnostic_peak_qy_rows,self.dx,control,int(self.track_absolute_face_volumes)],device=self.device)
+                    self._diagnostic_peak_qy_rows,self.dx,control,int(self.track_absolute_face_volumes),self._metrics],device=self.device)
         # The accepted coarse reconstruction updates both independent max
         # arrays in the same pass; component maxima are tracked in stages.
         if checkpoint_count:

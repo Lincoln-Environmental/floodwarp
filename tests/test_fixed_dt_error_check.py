@@ -35,6 +35,7 @@ def inject_negative_depth_error_kernel(
     other_sum: wp.array(dtype=wp.float64),
     cell_area: wp.float64,
     fold_source_mass: int,
+    metrics: wp.array2d(dtype=wp.float64),
 ):
     """Stand-in for continuity_update_and_check_kernel that always signals an error."""
     control[1] = wp.float64(1.0)

@@ -3,6 +3,7 @@
 from typing import Any
 
 import warp as wp
+from floodwarp.grid_metrics import cell_size, face_span, normal_spacing, increments
 
 from floodwarp.hancock_tiles import channel_kernel, ranged_kernel, scheduled_span, scheduled_index, scheduled_kernel
 from floodwarp.full_swe_kernels import (
@@ -556,13 +557,13 @@ def slope(
     dry: wp.float64,
     mc: int,
     free_slope: int,
-    mixed_predictor: int = 0,
-):
+    mixed_predictor: int, metrics: wp.array(dtype=wp.vec3d)):
     a = neighbor(k, axis, -1, nx, ny)
     b = neighbor(k, axis, 1, nx, ny)
     zero = wp.float64(0.0)
     if active[k] == 0 or q[k][0] <= dry:
         return wp.vec4d(zero)
+    factors = increments(metrics, k, nx, axis)
     left = a >= 0 and active[wp.max(0, a)] != 0
     right = b >= 0 and active[wp.max(0, b)] != 0
     if not left or not right:
@@ -581,15 +582,22 @@ def slope(
         side = wp.where(left, 1, -1)
         dz = wp.float64(side) * (bed[k] - bed[near])
         dh = wp.float64(side) * (q[k][0] - q[near][0])
+        factor = wp.where(left, factors[0], factors[1])
+        dz *= factor
+        dh *= factor
         geometry = wp.vec2d(dh + dz, dz)
         far = neighbor(near, axis, -side, nx, ny)
         if far >= 0 and active[wp.max(0, far)] != 0 and q[wp.max(0, far)][0] > dry:
             rule = mc
             if mc == 2:
                 rule = wp.where((flags[k] & (1 << axis)) != 0, 0, 1)
+            outer = wp.float64(1.0)
+            if metrics.shape[0] != 0:
+                pos = wp.where(axis == 0, k % nx, nx + k / nx)
+                outer = wp.float64(2.0) * metrics[pos][0] / (metrics[pos-side][0] + metrics[pos-2*side][0])
             geometry = surface_bed_slopes(
-                dz, wp.float64(side) * (bed[near] - bed[far]),
-                dh, wp.float64(side) * (q[near][0] - q[far][0]), rule,
+                dz, outer * wp.float64(side) * (bed[near] - bed[far]),
+                dh, outer * wp.float64(side) * (q[near][0] - q[far][0]), rule,
             )
         if wp.abs(geometry[0] - geometry[1]) >= wp.float64(2.0) * q[k][0]:
             return wp.vec4d(zero)
@@ -604,7 +612,8 @@ def slope(
     rule = mc
     if mc == 2:
         rule = wp.where((flags[k] & (1 << axis)) != 0, 0, 1)
-    geometry = surface_bed_slopes(da, db, h - q[a][0], q[b][0] - h, rule)
+    geometry = surface_bed_slopes(da * factors[0], db * factors[1],
+                                  (h - q[a][0]) * factors[0], (q[b][0] - h) * factors[1], rule)
     se = geometry[0]
     sz = geometry[1]
     if wp.abs(se - sz) >= wp.float64(2.0) * h:
@@ -616,8 +625,8 @@ def slope(
         limit = wp.float32(1.0e18)
         if (wp.length_sq(centre) < limit and wp.length_sq(left_velocity) < limit
             and wp.length_sq(right_velocity) < limit):
-            backward = centre - left_velocity
-            forward = right_velocity - centre
+            backward = (centre - left_velocity) * wp.float32(factors[0])
+            forward = (right_velocity - centre) * wp.float32(factors[1])
             return wp.vec4d(
                 se, sz,
                 wp.float64(limited_velocity32(backward[0], forward[0], rule)),
@@ -629,8 +638,8 @@ def slope(
     s = wp.vec4d(
         se,
         sz,
-        limited(velocities[0] - va[0], vb[0] - velocities[0], rule),
-        limited(velocities[1] - va[1], vb[1] - velocities[1], rule),
+        limited((velocities[0] - va[0]) * factors[0], (vb[0] - velocities[0]) * factors[1], rule),
+        limited((velocities[1] - va[1]) * factors[0], (vb[1] - velocities[1]) * factors[1], rule),
     )
     return s
 
@@ -652,13 +661,13 @@ def slopes(
     types_y: wp.array(dtype=wp.int32),
     free_slope: int,
     mixed_predictor: int,
-    work: Any,
+    metrics: wp.array(dtype=wp.vec3d), work: Any,
 ):
     k = scheduled_index(wp.tid(), work)
     if k < 0:
         return
-    sx[k] = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope, mixed_predictor)
-    sy[k] = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope, mixed_predictor)
+    sx[k] = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope, mixed_predictor, metrics)
+    sy[k] = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope, mixed_predictor, metrics)
 
 
 @wp.func
@@ -877,7 +886,7 @@ def faces(
     sparse: int,
     mixed_flux: int,
     tiles: wp.array(dtype=wp.int32),
-    work: Any,
+    metrics: wp.array(dtype=wp.vec3d), work: Any,
 ):
     thread = wp.tid()
     k = thread
@@ -953,10 +962,11 @@ def faces(
         f = hll_fv2_precomputed(l, r, g, dry, flux_mode, speeds)
         speed = wp.max(wp.abs(speeds[0]), wp.abs(speeds[1]))
     if speed > zero:
+        distance = normal_spacing(metrics, a, b, nx, axis, spacing)
         if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
-            cfl_atomic_max(ctrl, X_SIGNAL_RATE + axis, speed / spacing)
+            cfl_atomic_max(ctrl, X_SIGNAL_RATE + axis, speed / distance)
         else:
-            cfl_atomic_min(ctrl, 17, wp.float64(0.5) * spacing * cfl / speed)
+            cfl_atomic_min(ctrl, 17, wp.float64(0.5) * distance * cfl / speed)
     if al != ar and types[k] <= 1:
         f = wp.vec3d(zero, f[1], zero)
     if al != ar and types[k] == 2 and ((al and f[0] < zero) or (ar and f[0] > zero)):
@@ -1012,7 +1022,7 @@ def contact_faces(
     g: wp.float64,
     dry: wp.float64,
     cfl: wp.float64,
-    work: Any,
+    metrics: wp.array(dtype=wp.vec3d), work: Any,
 ):
     # Each active cell owns its west and south interior faces. All
     # single-sided faces belong to the two static boundary lists.
@@ -1048,7 +1058,11 @@ def contact_faces(
                 y = face[3]
         if x == zero and y == zero:
             continue
-        if dx == dy and ctrl.shape[0] != DIRECTIONAL_CONTROL_SIZE:
+        if metrics.shape[0] != 0:
+            # Scale each lane before the warp-wide extremum.
+            face_signal(ctrl, x / normal_spacing(metrics, k-1, k, nx, 0, dx), 0, wp.float64(1.0), cfl)
+            face_signal(ctrl, y / normal_spacing(metrics, k-nx, k, nx, 1, dy), 1, wp.float64(1.0), cfl)
+        elif dx == dy and ctrl.shape[0] != DIRECTIONAL_CONTROL_SIZE:
             face_signal(ctrl, wp.max(x, y), 0, dx, cfl)
         else:
             face_signal(ctrl, x, 0, dx, cfl)
@@ -1068,7 +1082,7 @@ def donor_budget(
     active: wp.array(dtype=wp.int32),
     donors: wp.array(dtype=wp.vec2i),
     count: wp.array(dtype=wp.int32),
-    work: Any,
+    metrics: wp.array(dtype=wp.vec3d), work: Any,
 ):
     # Only the single-stage path has finished all signal reductions here.
     if count.shape[0] != 0 and (ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0)):
@@ -1081,8 +1095,9 @@ def donor_budget(
         zero = wp.float64(0.0)
         dt = ctrl[2]
         w = k + k / nx
-        out = (wp.max(zero, fx[w + 1][0]) - wp.min(zero, fx[w][0])) / dx
-        out += (wp.max(zero, fy[k + nx][0]) - wp.min(zero, fy[k][0])) / dy
+        size = cell_size(metrics, k, nx, dx, dy)
+        out = (wp.max(zero, fx[w + 1][0]) - wp.min(zero, fx[w][0])) / size[0]
+        out += (wp.max(zero, fy[k + nx][0]) - wp.min(zero, fy[k][0])) / size[1]
         factor = wp.float64(1.0)
         if out * dt > zero:
             budget = q[k][0]
@@ -1168,7 +1183,7 @@ def euler(
     g: wp.float64,
     dry: wp.float64,
     step_scale: wp.array(dtype=wp.vec2d),
-    work: Any,
+    metrics: wp.array(dtype=wp.vec3d), work: Any,
 ):
     compact = step_scale.shape[0] != 0
     if compact and (ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0)):
@@ -1193,10 +1208,11 @@ def euler(
         w = k + k / nx
         h = source_state[k][0]
         scale = wp.vec2d(wp.float64(0.0))
-        if compact:
+        if compact and metrics.shape[0] == 0:
             scale = step_scale[0]
         else:
-            scale = wp.vec2d(ctrl[2] / dx, ctrl[2] / dy)
+            size = cell_size(metrics, k, nx, dx, dy)
+            scale = wp.vec2d(ctrl[2] / size[0], ctrl[2] / size[1])
         v = q[k]
         west = fx[w]
         east = fx[w + 1]
@@ -1234,7 +1250,7 @@ def accept_faces(
     axis: int,
     width: wp.float64,
     single: int,
-    work: Any,
+    metrics: wp.array(dtype=wp.vec3d), work: Any,
 ):
     if ctrl[2] <= ctrl[17] and ctrl[7] == wp.float64(0.0):
         span = scheduled_span(wp.tid(), flux.shape[0], work)
@@ -1252,14 +1268,15 @@ def accept_faces(
             flux[k] = mean
             if first_flux[0] == wp.float64(0.0) and last_flux[0] == wp.float64(0.0):
                 continue
-            volume[k] += ctrl[2] * width * mean[0]
+            length = face_span(metrics, k, nx, axis, width)
+            volume[k] += ctrl[2] * length * mean[0]
             pair = indices(k, axis, nx, ny)
             a = pair[0] >= 0 and active[wp.max(pair[0], 0)] != 0
             b = pair[1] >= 0 and active[wp.max(pair[1], 0)] != 0
             if a != b:
                 sign = wp.where(a, wp.float64(1.0), wp.float64(-1.0))
                 cell = wp.where(a, pair[0], pair[1])
-                scale = wp.float64(0.5) * ctrl[2] * width
+                scale = wp.float64(0.5) * ctrl[2] * length
                 p = sign * first_flux[0]
                 r = sign * last_flux[0]
                 wp.atomic_add(outflow, cell, scale * (wp.max(p, wp.float64(0.0)) + wp.max(r, wp.float64(0.0))))

@@ -66,7 +66,7 @@ def limit_faces(indices: wp.array(dtype=int), nx: int, x_count: int,
     bx: wp.array2d(dtype=int),by: wp.array2d(dtype=int),
     times_x: wp.array(dtype=wp.float64),values_x: wp.array(dtype=wp.float64),use_x: int,
     times_y: wp.array(dtype=wp.float64),values_y: wp.array(dtype=wp.float64),use_y: int,
-    control: wp.array(dtype=wp.float64),minimum: wp.array(dtype=WP_FLOAT)):
+    control: wp.array(dtype=wp.float64),minimum: wp.array(dtype=WP_FLOAT), metrics: wp.array2d(dtype=wp.float64)):
     if control[DL_DONE]!=wp.float64(0.):return
     face=indices[wp.tid()];limit=control[DL_MAX_DT]
     row=int(0);column=int(0);axis=int(0)
@@ -82,6 +82,9 @@ def limit_faces(indices: wp.array(dtype=int), nx: int, x_count: int,
         sill=wp.float64(bed[cell,i])
         if traditional==1:sill=wp.float64(face_bed_y[j,i])
         row=cell;column=i;axis=1
+    if metrics.shape[0] != 0:
+        dx = WP_FLOAT(metrics[column, 0])
+        dy = WP_FLOAT(metrics[nx + 1 + row, 0])
     inside=wp.float64(depth[row,column])
     rate=wp.abs(wp.float64((qx[row,column]-qx[row,column+1])/dx+(qy[row,column]-qy[row+1,column])/dy))
     if traditional==1:

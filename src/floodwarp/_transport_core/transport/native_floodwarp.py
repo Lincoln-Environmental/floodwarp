@@ -189,7 +189,7 @@ def _validate_native_geometry(hydraulics: Any, transport: Any, *, geometry=None)
         current = hydraulics.transport_state_device()
         if current["shape"] != (geometry["ny"], geometry["nx"]):
             raise ValueError("Native hydraulic geometry changed after binding.")
-        if current["dx"] != geometry["dx"] or current["dy"] != geometry["dy"]:
+        if any(not np.array_equal(current[key], geometry[key]) for key in ("dx", "dy")):
             raise ValueError("Native hydraulic cell widths changed after binding.")
     if geometry.get("api_version") != FLOODWARP_RECEIPT_API:
         raise ValueError("Native FloodWarp receipt API version 1 is required.")

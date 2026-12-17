@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 import warp as wp
+from floodwarp.grid_metrics import normal_spacing
 
 from floodwarp.fv2_kernels import DIRECTIONAL_CONTROL_SIZE, face_signal
 from floodwarp.hancock_tiles import (
@@ -146,6 +147,7 @@ def film_faces(
     px: wp.array(dtype=wp.vec2d),
     py: wp.array(dtype=wp.vec2d),
     dx: wp.float64, dy: wp.float64, g: wp.float64, cfl: wp.float64,
+    metrics: wp.array(dtype=wp.vec3d),
     runs: ChannelGrid,
 ):
     if runs.counts[0] >= runs.dense_limit:
@@ -191,7 +193,11 @@ def film_faces(
                 y = face[2]
         if x == zero and y == zero:
             continue
-        if dx == dy and ctrl.shape[0] != DIRECTIONAL_CONTROL_SIZE:
+        if metrics.shape[0] != 0:
+            # Scale each lane before the warp-wide extremum.
+            face_signal(ctrl, x / normal_spacing(metrics, k-1, k, nx, 0, dx), 0, wp.float64(1.0), cfl)
+            face_signal(ctrl, y / normal_spacing(metrics, k-nx, k, nx, 1, dy), 1, wp.float64(1.0), cfl)
+        elif dx == dy and ctrl.shape[0] != DIRECTIONAL_CONTROL_SIZE:
             face_signal(ctrl, wp.max(x, y), 0, dx, cfl)
         else:
             face_signal(ctrl, x, 0, dx, cfl)
@@ -224,7 +230,7 @@ class HybridTiles(HancockTiles):
             solver._start, solver._predicted, f["theta"], *solver._slopes,
             solver._predictor_fallback, f["bed"], f["active"], solver.ctrl,
             *solver._flux[0], f["pressure_x"], f["pressure_y"],
-            solver.dx, solver.dy, solver.gravity, solver.cfl, self.runs,
+            solver._dx, solver._dy, solver.gravity, solver.cfl, solver._metrics, self.runs,
         ])
 
     def diagnostics(self):

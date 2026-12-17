@@ -129,3 +129,31 @@ def test_restart_rejects_numerical_drift_before_mutation(method, tmp_path):
     with pytest.raises(ValueError, match='provenance'):
         load_checkpoint(model=fresh, path=tmp_path/'state.npz')
     np.testing.assert_array_equal(before, fresh.solver.get_water_depth())
+
+
+@pytest.mark.parametrize("method", ["li", "fv1", "hancock"])
+def test_graded_terrain_restart_and_grid_identity(method, tmp_path):
+    dx, dy = np.array([2., 1.25, 1.5]), np.array([1., 1.35])
+    bed = np.arange(6).reshape(2, 3)*.0001
+    grid = terrain_from_array(elevation=bed, dx=dx, dy=dy, row_order="north_to_south",
+                              vertical_datum="local")
+    np.testing.assert_array_equal(grid.dy, dy[::-1])
+    np.testing.assert_array_equal(grid.elevation, bed[::-1])
+    options = dict(solver_method=method, rainfall_series=([0., 1.], [.001, .001]),
+                   explicit_maximum_dt=.05)
+    model = create_model(terrain=grid, **options)
+    advance(model=model, end_time=.5)
+    checkpoint = tmp_path/"state.npz"
+    save_checkpoint(model=model, path=checkpoint)
+    fresh = create_model(terrain=grid, **options)
+    load_checkpoint(model=fresh, path=checkpoint)
+    for target in (model, fresh):
+        advance(model=target, end_time=1.)
+        budget = diagnostics(model=target)
+        assert abs(budget["residual_m3"]) < 1.e-12
+        assert budget["rain"] == pytest.approx(.001*dx.sum()*dy.sum(), abs=1.e-12)
+    np.testing.assert_array_equal(model.solver.get_water_depth(), fresh.solver.get_water_depth())
+    other = terrain_from_array(elevation=bed, dx=dx[::-1], dy=dy, row_order="north_to_south",
+                               vertical_datum="local")
+    with pytest.raises(ValueError):
+        load_checkpoint(model=create_model(terrain=other, **options), path=checkpoint)

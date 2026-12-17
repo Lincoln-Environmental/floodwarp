@@ -3,6 +3,7 @@
 from typing import Any
 
 import warp as wp
+from floodwarp.grid_metrics import cell_size
 from floodwarp.hancock_tiles import channel_kernel, scheduled_span, scheduled_index, scheduled_kernel
 from floodwarp.fv2_kernels import (
     DIRECTIONAL_CONTROL_SIZE, X_SIGNAL_RATE, Y_SIGNAL_RATE,
@@ -14,19 +15,14 @@ from floodwarp.fv2_kernels import (
 def predictor_cfl(h: wp.float64, u: wp.float64, v: wp.float64, dx: wp.float64, dy: wp.float64,
                   g: wp.float64, cfl: wp.float64, ctrl: wp.array(dtype=wp.float64)):
     c = wp.sqrt(g * h)
-    # Reduce before dividing. With common positive grid spacings the
-    # rounded bound is monotone in the fastest lane's signal.
+    # Restrict each lane using its own widths before the warp shuffle.
     if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
-        x = warp_cfl_extremum(wp.abs(u) + c, True)
-        y = warp_cfl_extremum(wp.abs(v) + c, True)
+        x = warp_cfl_extremum((wp.abs(u) + c) / dx, True)
+        y = warp_cfl_extremum((wp.abs(v) + c) / dy, True)
         if x >= wp.float64(0.0):
-            wp.atomic_max(ctrl, X_SIGNAL_RATE, x / dx)
+            wp.atomic_max(ctrl, X_SIGNAL_RATE, x)
         if y >= wp.float64(0.0):
-            wp.atomic_max(ctrl, Y_SIGNAL_RATE, y / dy)
-    elif dx == dy:
-        speed = warp_cfl_extremum(wp.max(wp.abs(u), wp.abs(v)) + c, True)
-        if speed >= wp.float64(0.0):
-            wp.atomic_min(ctrl, 17, wp.float64(0.5) * cfl / (speed / dx))
+            wp.atomic_max(ctrl, Y_SIGNAL_RATE, y)
     else:
         rate = warp_cfl_extremum(wp.max((wp.abs(u) + c) / dx, (wp.abs(v) + c) / dy), True)
         if rate >= wp.float64(0.0):
@@ -121,13 +117,14 @@ def predict(
     dry: wp.float64,
     cfl: wp.float64,
     mixed_predictor: int,
-    work: Any,
+    nx: int, metrics: wp.array(dtype=wp.vec3d), work: Any,
 ):
     k = scheduled_index(wp.tid(), work)
     if k < 0:
         return
+    size = cell_size(metrics, k, nx, dx, dy)
     predict_cell(
-        k, sx[k], sy[k], q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, dx, dy, g, dry, cfl, mixed_predictor
+        k, sx[k], sy[k], q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, size[0], size[1], g, dry, cfl, mixed_predictor
     )
 
 
@@ -156,14 +153,15 @@ def slopes_predict(
     types_x: wp.array(dtype=wp.int32),
     types_y: wp.array(dtype=wp.int32),
     free_slope: int,
-    work: Any,
+    metrics: wp.array(dtype=wp.vec3d), work: Any,
 ):
     k = scheduled_index(wp.tid(), work)
     if k < 0:
         return
-    x = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope, mixed_predictor)
-    y = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope, mixed_predictor)
-    predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, dx, dy, g, dry, cfl, mixed_predictor)
+    size = cell_size(metrics, k, nx, dx, dy)
+    x = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope, mixed_predictor, metrics)
+    y = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope, mixed_predictor, metrics)
+    predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, size[0], size[1], g, dry, cfl, mixed_predictor)
 
 
 @channel_kernel
@@ -188,7 +186,7 @@ def adaptive_predict(
     ny: int,
     types_x: wp.array(dtype=wp.int32),
     types_y: wp.array(dtype=wp.int32),
-    work: Any,
+    metrics: wp.array(dtype=wp.vec3d), work: Any,
 ):
     span = scheduled_span(wp.tid(), q.shape[0], work)
     for thread in range(span[0], span[1], span[2]):
@@ -205,8 +203,9 @@ def adaptive_predict(
             fallback[k] = wp.uint8(0)
             continue
         # Compile the default FP64 predictor without the mixed-advection branches.
-        x = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, 2, 1, 0)
-        y = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, 2, 1, 0)
+        size = cell_size(metrics, k, nx, dx, dy)
+        x = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, 2, 1, 0, metrics)
+        y = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, 2, 1, 0, metrics)
         # Zero reconstruction makes the Taylor increment exactly zero. Uniform
         # wet cells still constrain both characteristic speeds, even at rest.
         if x == wp.vec4d(wp.float64(0.0)) and y == wp.vec4d(wp.float64(0.0)):
@@ -217,6 +216,6 @@ def adaptive_predict(
             sx[k] = x
             sy[k] = y
             fallback[k] = wp.uint8(0)
-            predictor_cfl(v[0], v[1] * inv, v[2] * inv, dx, dy, g, cfl, ctrl)
+            predictor_cfl(v[0], v[1] * inv, v[2] * inv, size[0], size[1], g, cfl, ctrl)
             continue
-        predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, dx, dy, g, dry, cfl, 0)
+        predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, size[0], size[1], g, dry, cfl, 0)

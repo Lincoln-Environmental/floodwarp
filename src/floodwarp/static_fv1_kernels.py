@@ -71,10 +71,11 @@ def subfaces(ids: wp.array(dtype=wp.int32), q: wp.array(dtype=wp.vec3d),
              types: wp.array(dtype=wp.int32), stages: wp.array(dtype=wp.float64),
              flux: wp.array(dtype=wp.vec3d), pressure: wp.array(dtype=wp.vec2d),
              nx: int, ny: int, axis: int, g: wp.float64, dry: wp.float64,
-             momentum_mode: int, ctrl: wp.array(dtype=wp.float64), flux_mode: int):
+             momentum_mode: int, ctrl: wp.array(dtype=wp.float64), flux_mode: int,
+             metrics: wp.array(dtype=wp.vec3d)):
     face = ids[wp.tid()]
     faces_at(face, q, bed, active, types, stages, flux, pressure, nx, ny, axis,
-             g, dry, momentum_mode, ctrl, flux_mode, 0)
+             g, dry, momentum_mode, ctrl, flux_mode, 0, metrics)
 
 
 @wp.kernel

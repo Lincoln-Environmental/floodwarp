@@ -12,7 +12,7 @@ from floodwarp.model import Hyetograph
 pytestmark = pytest.mark.skipif(PRECISION_MODE != "fp64", reason="coarse FP64 derivative path")
 
 
-def channel(delta=0., *, profile=None, series=False, drain=False, method="green_ampt", device="cpu"):
+def channel(delta=0., *, profile=None, series=False, drain=False, method="green_ampt", device="cpu", graded=False):
     shape = (11, 17)
     rng = np.random.default_rng(332)
     bed = rng.uniform(.01, .04, shape)
@@ -34,7 +34,8 @@ def channel(delta=0., *, profile=None, series=False, drain=False, method="green_
     fields["boundary_stage_qx"] = np.full((11, 18), .22)
     d = {k: rng.normal(size=v.shape) * v * .05 for k, v in fields.items()}
     v = {k: val + delta*d[k] for k, val in fields.items()}
-    s = LocalInertialSolver(*shape, 1.1, .94, bed, v["manning_n"], active, device=device,
+    dx, dy = (np.linspace(.8, 1.3, 17), np.linspace(.85, 1.1, 11)) if graded else (1.1, .94)
+    s = LocalInertialSolver(*shape, dx, dy, bed, v["manning_n"], active, device=device,
                             validation_profile=profile, maximum_dt=.055 if series else .03,
                             infiltration_method="none" if method == "none" else "constant",
                             track_cumulative_face_volumes=True)
@@ -101,6 +102,7 @@ def forward(delta, schedule, **case):
     dict(series=True), dict(series=True, profile="lisflood_fp_acc"),
     dict(drain=True), dict(drain=True, profile="lisflood_fp_acc"),
     dict(method="exponential"), dict(method="constant"), dict(method="none"),
+    dict(graded=True), dict(graded=True, series=True, method="exponential"),
 ])
 def test_routed_products(case):
     s, d, options = channel(**case)
@@ -136,7 +138,11 @@ def test_routed_products(case):
     if options:
         adaptive = (forward(eps, None, **case) - forward(-eps, None, **case)) / (2*eps)
         discrepancy = np.linalg.norm(adaptive - t) / np.linalg.norm(adaptive)
-        assert .05 < discrepancy < .12
+        # Recomputing the schedule changes the sensitivity by a grid-dependent amount.
+        if case.get("graded"):
+            assert .01 < discrepancy < .05
+        else:
+            assert .05 < discrepancy < .12
 
 
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="CUDA unavailable")

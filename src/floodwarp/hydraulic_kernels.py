@@ -48,8 +48,13 @@ def _source(fn):
     node = ast.parse(inspect.getsource(fn.func)).body[0]
     node.decorator_list = []
     if fn.func.__module__ == fv1.__name__ and isinstance(fn, wp.Kernel):
-        inner = _source(getattr(fv1, node.name + "_at"))
-        node.body = ast.parse("k = wp.tid()").body + inner.body
+        inner = _source(getattr(fv1, node.name.removeprefix("grid_") + "_at"))
+        setup = "k = wp.tid()"
+        if node.name in ("grid_draining", "update"):
+            setup += "\nsize = cell_size(metrics, k, nx, dx, dy)\ndx = size[0]\ndy = size[1]"
+        if node.name == "limit_faces":
+            setup += "\nwidth = face_span(metrics, k, nx, axis, width)"
+        node.body = ast.parse(setup).body + inner.body
         if node.name == "apply_sources":
             node.body.pop()  # The receipt is not part of this kernel's API.
     if node.name == "primitive_contact":
@@ -137,7 +142,7 @@ def _compile(fn, mode, tiled):
         if ref == "wp.sqrt" and node.name != "primitive_contact32":
             call.func = ast.Name("_root", ast.Load())
         if isinstance(dep, wp.Function) and ref not in {
-            "indices", "neighbor", "scheduled_index", "predictor_cfl", "cfl_atomic_min", "cfl_atomic_max"
+            "cell_size", "increments", "face_span", "normal_spacing", "indices", "neighbor", "scheduled_index", "predictor_cfl", "cfl_atomic_min", "cfl_atomic_max"
         }:
             scope[("d_" if mode == "tangent" else "") + ref] = _specialise(dep, mode)
     node.name = name
@@ -186,7 +191,7 @@ def _norm_direction(v: wp.vec2d, dv: wp.vec2d):
     return wp.float64(0.0)
 
 
-_FIXED = {"bed", "schedule", "times", "rain_sum", "maximum", "inflow", "outflow", "step_scale",
+_FIXED = {"areas", "metrics", "bed", "schedule", "times", "rain_sum", "maximum", "inflow", "outflow", "step_scale",
           "old", "records"}
 
 
@@ -293,7 +298,7 @@ class _Direction:
             key = p(expr.func)
             args = list(map(p, expr.args))
             if key in ("int", "bool", "wp.tid", "wp.isfinite", "wp.uint8", "wp.vec2i", "wp.atomic_add",
-                       "wp.sign", "scheduled_index", "indices", "neighbor", "range"):
+                       "cell_size", "increments", "face_span", "normal_spacing", "wp.sign", "scheduled_index", "indices", "neighbor", "range"):
                 return None
             if key == "wp.where":
                 dl = self.diff(expr.args[1])

@@ -8,7 +8,7 @@ from floodwarp.full_swe_solver import FullSWESolver
 from floodwarp.fv2_solver import FV2Solver, HancockSolver, MUSCLEulerSolver
 
 
-def case(method, *, perturb=0., device="cpu", mode="sparse", mixed=False, predictor=None):
+def case(method, *, perturb=0., device="cpu", mode="sparse", mixed=False, predictor=None, graded=False):
     ny, nx = 5, 12
     rng = np.random.default_rng(3424)
     n = ny*nx
@@ -25,7 +25,8 @@ def case(method, *, perturb=0., device="cpu", mode="sparse", mixed=False, predic
     if predictor is not None:
         opts["flux_precision"] = "fp32_wet"
         opts["predictor_precision"] = predictor
-    s = method(nx=nx, ny=ny, dx=1., dy=.9, bed_elevation=bed, active_mask=np.ones_like(h),
+    dx, dy = (np.linspace(.7, 1.3, nx), np.linspace(1.1, .7, ny)) if graded else (1., .9)
+    s = method(nx=nx, ny=ny, dx=dx, dy=dy, bed_elevation=bed, active_mask=np.ones_like(h),
                manning_n=.03+perturb*d["manning"].reshape(h.shape), maximum_dt=.02,
                device=device, execution_mode=mode, **opts)
     s.q.assign(q + perturb*d["q"])
@@ -55,8 +56,9 @@ def forward(s):
 
 @pytest.mark.parametrize("method,mode", [(HancockSolver, "sparse"), (FV2Solver, "dynamic"),
                                          (FullSWESolver, "sparse"), (MUSCLEulerSolver, "dense")])
-def test_discrete_sweep(method, mode):
-    solver, rows, d, w = case(method, mode=mode)
+@pytest.mark.parametrize("graded", [False, True])
+def test_discrete_sweep(method, mode, graded):
+    solver, rows, d, w = case(method, mode=mode, graded=graded)
     m = HydraulicLinearization(solver, rows, checkpoint_budget=3)
     np.testing.assert_array_equal(m.replay(), m.predictions)
     tangent = m.jvp(d)
@@ -65,9 +67,10 @@ def test_discrete_sweep(method, mode):
     assert m.diagnostics["checkpoints"] <= 3
     np.testing.assert_array_equal(tangent, m.jvp(d))
     errors = []
-    for eps in [2.e-5, 2.e-6]:
-        hi = forward(case(method, mode=mode, perturb=eps)[0])
-        lo = forward(case(method, mode=mode, perturb=-eps)[0])
+    # On the graded RK2 mesh the larger perturbation crosses a limiter switch.
+    for eps in ([2.e-6, 2.e-7] if graded and method is FV2Solver else [2.e-5, 2.e-6]):
+        hi = forward(case(method, mode=mode, graded=graded, perturb=eps)[0])
+        lo = forward(case(method, mode=mode, graded=graded, perturb=-eps)[0])
         np.testing.assert_allclose((hi-lo)/(2*eps), tangent, rtol=1.e-6, atol=2.e-9)
         errors.append(abs((hi-m.predictions) @ w - eps*(tangent @ w)))
     assert errors[-1] < .03*errors[0] + 1.e-14

@@ -271,6 +271,8 @@ class FV2Solver(FullSWESolver):
         wp.launch(kernel=kernel, dim=count, inputs=inputs, device=self.device)
 
     def _launch_grid(self, kernel, count, inputs, *, layout):
+        if kernel is k.slopes:
+            inputs = [*inputs, self._metrics]
         ranged = getattr(kernel, "ranged", False)
         if self._hybrid is not None and hasattr(kernel, "channel_kernel"):
             runs = self._hybrid.runs
@@ -298,7 +300,7 @@ class FV2Solver(FullSWESolver):
             self._launch(k.begin_hancock, 1, [
                 ctrl, self._rain_times, self._rain_rates, f["fv2_cfl_predictor"],
                 *self._stage_series["x"], self._samples[0], *self._stage_series["y"], self._samples[1],
-                self._step_scale, self._donor_count, self.dx, self.dy,
+                self._step_scale, self._donor_count, self._dx, self._dy,
             ])
         else:
             self._launch(fv1.begin_step, 1, [ctrl, self._rain_times, self._rain_rates, len(self._times)])
@@ -391,22 +393,22 @@ class FV2Solver(FullSWESolver):
                     f["active"],
                     self._predictor_fallback,
                     ctrl,
-                    self.dx,
-                    self.dy,
+                    self._dx,
+                    self._dy,
                     self.gravity,
                     self.dry_depth,
                     self.cfl,
                 ]
                 one_sided = self.free_boundary_reconstruction == "one_sided"
                 if not self._fuse_prediction:
-                    self._launch_grid(predict, n, [*arguments, self._mixed_predictor], layout=0)
+                    self._launch_grid(predict, n, [*arguments, self._mixed_predictor, self.nx, self._metrics], layout=0)
                 elif compact and self.limiter == "adaptive" and one_sided and not self._mixed_predictor:
                     arguments.extend([self._shock_flags, f["bed"], self.nx, self.ny, f["types_x"], f["types_y"]])
-                    self._launch_grid(adaptive_predict, n, arguments, layout=0)
+                    self._launch_grid(adaptive_predict, n, [*arguments, self._metrics], layout=0)
                 else:
                     arguments.extend([self._mixed_predictor, self._shock_flags, f["bed"], self.nx, self.ny])
                     arguments.extend([self._limiter_code, f["types_x"], f["types_y"], int(one_sided)])
-                    self._launch_grid(slopes_predict, n, arguments, layout=0)
+                    self._launch_grid(slopes_predict, n, [*arguments, self._metrics], layout=0)
                 if type(self)._stage_forcing is not FV2Solver._stage_forcing:
                     self._stage_forcing(dest=face_q, stage=-1)
                     self._launch_grid(k.inverse_depth, n, [face_q, face_inverse, self.dry_depth], layout=0)
@@ -414,11 +416,11 @@ class FV2Solver(FullSWESolver):
                 self._launch_grid(k.contact_faces, n, [
                     face_q, face_inverse, f["bed"], f["active"], *self._slopes, ctrl,
                     *self._flux[stage], f["pressure_x"], f["pressure_y"], self.nx,
-                    self.dx, self.dy, self.gravity, self.dry_depth, self.cfl,
+                    self._dx, self._dy, self.gravity, self.dry_depth, self.cfl, self._metrics,
                 ], layout=0)
             if self._dynamic:
                 self._launch(k.reset_tiles, 1, self._face_tiles)
-            for axis, name, spacing in ((0, "x", self.dx), (1, "y", self.dy)):
+            for axis, name, spacing in ((0, "x", self._dx), (1, "y", self._dy)):
                 if not compact and forcing_stage and self._stage_identity[name] is not None:
                     self._launch(
                         k.forcing_time,
@@ -482,7 +484,7 @@ class FV2Solver(FullSWESolver):
                         # slopes. The exact dry shortcut excludes stages.
                         1 if compact else self._omit_dry,
                         self._mixed_flux,
-                        tiles,
+                        tiles, self._metrics,
                         indices,
                     ],
                 )
@@ -491,8 +493,8 @@ class FV2Solver(FullSWESolver):
             self._launch_grid(
                 k.donor_budget,
                 n,
-                [q, f["theta"], *self._flux[stage], ctrl, self.nx, self.dx, self.dy,
-                 f["active"], self._donors, self._donor_count],
+                [q, f["theta"], *self._flux[stage], ctrl, self.nx, self._dx, self._dy,
+                 f["active"], self._donors, self._donor_count, self._metrics],
                 layout=0,
             )
             if compact:
@@ -525,11 +527,11 @@ class FV2Solver(FullSWESolver):
                     f["pressure_y"],
                     ctrl,
                     self.nx,
-                    self.dx,
-                    self.dy,
+                    self._dx,
+                    self._dy,
                     self.gravity,
                     self.dry_depth,
-                    self._step_scale,
+                    self._step_scale, self._metrics,
                 ],
                 layout=0,
             )
@@ -545,7 +547,7 @@ class FV2Solver(FullSWESolver):
             ], layout=0)
         else:
             self._launch_grid(k.split_sources, n, [*source_args, 1 if self.method_name == "fv2" else 2], layout=0)
-        for axis, name, width in ((0, "x", self.dy), (1, "y", self.dx)):
+        for axis, name, width in ((0, "x", self._dy), (1, "y", self._dx)):
             flux = f["flux_" + name]
             self._launch_grid(
                 k.accept_faces,
@@ -563,7 +565,7 @@ class FV2Solver(FullSWESolver):
                     self.ny,
                     axis,
                     width,
-                    int(compact),
+                    int(compact), self._metrics,
                 ],
                 layout=axis + 1,
             )
@@ -646,7 +648,7 @@ class FV2Solver(FullSWESolver):
                 index=index, evaluation_time=start_time + evaluation_fractions[index] * duration,
                 quadrature_weight=weight, water_depth_start=depths[index],
                 water_depth_end=depths[index + 1],
-                qx_volume=weight * duration * self.dy * fluxes[0].numpy()[:, 0].reshape(self.ny, self.nx + 1),
+                qx_volume=weight * duration * np.asarray(self.dy).reshape(-1, 1) * fluxes[0].numpy()[:, 0].reshape(self.ny, self.nx + 1),
                 qy_volume=weight * duration * self.dx * fluxes[1].numpy()[:, 0].reshape(self.ny + 1, self.nx)))
         amounts = self._amounts.numpy().reshape(2, self.ny, self.nx, 2)
         sources = tuple(AcceptedSourceStage(phase, 0.5 * duration,

@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
+from floodwarp.refinement import axis_edges
 
 from ..interchange import import_transport_grid
 from ..mesh.structured3d import StructuredGrid3D
@@ -85,11 +86,11 @@ def _geometry_signature(grid: StructuredGrid3D) -> str:
 
 def _native_geometry_grid(geometry: Mapping[str, Any]) -> StructuredGrid3D:
     """Construct the geometry carried by a verified native system snapshot."""
-    if geometry.get("specific_storage") != 0.0:
+    if np.any(np.asarray(geometry.get("specific_storage")) != 0.0):
         raise ValueError("Native transport requires zero specific storage.")
     parameters = {
-        "x_faces": np.arange(geometry["nx"] + 1, dtype=float) * geometry["dx"],
-        "y_faces": np.arange(geometry["ny"] + 1, dtype=float) * geometry["dy"],
+        "x_faces": axis_edges(geometry["dx"], geometry["nx"]),
+        "y_faces": axis_edges(geometry["dy"], geometry["ny"]),
         "z_faces": -np.asarray(geometry["zeta_faces"])[::-1],
         "active": np.asarray(geometry["active"], dtype=bool)[::-1],
     }

@@ -7,6 +7,9 @@ and limitations. They are excluded from the main release artifacts. See
 [development scope](docs/DEVELOPMENT.md), [static controls](validation/static_review/REPORT.md)
 and [reconstruction investigation](validation/static_reconstruction_review/REPORT.md).
 
+[Rectilinear grid refinement](docs/grid_refinement.md) covers graded cell widths,
+DarcyWarp row order, conservative transfers and running the analytical example.
+
 The spatial UI is now also on main / v0.1.3. See the
 [spatial UI guide](docs/UI_SPATIAL.md). Original v0.1.2 distributions are unchanged.
 

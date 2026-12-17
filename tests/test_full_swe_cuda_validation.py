@@ -97,7 +97,7 @@ def test_shallow_donor_limits_the_complete_flux_vector_and_conserves_volume_on_c
     control[2]=.5
     ctrl=wp.array(control,dtype=wp.float64,device='cuda:0')
     wp.launch(kernel=kernels.draining,dim=2,inputs=[q,fx,fy,theta,ctrl,2,1.,1.],device='cuda:0')
-    wp.launch(kernel=kernels.limit_faces,dim=3,inputs=[fx,theta,active,volume,ctrl,2,1,0,1.],device='cuda:0')
+    wp.launch(kernel=kernels.limit_faces,dim=3,inputs=[fx,theta,active,volume,ctrl,2,1,0,1.,wp.empty(0,dtype=wp.vec3d,device="cuda:0")],device='cuda:0')
     limited=fx.numpy()[1]
     assert theta.numpy()[0]<1.
     np.testing.assert_allclose(actual=limited,desired=values[1]*.1,rtol=2.e-15,atol=0.)

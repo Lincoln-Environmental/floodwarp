@@ -1,6 +1,7 @@
 """Independent FP64 finite-volume SWE kernels. No local-inertial operators."""
 
 import warp as wp
+from floodwarp.grid_metrics import cell_size, face_span, increments
 
 
 @wp.func
@@ -291,8 +292,9 @@ def cfl_reduce(q: wp.array(dtype=wp.vec3d), active: wp.array(dtype=wp.int32),
                sy: wp.array(dtype=wp.float64), nx: int,
                ctrl: wp.array(dtype=wp.float64), dx: wp.float64, dy: wp.float64,
                g: wp.float64, dry: wp.float64, cfl: wp.float64, stage_momentum_mode: int,
-               linear_bed: int):
+               linear_bed: int, metrics: wp.array(dtype=wp.vec3d)):
     k = wp.tid()
+    size = cell_size(metrics, k, nx, dx, dy)
     if active[k] != 0:
         u = wp.float64(0.0)
         v = wp.float64(0.0)
@@ -333,7 +335,7 @@ def cfl_reduce(q: wp.array(dtype=wp.vec3d), active: wp.array(dtype=wp.int32),
                 if ghost[0] > dry:
                     velocity = wp.abs(ghost[1]) / ghost[0]
                 ay = wp.max(ay, velocity + wp.sqrt(g * wp.max(ghost[0],wp.float64(0.0))))
-        rate = ax / dx + ay / dy
+        rate = ax / size[0] + ay / size[1]
         if rate > wp.float64(0.0):
             wp.atomic_min(ctrl, 2, cfl / rate)
             wp.atomic_min(ctrl, 14, cfl / rate)
@@ -400,8 +402,9 @@ def star_cfl_reduce(q: wp.array(dtype=wp.vec3d), active: wp.array(dtype=wp.int32
         bx: wp.array(dtype=wp.int32), by: wp.array(dtype=wp.int32),
         sx: wp.array(dtype=wp.float64), sy: wp.array(dtype=wp.float64),
         nx: int, ny: int, ctrl: wp.array(dtype=wp.float64), dx: wp.float64, dy: wp.float64,
-        g: wp.float64, dry: wp.float64, cfl: wp.float64, stage_mode: int):
+        g: wp.float64, dry: wp.float64, cfl: wp.float64, stage_mode: int, metrics: wp.array(dtype=wp.vec3d)):
     k = wp.tid()
+    size = cell_size(metrics, k, nx, dx, dy)
     if active[k] == 0:
         return
     j = k/nx
@@ -469,7 +472,7 @@ def star_cfl_reduce(q: wp.array(dtype=wp.vec3d), active: wp.array(dtype=wp.int32
             else:
                 speed = wave_interval_bound(inside,outside,g,dry)
             rates[axis] = wp.max(rates[axis],speed)
-    rate = rates[0]/dx+rates[1]/dy
+    rate = rates[0]/size[0]+rates[1]/size[1]
     if rate > wp.float64(0.0):
         wp.atomic_min(ctrl,2,cfl/rate)
         wp.atomic_min(ctrl,14,cfl/rate)
@@ -482,7 +485,7 @@ def characteristic_source_bound(q: wp.array(dtype=wp.vec3d), active: wp.array(dt
                bx: wp.array(dtype=wp.int32), by: wp.array(dtype=wp.int32),
                sx: wp.array(dtype=wp.float64), sy: wp.array(dtype=wp.float64), bed: wp.array(dtype=wp.float64),
                nx: int, ctrl: wp.array(dtype=wp.float64), dx: wp.float64, dy: wp.float64,
-               g: wp.float64, dry: wp.float64, cfl: wp.float64):
+               g: wp.float64, dry: wp.float64, cfl: wp.float64, metrics: wp.array(dtype=wp.vec3d)):
     """Conservative envelope for every source-updated characteristic ghost.
 
     Rain dilutes velocity and withdrawal preserves it until the dry threshold.
@@ -492,6 +495,7 @@ def characteristic_source_bound(q: wp.array(dtype=wp.vec3d), active: wp.array(dt
     Only cells with actual sources need this additional (loose) bound.
     """
     k = wp.tid()
+    size = cell_size(metrics, k, nx, dx, dy)
     if active[k] != 0 and rain[k] + multiplier[k]*ctrl[12] + infil[k] + f0[k] > wp.float64(0.0):
         u = wp.float64(0.0)
         v = wp.float64(0.0)
@@ -512,7 +516,7 @@ def characteristic_source_bound(q: wp.array(dtype=wp.vec3d), active: wp.array(dt
             if by[face_y] == 3:
                 cb = wp.sqrt(g*wp.max(wp.float64(0.0),sy[face_y]-bed[k]))
                 ay = wp.max(ay,v+wp.float64(2.0)*ci+wp.float64(2.0)*cb+wp.max(ci,cb))
-        rate = ax/dx+ay/dy
+        rate = ax/size[0]+ay/size[1]
         if rate > wp.float64(0.0):
             wp.atomic_min(ctrl,2,cfl/rate)
             wp.atomic_min(ctrl,14,cfl/rate)
@@ -622,8 +626,7 @@ def fv1_minmod(a: wp.float64, b: wp.float64):
 def fv1_terrain_increment(
     k: int, q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
     active: wp.array(dtype=wp.int32), types: wp.array(dtype=wp.int32),
-    nx: int, ny: int, axis: int, dry: wp.float64,
-):
+    nx: int, ny: int, axis: int, dry: wp.float64, metrics: wp.array(dtype=wp.vec3d)):
     """Return limited surface and bed increments across one wet cell.
 
     Interior slopes use adjacent active wet cells. A FREE face can continue
@@ -643,19 +646,24 @@ def fv1_terrain_increment(
     hi = k + stride
     wet_lo = position > 0 and active[lo] != 0 and q[lo][0] > dry
     wet_hi = position + 1 < length and active[hi] != 0 and q[hi][0] > dry
+    factors = increments(metrics, k, nx, axis)
     dz = zero
     deta = zero
     if wet_lo and wet_hi:
         dz_lo = bed[k] - bed[lo]
         dz_hi = bed[hi] - bed[k]
-        dz = fv1_minmod(dz_lo, dz_hi)
-        deta = fv1_minmod((h - q[lo][0]) + dz_lo, (q[hi][0] - h) + dz_hi)
+        dz = fv1_minmod(dz_lo * factors[0], dz_hi * factors[1])
+        deta = fv1_minmod(((h - q[lo][0]) + dz_lo) * factors[0], ((q[hi][0] - h) + dz_hi) * factors[1])
     elif wet_lo and types[face_lo + stride] == 2:
         dz = bed[k] - bed[lo]
         deta = (h - q[lo][0]) + dz
+        dz *= factors[0]
+        deta *= factors[0]
     elif wet_hi and types[face_lo] == 2:
         dz = bed[hi] - bed[k]
         deta = (q[hi][0] - h) + dz
+        dz *= factors[1]
+        deta *= factors[1]
     if wp.float64(0.5) * wp.abs(deta - dz) >= h - dry:
         return flat
     return wp.vec2d(deta, dz)
@@ -677,7 +685,7 @@ def faces_at(k: int, q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64
           stages: wp.array(dtype=wp.float64), flux: wp.array(dtype=wp.vec3d),
           pressure: wp.array(dtype=wp.vec2d), nx: int, ny: int, axis: int,
           g: wp.float64, dry: wp.float64, stage_momentum_mode: int,
-          ctrl: wp.array(dtype=wp.float64), flux_mode: int, linear_bed: int):
+          ctrl: wp.array(dtype=wp.float64), flux_mode: int, linear_bed: int, metrics: wp.array(dtype=wp.vec3d)):
     if ctrl[7] < wp.float64(0.0):
         return
     left = int(-1)
@@ -724,9 +732,9 @@ def faces_at(k: int, q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64
         inc_l = wp.vec2d(wp.float64(0.0))
         inc_r = wp.vec2d(wp.float64(0.0))
         if al:
-            inc_l = fv1_terrain_increment(left, q, bed, active, types, nx, ny, axis, dry)
+            inc_l = fv1_terrain_increment(left, q, bed, active, types, nx, ny, axis, dry, metrics)
         if ar:
-            inc_r = fv1_terrain_increment(right, q, bed, active, types, nx, ny, axis, dry)
+            inc_r = fv1_terrain_increment(right, q, bed, active, types, nx, ny, axis, dry, metrics)
         # Allocate -g h d(eta) to the two momentum flux residuals. The
         # shared Riemann flux remains the sole conservative mass transport.
         correction = half * g * wp.vec2d(-ql[0] * inc_l[0], qr[0] * inc_r[0])
@@ -811,8 +819,8 @@ def faces(q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64),
           stages: wp.array(dtype=wp.float64), flux: wp.array(dtype=wp.vec3d),
           pressure: wp.array(dtype=wp.vec2d), nx: int, ny: int, axis: int,
           g: wp.float64, dry: wp.float64, stage_momentum_mode: int,
-          ctrl: wp.array(dtype=wp.float64), flux_mode: int, linear_bed: int):
-    faces_at(wp.tid(), q, bed, active, types, stages, flux, pressure, nx, ny, axis, g, dry, stage_momentum_mode, ctrl, flux_mode, linear_bed)
+          ctrl: wp.array(dtype=wp.float64), flux_mode: int, linear_bed: int, metrics: wp.array(dtype=wp.vec3d)):
+    faces_at(wp.tid(), q, bed, active, types, stages, flux, pressure, nx, ny, axis, g, dry, stage_momentum_mode, ctrl, flux_mode, linear_bed, metrics)
 
 
 @wp.func
@@ -836,6 +844,16 @@ def draining(q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d),
              fy: wp.array(dtype=wp.vec3d), theta: wp.array(dtype=wp.float64),
              ctrl: wp.array(dtype=wp.float64), nx: int, dx: wp.float64, dy: wp.float64):
     draining_at(wp.tid(), q, fx, fy, theta, ctrl, nx, dx, dy)
+
+
+@wp.kernel
+def grid_draining(q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d),
+                  fy: wp.array(dtype=wp.vec3d), theta: wp.array(dtype=wp.float64),
+                  ctrl: wp.array(dtype=wp.float64), nx: int, dx: wp.float64, dy: wp.float64,
+                  metrics: wp.array(dtype=wp.vec3d)):
+    k = wp.tid()
+    size = cell_size(metrics, k, nx, dx, dy)
+    draining_at(k, q, fx, fy, theta, ctrl, nx, size[0], size[1])
 
 
 @wp.func
@@ -868,8 +886,8 @@ def limit_faces_at(k: int, flux: wp.array(dtype=wp.vec3d), theta: wp.array(dtype
 @wp.kernel
 def limit_faces(flux: wp.array(dtype=wp.vec3d), theta: wp.array(dtype=wp.float64),
                 active: wp.array(dtype=wp.int32), volume: wp.array(dtype=wp.float64),
-                ctrl: wp.array(dtype=wp.float64), nx: int, ny: int, axis: int, width: wp.float64):
-    limit_faces_at(wp.tid(), flux, theta, active, volume, ctrl, nx, ny, axis, width)
+                ctrl: wp.array(dtype=wp.float64), nx: int, ny: int, axis: int, width: wp.float64, metrics: wp.array(dtype=wp.vec3d)):
+    limit_faces_at(wp.tid(), flux, theta, active, volume, ctrl, nx, ny, axis, face_span(metrics, wp.tid(), nx, axis, width))
 
 
 @wp.func
@@ -947,8 +965,9 @@ def update(q: wp.array(dtype=wp.vec3d), fx: wp.array(dtype=wp.vec3d), fy: wp.arr
            maximum: wp.array(dtype=wp.float64), inflow: wp.array(dtype=wp.float64),
            outflow: wp.array(dtype=wp.float64), ctrl: wp.array(dtype=wp.float64),
            nx: int, ny: int, dx: wp.float64, dy: wp.float64, g: wp.float64, dry: wp.float64,
-           linear_bed: int):
-    update_at(wp.tid(), q, fx, fy, px, py, active, manning, maximum, inflow, outflow, ctrl, nx, ny, dx, dy, g, dry, linear_bed)
+           linear_bed: int, metrics: wp.array(dtype=wp.vec3d)):
+    size = cell_size(metrics, wp.tid(), nx, dx, dy)
+    update_at(wp.tid(), q, fx, fy, px, py, active, manning, maximum, inflow, outflow, ctrl, nx, ny, size[0], size[1], g, dry, linear_bed)
 
 
 @wp.kernel

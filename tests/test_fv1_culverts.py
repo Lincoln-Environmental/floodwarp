@@ -178,3 +178,18 @@ def test_equal_water_levels_across_unequal_beds_are_stationary():
     solver.run_device_loop(duration=10.,use_cuda_graph=False)
     np.testing.assert_array_equal(solver.get_conservative_state(),initial)
     assert solver.get_structure_diagnostics()[0]['net_volume_m3']==0.
+
+
+@pytest.mark.parametrize("method", ["fv1", "hancock"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_unequal_endpoint_storage(method, reverse):
+    from floodwarp import create_overland_solver
+    solver = create_overland_solver(solver_method=method, nx=3, ny=1, dx=[1., 1.5, 2.], dy=1.,
+        bed_elevation=np.zeros((1, 3)), active_mask=np.array([[True, False, True]]),
+        manning_n=0., structures=[definition(diameter=10.)])
+    solver.set_water_depth(depth=np.array([[0., 0., 1.] if reverse else [1., 0., 0.]]))
+    solver.step(fixed_dt=.01)
+    depth = solver.get_water_depth()[0]
+    assert 0. < depth[0] < 1. and 0. < depth[2] < 1.
+    assert abs(solver.cumulative_accounting()["residual"]) < 1.e-14
+    assert (depth[2]-depth[0]) * (1 if reverse else -1) >= -1.e-15
