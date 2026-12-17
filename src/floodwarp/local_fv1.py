@@ -466,12 +466,13 @@ class LocalFV1Solver:
         from .local_sediment import LocalSediment
         return LocalSediment(self, initial_concentration, **options)
 
-    def create_solute_transport(self, initial_concentration=0.):
-        return LeafTransport(self.graph, (self.grid.n,), initial_concentration, self.time)
+    def create_solute_transport(self, initial_concentration=0., *, advection="upwind"):
+        """Create a local tracer with implicit upwind or bounded MUSCL advection."""
+        return LeafTransport(self.graph, (self.grid.n,), initial_concentration, self.time, advection=advection)
 
-    def create_heat_transport(self, initial_temperature, *, solid_capacity_m3=0.):
+    def create_heat_transport(self, initial_temperature, *, solid_capacity_m3=0., advection="upwind"):
         return LeafHeat(self.graph, (self.grid.n,), initial_temperature, self.time,
-                        solid_capacity_m3=solid_capacity_m3)
+                        solid_capacity_m3=solid_capacity_m3, advection=advection)
 
     def cumulative_accounting(self):
         rain, infil, added, removed = self.cells.totals.numpy().sum(0)

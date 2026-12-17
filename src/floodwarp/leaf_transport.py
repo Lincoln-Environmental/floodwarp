@@ -326,7 +326,8 @@ def _load(g: Connections, transfer: wp.array(dtype=wp.float64),
           retained: wp.array(dtype=wp.float64), mixture: int, normal: wp.array(dtype=wp.float64),
           tolerance: wp.float64, invalid: wp.array(dtype=wp.int32),
           forcing: wp.array(dtype=wp.vec4d), bulk: wp.array(dtype=wp.float64),
-          transmitted: wp.array(dtype=wp.float64), sink: wp.array(dtype=wp.float64)):
+          transmitted: wp.array(dtype=wp.float64), sink: wp.array(dtype=wp.float64),
+          capacities: wp.array(dtype=wp.vec4d)):
     i = wp.tid()
     # Validate the exact arrays consumed by this launch. A receipt may be
     # shared by several tracers and its device buffers remain mutable.
@@ -352,6 +353,8 @@ def _load(g: Connections, transfer: wp.array(dtype=wp.float64),
     removal = outgoing[i]
     if transmitted.shape[0] > 0:
         removal = transmitted[i]
+    if capacities.shape[0] > 0:
+        capacities[i] = wp.vec4d(start[i]+extra[i], volume, incoming[i], removal)
     if forcing.shape[0] > 0:
         # Independent load, conductance and conductance times exterior value.
         f = forcing[i]
@@ -416,7 +419,7 @@ def _ledger(c: wp.array(dtype=wp.float64), end: wp.array(dtype=wp.float64),
             rhs: wp.array(dtype=wp.float64), retained: wp.array(dtype=wp.float64),
             old: wp.array(dtype=wp.float64), source: wp.array(dtype=wp.float64),
             injected: wp.array(dtype=wp.float64), report: wp.array(dtype=wp.float64), lanes: int,
-            invalid: wp.array(dtype=wp.int32)):
+            invalid: wp.array(dtype=wp.int32), corrected: int, predictor: wp.array(dtype=wp.float64)):
     i = wp.tid()
     if i == 0:
         report[6] = wp.float64(invalid[0])
@@ -430,11 +433,20 @@ def _ledger(c: wp.array(dtype=wp.float64), end: wp.array(dtype=wp.float64),
         if retained[i] > wp.float64(0.):
             retained[i] = c[i]
             c[i] = wp.float64(0.)
+        if corrected == 0:
+            outgoing[i] = c[i]*outgoing[i]
+        elif end[i]+extra[i] == wp.float64(0.):
+            # The midpoint export is already recorded separately. A fully
+            # drained donor has no remaining aqueous concentration.
+            c[i] = wp.float64(0.)
+        export = outgoing[i]
         inventory = c[i]*(end[i]+extra[i]) + retained[i]
-        export = c[i]*outgoing[i]
         supplied = rhs[i]
         low = c[i]
         high = c[i]
+        if predictor.shape[0] > 0 and end[i]+extra[i] > wp.float64(0.):
+            low = wp.min(low, predictor[i])
+            high = wp.max(high, predictor[i])
         bound = old[i]
         if injected[i] > wp.float64(0.):
             bound = wp.max(bound, source[i])
@@ -455,13 +467,19 @@ def _ledger(c: wp.array(dtype=wp.float64), end: wp.array(dtype=wp.float64),
 
 
 class LeafTransport:
-    """Implicit upwind advection and scalar dispersion using accepted leaf transfers.
+    """Conservative advection and scalar dispersion using accepted leaf transfers.
+
+    Select advection="muscl" for a bounded second-order midpoint correction
+    in wet cells or "upwind" (default) for the implicit donor mixture.
 
     An additional immobile capacity in water-equivalent m³ allows passive heat
     with a shared temperature. Dispersion is in m²/s. State stays on the device.
     """
 
-    def __init__(self, graph, shape, initial, time_s, *, capacity_m3=0., signed=False):
+    def __init__(self, graph, shape, initial, time_s, *, capacity_m3=0., signed=False, advection="upwind"):
+        self.advection = advection
+        self._muscl = None
+        self._empty_capacities = wp.empty(0, dtype=wp.vec4d, device=graph.device)
         self.graph, self.shape, self.time_s = graph, shape, time_s
         self.signed = signed
         self.values = graph.upload(field(initial, shape, "initial concentration", nonnegative=not signed))
@@ -475,9 +493,24 @@ class LeafTransport:
         self._counter = None
         self._empty_forcing = wp.empty(0, dtype=wp.vec4d, device=graph.device)
         self._sink = graph.empty()
+        self._exported = wp.zeros_like(self.values)
         self.rhs, self.source, self._candidate, self._next_retained = (graph.empty() for _ in range(4))
         self.totals = wp.zeros(7, dtype=wp.float64, device=graph.device)
         self._invalid = wp.zeros(1, dtype=wp.int32, device=graph.device)
+
+    @property
+    def advection(self):
+        return self._advection
+
+    @advection.setter
+    def advection(self, scheme):
+        if scheme not in ("upwind", "muscl"):
+            raise ValueError("Choose advection='upwind' or 'muscl'")
+        self._advection = scheme
+
+    def exported_mass(self):
+        """Last accepted external exports per cell, in mass or heat budget units."""
+        return self._exported.numpy().reshape(self.shape).copy()
 
     def concentration(self):
         return self.values.numpy().reshape(self.shape).copy()
@@ -570,6 +603,11 @@ class LeafTransport:
             forcing = self._empty_forcing
         if transmitted is None:
             transmitted = self._zero
+        corrected = self.advection == "muscl"
+        if corrected and self._muscl is None:
+            from ._leaf_muscl import MidpointMUSCL
+            self._muscl = MidpointMUSCL(g)
+        capacities = self._muscl.volume if corrected else self._empty_capacities
         candidate, retained = self._candidate, self._next_retained
         wp.copy(self._adv, receipt.face_volumes)
         counter = self._zero
@@ -600,15 +638,26 @@ class LeafTransport:
                 g.conn, self._adv, receipt.water_start, receipt.water_end, receipt.injection,
                 receipt.extraction, self.extra, self.source, self.values, self.retained,
                 self.rhs, self._diag, retained, int(mixture), normal, receipt.tolerance_m3, self._invalid,
-                forcing, g.volumes, transmitted, self._sink])
+                forcing, g.volumes, transmitted, self._sink, capacities])
             if mixture:
                 it += self._solve_upwind(rtol, atol, maxiter, normal)
             else:
                 it += self.op.solve(self.rhs, candidate, rtol=rtol, atol=atol, maxiter=maxiter)
+            predictor = self._zero
+            if corrected:
+                if not mixture and not self.signed:
+                    # A correction can hide an extremum in the dispersive
+                    # predictor. Check both states in the same reduction.
+                    predictor = self._work
+                    wp.copy(predictor, candidate)
+                # Only hydraulic counterflow is advected. The fallback
+                # dispersion conductance in normal is already implicit.
+                self._muscl.apply(self, counter)
             self.totals.zero_()
             wp.launch(_ledger, dim=size, block_dim=lanes, device=g.device, inputs=[
                 candidate, receipt.water_end, self._sink, self.extra, self.rhs,
-                retained, self.values, self.source, receipt.injection, self.totals, lanes, self._invalid])
+                retained, self.values, self.source, receipt.injection, self.totals, lanes, self._invalid,
+                int(corrected), predictor])
             total, exported, supplied, minimum, maximum, bound, invalid = self.totals.numpy()
             if invalid:
                 raise ArithmeticError("Invalid or unbalanced water receipt")
@@ -631,6 +680,7 @@ class LeafTransport:
 
 
     def _commit_candidate(self, duration_s):
+        self._exported, self._sink = self._sink, self._exported
         self.values, self._candidate = self._candidate, self.values
         self.retained, self._next_retained = self._next_retained, self.retained
         self.time_s += duration_s
@@ -639,8 +689,9 @@ class LeafTransport:
 class LeafHeat(LeafTransport):
     """Passive sensible heat in water-equivalent units, including immobile capacity."""
 
-    def __init__(self, graph, shape, initial, time_s, *, solid_capacity_m3=0.):
-        super().__init__(graph, shape, initial, time_s, capacity_m3=solid_capacity_m3, signed=True)
+    def __init__(self, graph, shape, initial, time_s, *, solid_capacity_m3=0., advection="upwind"):
+        super().__init__(graph, shape, initial, time_s, capacity_m3=solid_capacity_m3,
+                         signed=True, advection=advection)
 
     def temperature(self):
         return self.concentration()

@@ -51,6 +51,6 @@ jobs:
           python -m pip install "shapely>=2"
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/examples/local_refinement.py"
-          python -I "$GITHUB_WORKSPACE/examples/local_refinement.py" --solver hancock
-          python -I "$GITHUB_WORKSPACE/examples/local_terrain.py" --solver fv2
-          python -I -m pytest --import-mode=importlib -q "$GITHUB_WORKSPACE/tests/test_local_refinement.py" "$GITHUB_WORKSPACE/tests/test_local_regressions.py" "$GITHUB_WORKSPACE/tests/test_local_order.py"
+          python -I "$GITHUB_WORKSPACE/examples/local_refinement.py" --solver hancock --advection muscl
+          python -I "$GITHUB_WORKSPACE/examples/local_terrain.py" --solver fv2 --advection muscl
+          python -I -m pytest --import-mode=importlib -q "$GITHUB_WORKSPACE/tests/test_local_refinement.py" "$GITHUB_WORKSPACE/tests/test_local_regressions.py" "$GITHUB_WORKSPACE/tests/test_local_order.py" "$GITHUB_WORKSPACE/tests/test_local_tracer_order.py"

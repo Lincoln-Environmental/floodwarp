@@ -13,7 +13,7 @@ import numpy as np
 from floodwarp import GridBuilder, create_local_solver, RectilinearGrid
 
 
-def run(method, device="cpu", solver_method="hancock"):
+def run(method, device="cpu", solver_method="hancock", advection="upwind"):
     data = Path(__file__).parent / "purau"
     metadata = json.loads((data / "provenance.json").read_text())
     step, _, x0, _, _, y1 = metadata["transform"][:6]
@@ -34,7 +34,7 @@ def run(method, device="cpu", solver_method="hancock"):
     bed = grid.remap(terrain[::-1], source=raster)
     flow = create_local_solver(grid, solver_method=solver_method, bed_elevation=bed, manning_n=.035, device=device,
                                boundaries={"north": "free"}, maximum_dt=.5)
-    tracer = flow.create_solute_transport()
+    tracer = flow.create_solute_transport(advection=advection)
     exported = 0.
     dt = .5
     # The breakpoints of the supplied piecewise-linear storm align with dt.
@@ -60,6 +60,7 @@ if __name__ == "__main__":
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--solver", choices=["hancock", "fv2", "fv1_muscl_euler", "fv1"],
                         default="hancock")
+    parser.add_argument("--advection", choices=["upwind", "muscl"], default="upwind")
     args = parser.parse_args()
     for method in ("blocks", "quadtree"):
-        run(method, args.device, args.solver)
+        run(method, args.device, args.solver, args.advection)

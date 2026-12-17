@@ -6,7 +6,7 @@ import numpy as np
 from floodwarp import GridBuilder, create_local_solver
 
 
-def run(method, n, device="cpu", solver_method="fv1"):
+def run(method, n, device="cpu", solver_method="fv1", advection="upwind"):
     builder = GridBuilder(extent=(-10., 0., 10., 2.), base_size=20/n)
     builder.refine_lines([[(0., 0.), (0., 2.)]], cell_size=10/n, buffer=.7)
     grid = builder.build(method=method, block_size=2)
@@ -20,7 +20,7 @@ def run(method, n, device="cpu", solver_method="fv1"):
 
     # Release a tracer into the moving water at t = 1 s.
     initial = (abs(x) < 1.).astype(float)
-    tracer = water.create_solute_transport(initial)
+    tracer = water.create_solute_transport(initial, advection=advection)
     mass = (initial*water.get_water_depth()) @ grid.areas
     for _ in range(8):
         receipt = water.step_with_receipt(remaining_time=.05)
@@ -37,7 +37,8 @@ if __name__ == "__main__":
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--solver", choices=["hancock", "fv2", "fv1_muscl_euler", "fv1"],
                         default="fv1")
+    parser.add_argument("--advection", choices=["upwind", "muscl"], default="upwind")
     args = parser.parse_args()
     for method in ("blocks", "quadtree"):
-        errors = [run(method, n, args.device, args.solver) for n in (40, 80, 160)]
+        errors = [run(method, n, args.device, args.solver, args.advection) for n in (40, 80, 160)]
         assert errors[0] > errors[1] > errors[2] and errors[2] < .006

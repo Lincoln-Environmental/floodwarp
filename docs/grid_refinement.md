@@ -181,7 +181,7 @@ water = create_overland_solver(grid=grid, solver_method="hancock",
                                bed_elevation=0., manning_n=.025, device="cpu")
 water.set_water_depth(.2)
 water.set_source_rates(rain=1.e-5, infil=2.e-6)
-tracer = water.create_solute_transport(1.)
+tracer = water.create_solute_transport(1., advection="muscl")
 receipt = water.step_with_receipt(remaining_time=.1)
 budget = tracer.advance(receipt, inflow=.5)
 print(receipt.duration_s, abs(receipt.defect()).max(), budget)
@@ -230,15 +230,16 @@ On FV2 the receipt contains the half-weighted sum of both accepted
 stage volumes. If the flow reverses, `counterflow_m3` retains the smaller
 of the two opposing volumes. Gross positive and negative transfers are
 `max(±face_volumes, 0) + counterflow_m3`. The solute, heat and sediment
-solvers use both donors. Their implicit upwind advection remains
-first order. The order of the water update is independent of tracer order.
+solvers use both donors with either advection scheme. Choose the
+[tracer order](#local-transport-and-verification) independently of the water solver.
 
 To couple to layered soil, give both solvers the same grid and terrain
 and call RichardsWarp's `advance_local_infiltration`. The default transfers
 actual prescribed infiltration. With `mode="head"` set surface infiltration
 to zero and let the solver determine infiltration and return flow from
 ponding and soil pressure. Both modes support paired solute and heat
-states. The receipt separates `rainfall_m3` and `interface_m3` (positive
+states. Select the same `advection` on both sides of each pair. The
+receipt separates `rainfall_m3` and `interface_m3` (positive
 downward) from total injection and extraction. The cumulative ledger
 counts infiltration and exfiltration separately.
 
@@ -250,7 +251,7 @@ requested. The following continues the surface example.
 
 ```python
 sediment = water.create_sediment_transport(
-    .2, bed_inventory=.1, settling_velocity=.002,
+    .2, advection="muscl", bed_inventory=.1, settling_velocity=.002,
     critical_shear_stress=1., erosion_coefficient=.0001)
 interval = water.step_with_receipt(remaining_time=.05)
 report = sediment.advance(interval, infiltration_transmission=0.)
@@ -258,7 +259,7 @@ print(report["suspended_mass"], report["bed_mass"], report["mass_error"])
 ```
 
 Concentrations use kg/m³ and bed inventory uses kg/m². Half steps of
-settling and erosion surround implicit transport. Settling velocity is
+settling and erosion surround the transport step. Settling velocity is
 in m/s. Erosion is limited by finite bed stock and scales with positive
 excess shear relative to the critical stress. Supply `bed_shear_pa` to
 override the endpoint mean. Infiltration carries the specified fraction
@@ -297,6 +298,32 @@ Prescribed boundary values add a source and an implicit removal. Read
 their net effect from the balance. Replaying an unbalanced receipt or
 one with a different mesh or clock fails before committing the tracer.
 
+Choose `advection="muscl"` in `create_solute_transport` or
+`create_heat_transport` for second-order advection in smooth wet regions.
+Keep `advection="upwind"` (default) to reproduce the implicit donor scheme.
+For suspended sediment the same option affects the mobile mass between
+bed exchanges. Use its report for the total export.
+
+MUSCL first computes the implicit concentration `c*` using the accepted
+water transfers. It reconstructs `(c_old + c*) / 2` with monotonized
+central slopes. At a split face, both sides use the same subface midpoint.
+For each direction, the gross water transfer times the difference between
+this trace and the implicit donor gives a mass correction. A flux limiter
+uses the two cells' available mass and concentration bounds. Each internal
+correction enters the two budgets with opposite signs.
+
+For full accuracy keep gross outgoing volume below half the starting
+capacity and gross incoming volume below half the ending capacity.
+Capacity includes stationary storage for heat. The correction tapers to
+zero as either ratio rises from 0.5 to 1. An empty cell at either endpoint
+uses implicit mixing on all its faces. Sharp fronts also engage the limiter.
+Dispersion stays implicit. The second-order result applies to advection.
+
+Use `tracer.exported_mass()` for external exports per cell from the last
+accepted step, including any implicit boundary removal. MUSCL time-centres
+advective withdrawals, so the final concentration times extracted volume
+can give the wrong export. The per-cell exports sum to `budget["exported"]`.
+
 Implicit upwind transport iterates nonnegative mixtures using accepted water
 transfers. With diffusion, the solver uses the corrected split-face stencil.
 If a corrected solute update becomes negative or exceeds the unforced
@@ -313,17 +340,26 @@ and graph replay for repeated operations. Run these checks from the checkout.
 
 ```sh
 python -m examples.local_refinement
-python -m examples.local_refinement --solver hancock
-python -m examples.local_terrain --solver fv2
-python -m pytest -q tests/test_local_refinement.py tests/test_local_regressions.py tests/test_local_order.py
+python -m examples.local_refinement --solver hancock --advection muscl
+python -m examples.local_terrain --solver fv2 --advection muscl
+python -m pytest -q tests/test_local_refinement.py tests/test_local_regressions.py tests/test_local_order.py tests/test_local_tracer_order.py
 python -m examples.local_refinement --device cuda:0
-python -m benchmarks.local_refinement --device cuda:0 --size 64 --steps 20 --solver fv2
+python -m benchmarks.local_refinement --device cuda:0 --size 64 --steps 20 --solver fv2 --advection muscl
 ```
 
 The benchmark excludes mesh construction, compilation and warmup. It
 synchronizes before and after timing accepted water and solute steps.
 Use `--device cpu` for a host run. The tests include cell-averaged cosine
 diffusion and a discontinuous tracer crossing split faces.
+
+The [MUSCL test](../tests/test_local_tracer_order.py) compares a translated
+smooth pulse against exact cell averages evaluated by quadrature.
+The surface test advects the pulse at 1 m/s for 0.2 s across the two
+2:1 transitions. Increasing the base resolution from 80 to 160 columns
+reduced mean absolute concentration error from 0.00162 to 0.000420 on
+blocks and 0.000433 on the quadtree. Upwind errors on the finer meshes
+were 0.0166 and 0.0170, respectively.
+
 The example checks convergence to the Ritter dry-bed dam-break solution
 and releases a tracer into the moving water after one second.
 
