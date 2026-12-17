@@ -12,5 +12,7 @@ __version__ = "0.2.0.dev0"
 __all__ = ["LocalInertialSolver", "FullSWESolver", "create_overland_solver", "ExperimentalSGSWarning"]
 
 from .refinement import GridBuilder, RectilinearGrid
+from .local_refinement import LocalGrid
+from .local_fv1 import LocalFV1Solver
 
-__all__ += ["GridBuilder", "RectilinearGrid"]
+__all__ += ["GridBuilder", "RectilinearGrid", "LocalGrid", "LocalFV1Solver"]

@@ -144,4 +144,12 @@ source revisions remain provenance metadata.
 `refinement.py` adapts the rectilinear portions of `DARCY_WARP_PACKAGE/grid.py`
 and `refinement.py` from [DarcyWarp](https://github.com/Lincoln-Environmental/DarcyWarp/tree/cbb51839089818b061eaab1fc8694ce0e4d60db3)
 under AGPL-3.0-or-later. Changes include south-first solver adapters and removal
-of groundwater package and local mesh dependencies.
+of groundwater package dependencies.
+
+`local_refinement.py`, `_leaf_faces.py` and additional feature mapping in
+`refinement.py` adapt `DARCY_WARP_PACKAGE/local_refinement.py`, `solvers/local_faces.py`,
+`grid.py` and `refinement.py` from [DarcyWarp](https://github.com/Lincoln-Environmental/DarcyWarp/tree/adc58dd82b45fd17967123ced26b6735eeab6776)
+under AGPL-3.0-or-later. The port retains the balanced leaf ordering and
+DISV geometry and specialises the face reconstruction to fully active flat
+layers. The diagonal conductivity reconstruction follows USGS MODFLOW 6
+XT3D (Techniques and Methods 6-A56).

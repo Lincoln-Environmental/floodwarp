@@ -48,7 +48,35 @@ def _row_overlap(old, new):
     return csr_matrix((np.diff(cuts), indices), shape=(len(new) - 1, len(old) - 1))
 
 
-class RectilinearGrid:
+class _FeatureMapping:
+    """Map point and linear stresses to structured cells or local leaves."""
+
+    def well_entries(self, wells):
+        """Map (x,y,layer,volumetric_rate) records, retaining duplicate wells."""
+        entries = []
+        for x, y, layer, q in wells:
+            cell = tuple(map(int, np.atleast_1d(self.world_to_cell(x, y))))
+            if not isinstance(layer, (int, np.integer)) or layer < 0 or not np.isfinite(q):
+                raise ValueError("Expected a nonnegative layer and a finite rate")
+            entries.append(((int(layer), *cell), float(q)))
+        return entries
+
+    def line_entries(self, line, *, layer, conductance_per_length, levels):
+        """Integrate boundary conductance and sample levels at each midpoint.
+
+        levels(chainage) returns (elevation,) for DRN, (stage, bottom) for
+        RIV or (external_head,) for a linear GHB. Sum coincident linear
+        boundary conductances and their head-weighted rates when rasterising.
+        """
+        if not np.isfinite(conductance_per_length) or conductance_per_length < 0:
+            raise ValueError("Expected finite nonnegative conductance per length")
+        return [
+            ((layer, *cell), (b - a) * conductance_per_length, *levels(0.5 * (a + b)))
+            for *cell, a, b in self.intersect_line(line)
+        ]
+
+
+class RectilinearGrid(_FeatureMapping):
     """Axis-aligned MODFLOW grid in projected units, row zero at the north.
 
     x_origin and y_origin are the lower-left coordinates. DELR runs west
@@ -188,6 +216,10 @@ class RectilinearGrid:
         Average intensive values such as recharge depth. Distribute extensive
         cell totals by overlap fraction. Re-locate point/line stresses instead.
         """
+        if hasattr(source, "_spatial_index"):
+            from .local_refinement import _remap_rectangles
+
+            return _remap_rectangles(values, source, self, extensive)
         if not isinstance(source, RectilinearGrid):
             # Accept the same public DIS geometry from the other two packages.
             try:
@@ -383,8 +415,18 @@ class GridBuilder:
             self._add(polygon if hasattr(polygon, "geom_type") else Polygon(polygon), cell_size, 0.0)
         return self
 
-    def build(self, *, max_growth_ratio=1.5, max_cells=None):
-        """Build a graded tensor grid, with an optional cap per layer."""
+    def build(self, *, method="rectilinear", max_growth_ratio=1.5, max_cells=None, block_size=4):
+        """Generate a rectilinear, block or quadtree mesh.
+
+        max_growth_ratio controls DIS grading. Locally refined grids always
+        use 2:1 balance. block_size is the tile width in base cells for blocks.
+        """
+        if method != "rectilinear":
+            return self.build_local(
+                method=method,
+                block_size=block_size,
+                max_cells=1_000_000 if max_cells is None else max_cells,
+            )
         if not np.isfinite(max_growth_ratio) or max_growth_ratio < 1:
             raise ValueError("max_growth_ratio must be at least one")
         axes = []
@@ -414,3 +456,9 @@ class GridBuilder:
                 stacklevel=2,
             )
         return grid
+
+    def build_local(self, *, method="quadtree", block_size=4, max_cells=1_000_000):
+        """Build a 2:1 balanced local grid. Cells have a shared footprint in all layers."""
+        from .local_refinement import build_local_grid
+
+        return build_local_grid(self, method=method, block_size=block_size, max_cells=max_cells)
