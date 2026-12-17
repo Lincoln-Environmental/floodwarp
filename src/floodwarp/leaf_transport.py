@@ -550,6 +550,7 @@ class LeafTransport:
         self._exported = wp.zeros_like(self.values)
         self.rhs, self.source, self._candidate, self._next_retained = (graph.empty() for _ in range(4))
         self.totals = wp.zeros(8, dtype=wp.float64, device=graph.device)
+        self._cpu_mixture = None
         self._progress = graph.empty(5)
         self._repeat = wp.empty(1, dtype=wp.int32, device=graph.device)
         self._device_loop = graph.device.is_cuda and wp.is_conditional_graph_supported()
@@ -649,12 +650,18 @@ class LeafTransport:
             wp.capture_launch(self._graphs[key])
             return 0
 
-        # CPU, older drivers and a final partial batch retain the same
+        if not device.is_cuda:
+            if self._cpu_mixture is None:
+                from ._leaf_cpu import CpuMixture
+                self._cpu_mixture = CpuMixture(self.graph)
+            return self._cpu_mixture.solve(self, normal, rtol, atol, maxiter)
+
+        # Older drivers and a final partial batch retain the same
         # four-sweep convergence check and exact user iteration cap.
         for start in range(0, maxiter, 4):
             count = min(4, maxiter-start)
             self._progress.zero_()
-            if device.is_cuda and count == 4:
+            if count == 4:
                 # The two candidate buffers alternate after each committed step.
                 key = self._candidate.ptr, normal.ptr
                 if key not in self._graphs:

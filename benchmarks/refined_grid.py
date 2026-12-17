@@ -45,10 +45,12 @@ def measure(n, steps, repeats, device, graded, method="hancock"):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--method", choices=("fv1", "hancock", "li"), default="hancock")
-    parser.add_argument("--device", default="cuda:0")
-    parser.add_argument("--size", type=int, default=512)
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--size", type=int)
     parser.add_argument("--steps", type=int, default=64)
     parser.add_argument("--repeats", type=int, default=5)
     args = parser.parse_args()
+    if args.size is None:
+        args.size = 20 if args.device == "cpu" else 512
     for graded in (False, True):
         print(measure(args.size, args.steps, args.repeats, args.device, graded, args.method))

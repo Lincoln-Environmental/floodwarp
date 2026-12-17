@@ -8,7 +8,7 @@ Each mesh is fixed for the run.
 
 The default method grades whole rows and columns.
 Use `max_cells` to limit the horizontal cell count before allocating the solver.
-For coupled models, build one grid and use its `solver_kwargs` for both solvers.
+For structured coupling, build one grid and use its `solver_kwargs` for both solvers.
 
 Install `python -m pip install -e ".[grid]"` for geometry features and polygon
 intersections. Direct widths and rectilinear overlap transfers only need the core installation.
@@ -31,6 +31,34 @@ solver.set_water_depth(depth=.2)
 solver.run_device_loop(duration=1.)
 print(solver.cumulative_accounting())
 ```
+
+## Using one plan across solvers
+
+`as_local_grid(plan)` accepts a rectilinear, block or quadtree plan built
+by DarcyWarp, FloodWarp or RichardsWarp. You can pass the original plan
+directly to either package's `create_local_solver`. To share one mesh for
+surface and soil, pass the same returned view to both factories.
+
+```python
+from floodwarp import GridBuilder, as_local_grid
+
+plan = GridBuilder(extent=(0., 0., 8., 4.), base_size=1.).build()
+grid = as_local_grid(plan)
+x, y = grid.centres.T
+print(grid.n, grid.areas.sum(), grid.boundary_cells("north"))
+```
+
+The local solver uses **flat** fields. On a DIS plan, index
+`row * plan.nx + column` preserves north-first row order. Flatten a DIS
+field with `field.reshape(-1)`, or `field.reshape(layers, -1)` for soil.
+Existing local plans keep their leaf IDs. Interior volumes are positive
+east, north and down. The structured solver interface below still uses
+south-first native arrays.
+
+Both refinement benchmarks default to CPU. The CPU tracer iteration packs
+the incoming donors once per interval, in the same order as the device
+kernel. It reuses storage and checks convergence every four sweeps or at
+the exact iteration limit. Use `--device cuda:0` to benchmark on NVIDIA hardware.
 
 ## Coordinates and field transfers
 
@@ -79,7 +107,7 @@ Run from the checkout after installation.
 ```sh
 python -m examples.refined_flow
 python -m pytest -q tests/test_refinement.py tests/test_refined_flow.py tests/test_hancock_compact.py
-python -m benchmarks.refined_grid --device cuda:0 --size 512 --steps 64
+python -m benchmarks.refined_grid --device cpu --size 20 --steps 8
 ```
 
 The example compares the depth after one second with Ritter's dry-bed solution
@@ -233,9 +261,16 @@ of the two opposing volumes. Gross positive and negative transfers are
 solvers use both donors with either advection scheme. Choose the
 [tracer order](#local-transport-and-verification) independently of the water solver.
 
-To couple to layered soil, give both solvers the same grid and terrain
-and call RichardsWarp's `advance_local_infiltration`. The default transfers
-actual prescribed infiltration. With `mode="head"` set surface infiltration
+Use RichardsWarp's `advance_local_infiltration` for layered soil.
+The local grids can differ in cell size and layout. Give them the same
+outer extent, active footprint and consistent terrain. The grid extra
+provides the overlap mapping. Each overlap can infiltrate or return water
+independently. Surface momentum leaves with the gross infiltrating volume.
+Groundwater returns at rest. The surface receipt reports net infiltration
+per cell, and cumulative accounting reports both gross directions.
+See the [paired CPU benchmarks](https://github.com/Lincoln-Environmental/RichardsWarp/blob/dev/docs/cpu_refinement.md).
+
+The default transfers actual prescribed infiltration. With `mode="head"` set surface infiltration
 to zero and let the solver determine infiltration and return flow from
 ponding and soil pressure. Both modes support paired solute and heat
 states. Select the same `advection` on both sides of each pair. The
@@ -357,7 +392,7 @@ python -m examples.local_terrain --solver fv2
 python -m pytest -q tests/local
 python -m pytest -q tests/local --full-refinement
 python -m examples.local_refinement --device cuda:0
-python -m benchmarks.local_refinement --device cuda:0 --size 64 --steps 20 --solver fv2
+python -m benchmarks.local_refinement --device cpu --size 20 --steps 8 --solver fv2
 ```
 
 The benchmark excludes mesh construction, compilation and warmup. It

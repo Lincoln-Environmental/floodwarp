@@ -6,6 +6,7 @@ import numpy as np
 import warp as wp
 
 from . import full_swe_kernels as swe
+from .local_refinement import as_local_grid
 from .leaf_transport import (
     DEFAULT_LOCAL_ADVECTION, Connections, LeafGraph, LeafHeat, LeafTransport, LeafWaterReceipt,
     connections, field, reduction_size,
@@ -207,24 +208,31 @@ def _update(c: Cells, f: Faces, ctrl: wp.array(dtype=wp.float64), interior: int,
 
 
 @wp.kernel
-def _exchange(c: Cells, down: wp.array(dtype=wp.float64), dry: wp.float64,
+def _exchange(c: Cells, down: wp.array(dtype=wp.float64), gross: wp.array(dtype=wp.vec2d),
+              dry: wp.float64,
               ctrl: wp.array(dtype=wp.float64)):
     # Complete the source stage with the finite-supply Richards top flux.
     # Outgoing water carries local momentum. Return flow enters at rest.
     i = wp.tid()
     removal = wp.max(wp.float64(0.), down[i])
     addition = wp.max(wp.float64(0.), -down[i])
+    if gross.shape[0] > 0:
+        # Different parts of one cell may drain and receive water at once.
+        # Only the drained fraction removes horizontal momentum.
+        removal = gross[i][0]
+        addition = gross[i][1]
     available = c.end[i]
-    depth = (available-down[i])/c.area[i]
-    if not wp.isfinite(depth) or depth < wp.float64(0.):
+    net = down[i]
+    depth = (available-net)/c.area[i]
+    if not wp.isfinite(depth) or depth < wp.float64(0.) or removal > available:
         wp.atomic_max(ctrl, 4, wp.float64(1.))
         return
     factor = wp.float64(0.)
     if depth > dry and available > wp.float64(0.):
         factor = (available-removal)/available
     c.q[i] = wp.vec3d(depth, factor*c.q[i][1], factor*c.q[i][2])
-    c.end[i] = available-down[i]
-    c.transfer[i] = down[i]
+    c.end[i] = available-net
+    c.transfer[i] = net
     c.incoming[i] += addition
     c.outgoing[i] += removal
     c.returned[i] += addition
@@ -271,6 +279,7 @@ class LocalFV1Solver:
                 0 < cfl <= 1 and gravity > 0 and dry_depth >= 0 and maximum_dt > 0 and 0 <= minimum_dt <= maximum_dt):
             raise ValueError("Invalid local SWE time control or gravity")
         self.minimum_dt = minimum_dt
+        grid = as_local_grid(grid)
         self.grid, self.device = grid, wp.get_device(device)
         self.gravity, self.dry_depth, self.cfl, self.maximum_dt = gravity, dry_depth, cfl, maximum_dt
         self.time, self.steps, self.initial_volume = 0., 0, 0.
@@ -321,6 +330,7 @@ class LocalFV1Solver:
         self._graph = None
         self._record_shear = False
         self._counterflow = None
+        self._no_gross = wp.empty(0, dtype=wp.vec2d, device=device)
         self._backup = wp.empty_like(c.q), wp.empty_like(c.totals), wp.empty_like(c.returned)
 
     def set_water_depth(self, depth):
@@ -446,11 +456,11 @@ class LocalFV1Solver:
                                 counterflow_m3=(wp.clone(self._counterflow)
                                                 if self._counterflow is not None else None))
 
-    def _finish_exchange(self, receipt, down):
+    def _finish_exchange(self, receipt, down, *, gross=None):
         """Finish a provisional water step inside advance_local_infiltration."""
         c = self.cells
         wp.launch(_exchange, dim=self.grid.n, device=self.device, inputs=[
-            c, down, self.dry_depth, self.ctrl])
+            c, down, self._no_gross if gross is None else gross, self.dry_depth, self.ctrl])
         if self.ctrl.numpy()[4]:
             raise ArithmeticError("Soil exchange exceeds available surface water")
         return replace(receipt, water_end=wp.clone(c.end), injection=wp.clone(c.incoming),

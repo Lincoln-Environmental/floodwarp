@@ -450,7 +450,7 @@ class LocalMUSCLEulerSolver(_LocalMUSCL):
 
 
 def create_local_solver(grid, *, solver_method=DEFAULT_SOLVER_METHOD, **kwargs):
-    """Create an SWE solver on a block or quadtree mesh, defaulting to Hancock."""
+    """Create a local SWE solver on a DIS, block or quadtree plan. Defaults to Hancock."""
     methods = {"fv1": LocalFV1Solver, "fv1_hancock": LocalHancockSolver,
                "fv2": LocalFV2Solver, "fv1_muscl_euler": LocalMUSCLEulerSolver}
     cls = methods.get(canonical_solver_method(method=solver_method))

@@ -243,6 +243,12 @@ class RectilinearGrid(_FeatureMapping):
         Average intensive values such as recharge depth. Distribute extensive
         cell totals by overlap fraction. Re-locate point/line stresses instead.
         """
+        if hasattr(source, "plan") and hasattr(source.plan, "delr"):
+            array = np.asarray(values)
+            if array.shape[-1:] != (source.n,):
+                raise ValueError("Expected flat DIS fields")
+            source = source.plan
+            values = array.reshape(*array.shape[:-1], source.ny, source.nx)
         if hasattr(source, "_spatial_index"):
             from .local_refinement import _remap_rectangles
 

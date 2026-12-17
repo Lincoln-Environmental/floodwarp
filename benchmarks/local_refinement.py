@@ -59,8 +59,8 @@ def measure(method, n, steps, device, solver_method="fv1",
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--device", default="cuda:0")
-    parser.add_argument("--size", type=int, default=64)
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--size", type=int)
     parser.add_argument("--steps", type=int, default=20)
     parser.add_argument("--solver", choices=["hancock", "fv2", "fv1_muscl_euler", "fv1"],
                         default="fv1")
@@ -69,6 +69,8 @@ if __name__ == "__main__":
     parser.add_argument("--tracer-only", action="store_true",
                         help="Replay steady transfers, excluding the water solve from timing")
     args = parser.parse_args()
+    if args.size is None:
+        args.size = 20 if args.device == "cpu" else 64
     if min(args.size, args.steps) < 1:
         parser.error("size and steps must be positive")
     for method in ("blocks", "quadtree"):

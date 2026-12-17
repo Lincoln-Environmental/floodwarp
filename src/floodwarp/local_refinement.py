@@ -9,10 +9,99 @@ import numpy as np
 from .refinement import _FeatureMapping, _check_extent, _unit_edges
 
 
+def as_local_grid(plan):
+    """Expose a DIS, block or quadtree plan as east/north faces, in input order.
+
+    DIS leaf i corresponds to row * nx + column (north-first). Use the same
+    returned object for coupled models to avoid building an overlap map.
+    Existing leaf plans, including DarcyWarp plans, pass through unchanged.
+    """
+    if hasattr(plan, "delr") and hasattr(plan, "delc"):
+        return _RectilinearCells(plan)
+    if all(hasattr(plan, key) for key in ("n", "centres", "widths", "areas", "left", "right", "axis", "span")):
+        return plan
+    raise TypeError("Expected a rectilinear, block or quadtree grid")
+
+
+class _RectilinearCells(_FeatureMapping):
+    """A flat view of a DIS plan for local solvers. No raster remapping."""
+
+    method = "rectilinear"
+
+    def __init__(self, plan):
+        self.plan = plan
+        self.extent = plan.extent
+        self.n = plan.nx * plan.ny
+        ids = np.arange(self.n).reshape(plan.ny, plan.nx)
+        x, y = np.meshgrid(plan.x_centres, plan.y_centres)
+        self.centres = np.column_stack((x.ravel(), y.ravel()))
+        self.widths = np.column_stack((np.tile(plan.delr, plan.ny), np.repeat(plan.delc, plan.nx)))
+        self.areas = self.widths.prod(axis=1)
+        self.level = np.zeros(self.n, dtype=int)
+        # DIS row numbers increase southwards. Flux orientation is positive north.
+        self.left = np.r_[ids[:, :-1].ravel(), ids[1:].ravel()]
+        self.right = np.r_[ids[:, 1:].ravel(), ids[:-1].ravel()]
+        self.axis = np.zeros(self.left.size, dtype=int)
+        self.axis[ids[:, :-1].size:] = 1
+        self.span = self.widths[self.left, 1-self.axis]
+        self._sides = {"west": ids[:, 0], "east": ids[:, -1], "south": ids[-1], "north": ids[0]}
+        for a in (self.centres, self.widths, self.areas, self.level, self.left, self.right,
+                  self.axis, self.span, *self._sides.values()):
+            a.setflags(write=False)
+
+    @property
+    def cell_areas(self):
+        return self.areas
+
+    @property
+    def solver_kwargs(self):
+        return {"grid": self}
+
+    def boundary_cells(self, side):
+        if side not in self._sides:
+            raise ValueError("Expected west, east, south or north")
+        return self._sides[side]
+
+    def boundary_spans(self, side):
+        return self.widths[self.boundary_cells(side), int(side in ("west", "east"))]
+
+    def world_to_cell(self, x, y):
+        row, col = self.plan.world_to_cell(x, y)
+        return row*self.plan.nx + col
+
+    def cell_to_world(self, cell):
+        return self.plan.cell_to_world(*np.divmod(cell, self.plan.nx))
+
+    def intersect_line(self, line):
+        return [(row*self.plan.nx+col, start, end)
+                for row, col, start, end in self.plan.intersect_line(line)]
+
+    def intersect_polygon(self, polygon):
+        rows, cols, areas = self.plan.intersect_polygon(polygon)
+        return rows*self.plan.nx+cols, areas
+
+    def summary(self, *, layers=1, bytes_per_cell=None):
+        return self.plan.summary(layers=layers, bytes_per_cell=bytes_per_cell)
+
+    def remap(self, values, *, source, extensive=False):
+        # DIS-to-DIS transfers need no spatial index or geometry dependencies.
+        if hasattr(getattr(source, "plan", source), "delr"):
+            from .refinement import RectilinearGrid
+
+            target = self.plan
+            if not isinstance(target, RectilinearGrid):
+                target = RectilinearGrid(delr=target.delr, delc=target.delc,
+                                         x_origin=self.extent[0], y_origin=self.extent[1])
+            mapped = target.remap(values, source=source, extensive=extensive)
+            return mapped.reshape(*mapped.shape[:-2], self.n)
+        return _remap_rectangles(values, source, self, extensive)
+
+
 def _boxes(grid):
     """Unit-extent boxes in field order, preserving common integer vertices."""
     import shapely as sh
 
+    grid = getattr(grid, "plan", grid)
     if hasattr(grid, "delr"):
         x, y = _unit_edges(grid.delr), _unit_edges(grid.delc[::-1])[::-1]
         return sh.box(x[:-1], y[1:, None], x[1:], y[:-1, None]).ravel()

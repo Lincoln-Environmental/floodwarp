@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from floodwarp import GridBuilder, LocalFV1Solver, LocalGrid, RectilinearGrid
+from floodwarp import GridBuilder, LocalFV1Solver, LocalGrid, RectilinearGrid, as_local_grid
 
 sh = pytest.importorskip("shapely", minversion="2")
 
@@ -29,7 +29,14 @@ def test_geometry_and_transfer(builder, method):
             np.testing.assert_allclose(total, span)
     coarse = RectilinearGrid.uniform(nx=10, ny=6, dx=1.0)
     values = np.arange(120.0).reshape(2, 6, 10)
-    local = g.remap(values, source=coarse)
+    cells = as_local_grid(coarse)
+    flat = cells.remap(values, source=coarse)
+    np.testing.assert_allclose(flat, values.reshape(2, -1))
+    np.testing.assert_allclose(coarse.remap(flat, source=cells), values)
+    np.testing.assert_array_equal(cells.world_to_cell(*cells.centres.T), np.arange(cells.n))
+    np.testing.assert_allclose(np.array(cells.cell_to_world(np.arange(cells.n))).T, cells.centres)
+    assert np.all(cells.centres[cells.right, cells.axis] > cells.centres[cells.left, cells.axis])
+    local = g.remap(flat, source=cells)
     mass = g.remap(values, source=coarse, extensive=True)
     np.testing.assert_allclose(local * g.areas, mass)
     np.testing.assert_allclose(coarse.remap(mass, source=g, extensive=True), values)

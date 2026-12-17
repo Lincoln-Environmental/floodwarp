@@ -14,6 +14,9 @@ MUSCL–Hancock or choose `"fv2"` for second-order Runge–Kutta stepping.
 Local solute, heat and suspended sediment transport uses bounded MUSCL
 by default. Pass `advection="upwind"` to retain the implicit donor scheme.
 Run `python -m pytest -q tests/local` for the refinement checks.
+The [cloud CPU benchmarks](https://github.com/Lincoln-Environmental/RichardsWarp/blob/dev/docs/cpu_refinement.md)
+compare hydraulic and tracer error at a 1% target and exercise two-way
+exchange between different surface and soil grids.
 Install the `grid` extra for feature-based refinement. Run the
 [Orton Bradley crop](examples/local_terrain.py) with rainfall and tracer,
 or see the guide for local sediment transport and soil exchange.

@@ -7,6 +7,7 @@ from floodwarp import (
     GridBuilder,
     LocalFV1Solver,
     LocalHancockSolver,
+    RectilinearGrid,
     create_local_solver,
     create_overland_solver,
 )
@@ -249,7 +250,7 @@ def test_rk2_stage_reversal(wave_mesh, device):
 
 def test_flat_uniform_limit_matches_structured_scheme(device):
     solver = 'fv1_muscl_euler'
-    grid = GridBuilder(extent=(0.0, 0.0, 16.0, 12.0), base_size=1.0).build_local()
+    plan = RectilinearGrid.uniform(nx=16, ny=12, dx=1.0)
     options = dict(
         explicit_minimum_dt=0.0,
         explicit_maximum_dt=0.01,
@@ -262,13 +263,19 @@ def test_flat_uniform_limit_matches_structured_scheme(device):
     native = create_overland_solver(
         nx=16, ny=12, dx=1.0, dy=1.0, active_mask=np.ones((12, 16), bool), **options
     )
-    local = create_overland_solver(grid=grid, **options)
+    local = create_local_solver(
+        plan, solver_method=solver, device=device, manning_n=0.0, maximum_dt=0.01, limiter="mc"
+    )
+    grid = local.grid
     x, y = grid.centres.T
     h = 0.3 + 0.1 * np.exp(-((x - 7.0) ** 2 + (y - 5.0) ** 2) / 10.0)
-    native.set_water_depth(depth=h.reshape(12, 16))
+    native.set_water_depth(depth=plan.to_native(h.reshape(12, 16)))
     local.set_water_depth(h)
     native.run_device_loop(duration=0.1)
     local.run_device_loop(duration=0.1)
     np.testing.assert_allclose(
-        local.get_conservative_state(), native.get_conservative_state().reshape(-1, 3), atol=5.0e-14, rtol=0.0
+        local.get_conservative_state(),
+        native.get_conservative_state()[::-1].reshape(-1, 3),
+        atol=5.0e-14,
+        rtol=0.0,
     )
