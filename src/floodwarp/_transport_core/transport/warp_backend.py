@@ -500,16 +500,27 @@ class WarpTransportBackend:
     :param device: Warp device identifier, including ``"cpu"`` for kernel checks.
     :param use_cuda_graphs: Capture fixed explicit stages on CUDA by default.
         Disable to execute the identical stage kernels without capture.
+    :param linear_preconditioner: Diagonal scaling or a CPU packed V-cycle.
     """
 
     name = "warp"
 
     def __init__(
-        self, problem: Any, device: str = "cpu", use_cuda_graphs: bool = True
+        self, problem: Any, device: str = "cpu", use_cuda_graphs: bool = True,
+        *, linear_preconditioner: str = "diagonal",
     ) -> None:
         self.problem = problem
         self._device = wp.get_device(device)
         self.device = str(self._device)
+        if linear_preconditioner not in ("diagonal", "packed"):
+            raise ValueError("linear_preconditioner must be diagonal or packed.")
+        self._packed = None
+        if linear_preconditioner == "packed":
+            if not self._device.is_cpu:
+                raise ValueError("packed requires the Warp CPU backend.")
+            from .packed import make_packed_cycle
+
+            self._packed = make_packed_cycle(problem)
         self.shape = tuple(problem.shape)
         self.size = int(problem.size)
         self.n_faces = int(problem.n_faces)
@@ -863,6 +874,9 @@ class WarpTransportBackend:
         )
 
     def _apply_preconditioner(self, values: Any, output: Any) -> None:
+        if self._packed is not None:
+            self._packed.apply(values, output)
+            return
         wp.launch(
             _precondition,
             dim=self.size,
@@ -962,6 +976,8 @@ class WarpTransportBackend:
         if method == "ssprk2":
             self._explicit_trial(advection)
         else:
+            if self._packed is not None:
+                self._packed.prepare(float(dt))
             linear_converged, linear_iterations, linear_residual = self._implicit_trial(
                 relative_tolerance=relative_tolerance,
                 absolute_tolerance=absolute_tolerance,

@@ -19,6 +19,9 @@ Use the complete-event runtime and reference uncertainty when choosing an
 execution mode. [Measurements and limitations](../validation/hancock_long_storm_review/REPORT.md)
 and [structure inputs](HANCOCK_STRUCTURES.md).
 
+[CPU solver measurements](CPU_SOLVERS.md) cover forward tile scheduling,
+optional CPU graph replay, local wetting fronts and packed implicit transport.
+
 Work on dev. main receives ordinary validated merges/fast-forwards. This
 repository has independent history; do not change the original Overlander
 research checkout as part of FloodWarp maintenance.

@@ -4063,6 +4063,28 @@ class LocalInertialSolver:
             end_time_s=end_s,
         )
 
+    def _buffer_wetting_front(self, guard_depth):
+        """Refine the dry side of the front before enforcing the 2:1 level limit."""
+        from scipy.ndimage import maximum_filter
+
+        # In one base tick a cell can pass water across one face. Use a
+        # conservative square around possible donors until the next rebuild.
+        # CPU Warp arrays give writable views. Never run this on a CUDA copy.
+        ticks = int(self._lts_schedule_control.numpy()[LTS_CTRL_MACRO_TICKS])
+        levels = self._lts_cell_levels.numpy()
+        wet = self.cfl_depth.numpy() > 0.0
+        bx = np.isin(self.boundary_type_qx.numpy(), (
+            BOUNDARY_SPECIFIED_STAGE, BOUNDARY_MASKED_WEST_STAGE, BOUNDARY_MASKED_EAST_STAGE,
+        ))
+        by = np.isin(self.boundary_type_qy.numpy(), (
+            BOUNDARY_SPECIFIED_STAGE, BOUNDARY_MASKED_NORTH_STAGE, BOUNDARY_MASKED_SOUTH_STAGE,
+        ))
+        wet |= bx[:, :-1] | bx[:, 1:] | by[:-1] | by[1:]
+        near = maximum_filter(wet & (levels >= 0), size=2 * ticks + 1, mode="constant")
+        refine = near & (self.water_depth.numpy() <= guard_depth) & (levels > 0)
+        levels[refine] = 0
+        return int(np.count_nonzero(refine))
+
     def _prepare_lts_schedule(
         self,
         cap_dt: float,
@@ -4074,6 +4096,7 @@ class LocalInertialSolver:
         promotion_margin: float,
         guard_depth: float,
         drainage_max_level: int,
+        buffer_wetting_front: bool = False,
     ) -> dict[str, object]:
         """Build one compact power-of-two LTS schedule with device-side control.
 
@@ -4272,6 +4295,8 @@ class LocalInertialSolver:
                 device=self.device,
             )
 
+        buffered = self._buffer_wetting_front(guard_depth) if buffer_wetting_front else 0
+
         # The actual macro level is device-resident, so launch the configured
         # maximum number of inexpensive relaxation passes. Extra passes simply
         # leave an already 2:1-smoothed field unchanged.
@@ -4431,6 +4456,7 @@ class LocalInertialSolver:
             "macro_dt": macro_dt,
             "macro_level": macro_level,
             "macro_ticks": macro_ticks,
+            "buffered_cells": buffered,
             "cell_counts": cell_counts,
             "limiter_counts": limiter_counts,
             "qx_counts": qx_counts,
@@ -5313,6 +5339,7 @@ class LocalInertialSolver:
         front_guard_depth: float | None = None,
         drainage_max_level: int = 0,
         on_macro_sync=None,
+        buffer_wetting_front: bool = False,
     ) -> dict[str, object]:
         """Advance with conservative power-of-two spatial local timesteps.
 
@@ -5333,6 +5360,11 @@ class LocalInertialSolver:
         (default: the profile dry depth) sets the depth at which the wet and
         wetting-front guards engage; choosing a few times the dry depth also
         protects sub-threshold but hydraulically active fringe cells.
+
+        With buffer_wetting_front=True (CPU only), keep potentially reachable
+        dry cells on the base clock for the whole macrostep. This includes
+        stage boundaries and predicted rain. A larger buffer trades work for
+        accuracy and does not re-evaluate the base CFL during a macrostep.
 
         Shared-face momentum is evaluated at the faster neighbour's cadence.
         The resulting discharge is held between momentum updates but transports
@@ -5381,6 +5413,10 @@ class LocalInertialSolver:
                 "infiltration exclusion mask or storage cap; clear them or "
                 "use host-stepped step() or run_device_loop() execution"
             )
+        if not isinstance(buffer_wetting_front, bool):
+            raise ValueError("buffer_wetting_front must be a boolean")
+        if buffer_wetting_front and not self.device.is_cpu:
+            raise ValueError("buffer_wetting_front requires a CPU device")
         if max_levels < 0 or max_levels > 12:
             raise ValueError("max_levels must be between 0 and 12")
         if wet_max_level < 0 or wet_max_level > max_levels:
@@ -5422,6 +5458,7 @@ class LocalInertialSolver:
         level_qx_updates = np.zeros(max_levels + 1, dtype=np.int64)
         level_qy_updates = np.zeros(max_levels + 1, dtype=np.int64)
         level_presence = np.zeros(max_levels + 1, dtype=np.int64)
+        buffered_cells = 0
 
         while self.simulation_time < end_time - 1.0e-12:
             remaining = end_time - float(self.simulation_time)
@@ -5444,6 +5481,7 @@ class LocalInertialSolver:
                 promotion_margin=promotion_margin,
                 guard_depth=guard_depth,
                 drainage_max_level=drainage_max_level,
+                buffer_wetting_front=buffer_wetting_front,
             )
 
             # Schedule construction uses cfl_depth as a source-predicted CFL
@@ -5460,6 +5498,7 @@ class LocalInertialSolver:
 
             base_dt = float(schedule["base_dt"])
             macro_ticks = int(schedule["macro_ticks"])
+            buffered_cells += schedule["buffered_cells"]
             macro_level = int(schedule["macro_level"])
             macro_start = float(self.simulation_time)
 
@@ -5603,6 +5642,8 @@ class LocalInertialSolver:
                 else "device_assisted_compact"
             ),
             "schedule_host_syncs": macro_steps,
+            "buffer_wetting_front": buffer_wetting_front,
+            "buffered_cell_classifications": buffered_cells,
             "device_graph_macrosteps": graph_macro_steps,
             "wet_max_level": wet_max_level,
             "simulation_time": self.simulation_time,

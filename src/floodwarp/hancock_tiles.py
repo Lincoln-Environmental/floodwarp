@@ -95,6 +95,9 @@ def scheduled_span(t: int, count: int, work: wp.array(dtype=wp.int32)):
 @wp.func
 def scheduled_index(thread: int, work: TileGrid):
     if work.count[0] < 0:
+        # Non-ranged kernels launch the padded tile extent even in raster order.
+        if thread >= work.width * work.height:
+            return int(-1)
         return thread
     slot = thread / TILE_AREA
     if slot >= work.count[0]:
@@ -262,15 +265,8 @@ def mark_trial(
     seed[tile] = bits
 
 
-@wp.kernel
-def compact_trial(
-    seed: wp.array(dtype=wp.int32),
-    previous: wp.array(dtype=wp.int32),
-    current: wp.array(dtype=wp.int32),
-    work: TileGrid,
-    rows: int,
-):
-    tile = wp.tid()
+@wp.func
+def required(tile: int, seed: wp.array(dtype=wp.int32), work: TileGrid, rows: int):
     x = tile % work.columns
     y = tile / work.columns
     # Only a shared face can wet an unseeded cell in a Hancock step.
@@ -284,6 +280,40 @@ def compact_trial(
         needed |= seed[tile - work.columns] & NORTH
     if y + 1 < rows:
         needed |= seed[tile + work.columns] & SOUTH
+    return needed
+
+
+@wp.kernel
+def compact_cpu(
+    seed: wp.array(dtype=wp.int32),
+    previous: wp.array(dtype=wp.int32),
+    current: wp.array(dtype=wp.int32),
+    work: TileGrid,
+    rows: int,
+    raster_limit: int,
+):
+    # CPU work is serial. Pack directly, without a counter clear or atomics.
+    count = int(0)
+    for tile in range(seed.shape[0]):
+        needed = required(tile, seed, work, rows)
+        current[tile] = needed
+        if needed != 0 or previous[tile] != 0:
+            work.tiles[count] = tile
+            count += 1
+    # Preserve current/previous even when running in direct memory order.
+    work.count[0] = wp.where(count >= raster_limit, -1, count)
+
+
+@wp.kernel
+def compact_trial(
+    seed: wp.array(dtype=wp.int32),
+    previous: wp.array(dtype=wp.int32),
+    current: wp.array(dtype=wp.int32),
+    work: TileGrid,
+    rows: int,
+):
+    tile = wp.tid()
+    needed = required(tile, seed, work, rows)
     current[tile] = needed
     # Re-evaluate released tiles once, including faces, fallback flags and theta.
     if needed != 0 or previous[tile] != 0:
@@ -302,7 +332,11 @@ def commit_tiles(
 
 
 class HancockTiles:
-    def __init__(self, *, nx, ny, device):
+    def __init__(self, *, nx, ny, device, cpu_raster=False):
+        # Only forward tile stepping can opt into direct raster sweeps. The
+        # adjoint sizes launches from a nonnegative count and hybrid makes
+        # its own choice after packing. Both retain the original schedule.
+        self.cpu_raster = device.is_cpu and cpu_raster
         # Include the last east/north face even for exactly tile-aligned domains.
         columns = nx // TILE_WIDTH + 1
         self.rows = ny // TILE_HEIGHT + 1
@@ -324,7 +358,8 @@ class HancockTiles:
             self.grids.append(grid)
 
     def enqueue(self, *, solver, distributed_forcing):
-        self.count.zero_()
+        if not self.cpu_raster:
+            self.count.zero_()
         f = solver._fields
         grid = self.grids[0]
         if distributed_forcing:
@@ -353,6 +388,15 @@ class HancockTiles:
                     count=self.size,
                     inputs=[*inputs, *schedule],
                 )
+        if self.cpu_raster:
+            # At >=90% occupancy the CPU saves more by scanning consecutive
+            # cells than by remapping each index through a packed tile.
+            limit = (9 * self.size + 9) // 10
+            solver._launch(
+                kernel=compact_cpu, count=1,
+                inputs=[self.seed, self.previous, self.current, grid, self.rows, limit],
+            )
+            return
         solver._launch(
             kernel=compact_trial,
             count=self.size,

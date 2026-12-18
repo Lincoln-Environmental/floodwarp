@@ -70,6 +70,9 @@ class TransportSolver:
     :param linear_relative_tolerance: Relative initial-residual tolerance.
     :param linear_absolute_tolerance: Absolute integrated linear-residual tolerance.
     :param linear_maximum_iterations: Maximum iterations per implicit solve.
+    :param linear_preconditioner: "diagonal" (default) or "packed" for Warp CPU
+        backward Euler on a fully active FP64 layer with diagonal dispersion.
+        A layer with no interior diffusion always uses the diagonal path.
     :param linear_restart: Krylov restart length.
     :param use_cuda_graphs: Reuse eligible CUDA graphs in the Warp backend.
     """
@@ -91,6 +94,7 @@ class TransportSolver:
         linear_absolute_tolerance: float = 1.0e-12,
         linear_maximum_iterations: int = 300,
         linear_restart: int = 30,
+        linear_preconditioner: str = "diagonal",
         use_cuda_graphs: bool = True,
     ) -> None:
         if np.any(problem.water_volume[problem.active] <= 0.0) or np.any(
@@ -149,6 +153,10 @@ class TransportSolver:
             "maximum_iterations": int(linear_maximum_iterations),
             "restart": int(linear_restart),
         }
+        if linear_preconditioner not in ("diagonal", "packed"):
+            raise ValueError("linear_preconditioner must be diagonal or packed.")
+        if linear_preconditioner == "packed" and (backend != "warp" or method != "backward_euler"):
+            raise ValueError("packed requires the Warp CPU backward_euler solver.")
         if backend == "numpy":
             if device != "cpu":
                 raise ValueError("the numpy backend requires device='cpu'.")
@@ -157,7 +165,8 @@ class TransportSolver:
             from .warp_backend import WarpTransportBackend
 
             self.backend = WarpTransportBackend(
-                problem, device=device, use_cuda_graphs=use_cuda_graphs
+                problem, device=device, use_cuda_graphs=use_cuda_graphs,
+                linear_preconditioner=linear_preconditioner,
             )
         else:
             raise ValueError("backend must be numpy or warp.")

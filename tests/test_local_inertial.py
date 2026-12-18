@@ -186,3 +186,28 @@ def test_high_datum_still_water_remains_still() -> None:
     assert np.allclose(solver.get_water_depth(), initial_depth, rtol=0.0, atol=2.0e-6)
     assert np.allclose(solver.get_qx(), 0.0, rtol=0.0, atol=2.0e-6)
     assert np.allclose(solver.get_qy(), 0.0, rtol=0.0, atol=2.0e-6)
+
+
+def test_cpu_front_buffer_tracks_a_radial_release_and_conserves_water():
+    y, x = np.indices((80, 160))
+    initial = np.where((y - 40)**2 + (x - 52)**2 < 12.8**2, 1.0, 0.0)
+    results = {}
+    for method in ("fine", "global", "buffered"):
+        solver = build_solver(np.zeros_like(initial))
+        solver.set_water_depth(initial)
+        if method == "buffered":
+            stats = run_lts(solver, duration=60., max_levels=5, buffer_wetting_front=True)
+            assert stats["buffered_cell_classifications"] > 0
+        else:
+            if method == "fine":
+                solver.maximum_dt = 0.25
+            solver.run_device_loop(duration=60.)
+        depth = solver.get_water_depth()
+        assert depth.min() >= 0
+        np.testing.assert_allclose(
+            depth.sum(dtype=np.float64), initial.sum(), rtol=max(1e-10, 4 * np.finfo(depth.dtype).eps)
+        )
+        results[method] = depth
+    error = abs(results["buffered"] - results["global"])
+    assert error.max() < 0.02
+    assert np.sqrt(np.mean((results["buffered"] - results["fine"])**2)) < 0.01

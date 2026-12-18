@@ -139,7 +139,9 @@ class FV2Solver(FullSWESolver):
                                        dense_fraction=dense_fraction)
         self._tiles = self._hybrid
         if mode == "tiles":
-            self._tiles = hancock_tiles.HancockTiles(nx=self.nx, ny=self.ny, device=self.device)
+            self._tiles = hancock_tiles.HancockTiles(
+                nx=self.nx, ny=self.ny, device=self.device, cpu_raster=True,
+            )
         self._omit_dry = int(mode != "dense")
         self._dynamic = mode == "dynamic"
         dense = wp.empty(0, dtype=wp.int32, device=self.device)

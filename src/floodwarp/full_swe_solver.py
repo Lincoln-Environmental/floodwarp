@@ -469,11 +469,13 @@ class FullSWESolver(NativeTransportAPI):
         return {}
 
     def run_device_loop(self, *, duration, use_cuda_graph=None, max_steps=10000000, track_flux=False,
-                        on_accepted_step=None):
+                        on_accepted_step=None, use_cpu_graph=False):
         """Run to an exact requested time; CUDA uses a device conditional loop.
 
-        No CFL/state readback occurs inside a CUDA graph. CPU fallback steps
-        the identical kernels with host orchestration. Minimum dt is a failure
+        By default CPU uses the host loop. Set use_cpu_graph=True to record
+        and replay the native steps in a Warp CPU conditional graph. Capture
+        is per call and process-wide. Do not overlap it with other Warp work
+        or use it with Python hooks. Minimum dt is a failure
         threshold, never a floor that overrides the stability bound. Tracking
         counts nonzero-depth Roe/HLLC face evaluations in this call only and
         adds device atomics. Leave it disabled when measuring runtime.
@@ -482,6 +484,17 @@ class FullSWESolver(NativeTransportAPI):
         in the host loop, including the final step. Solver clock attributes
         are only published on return. A Python callback precludes graph capture.
         """
+        if not isinstance(use_cpu_graph, bool):
+            raise ValueError("use_cpu_graph must be a boolean")
+        if use_cpu_graph:
+            if not self.device.is_cpu or on_accepted_step is not None or use_cuda_graph:
+                raise ValueError("CPU graph replay requires CPU execution without step callbacks")
+            # A subclass may change inputs in Python on every trial. Capturing
+            # it just once can silently freeze that forcing for the whole run.
+            from floodwarp.fv2_solver import FV2Solver, HancockSolver, MUSCLEulerSolver
+
+            if type(self) not in (FullSWESolver, FV2Solver, HancockSolver, MUSCLEulerSolver):
+                raise ValueError("CPU graph replay requires a native raster solver")
         if not np.isfinite(duration) or duration < 0 or max_steps < 1:
             raise ValueError("Finite nonnegative duration and positive step budget required")
         if track_flux and self._flux_mode < 4:
@@ -537,9 +550,14 @@ class FullSWESolver(NativeTransportAPI):
                 wp.capture_while(self.condition, while_body=body.graph)
             self._graph = loop.graph
             capture_seconds = perf_counter() - began
+        if use_cpu_graph:
+            began = perf_counter()
+            with wp.ScopedCapture(device=self.device, force_module_load=False) as cpu_loop:
+                wp.capture_while(self.condition, while_body=self._enqueue_step)
+            capture_seconds = perf_counter() - began
         began = perf_counter()
-        if graph:
-            wp.capture_launch(graph=self._graph)
+        if graph or use_cpu_graph:
+            wp.capture_launch(graph=self._graph if graph else cpu_loop.graph)
             ctrl = self.ctrl.numpy()
         else:
             syncs = 0
@@ -568,7 +586,8 @@ class FullSWESolver(NativeTransportAPI):
         stats = dict(steps=done, time_s=self.time, loop_seconds=elapsed, compilation_seconds=compilation,
                     graph_capture_seconds=capture_seconds, dt_min_s=float(ctrl[4]), dt_max_s=float(ctrl[5]),
                     dt_mean_s=duration / done, dt_rms_s=float(np.sqrt(ctrl[6] / done)),
-                    host_state_syncs=1 if graph else syncs, cuda_graph=bool(graph),
+                    host_state_syncs=1 if graph or use_cpu_graph else syncs,
+                    cuda_graph=bool(graph), cpu_graph=use_cpu_graph,
                     **self._extra_loop_statistics(control=ctrl))
         if track_flux:
             stats['flux_outcomes'] = dict(zip(('faces', 'shallow_hll', 'inadmissible_hll', 'entropy_corrected'),
