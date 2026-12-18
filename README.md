@@ -240,6 +240,32 @@ FV1 defaults to exact sparse execution; `execution_mode="dense"` retains the
 reference. Existing checkpoints retain their formulation identity; incompatible
 loads fail. SGS callers must explicitly select LI.
 
+### FV1 surface-water intakes
+
+Pass `intake_cells=[(row, column), ...]` to `FullSWESolver` or the FV1
+factory. Use distinct active cells, with row zero at the southern edge.
+At the start of an interval, give one gross volume in m³ and one retained
+depth in metres per intake, in the configured order.
+
+```python
+receipt = solver.withdraw_surface_water(requested_m3=[1.5], min_depth_m=[0.10])
+available_for_delivery = receipt["withdrawn_m3"][0]
+```
+
+Only the stored water above the reserve is available. A Warp thread removes
+the representable volume at each intake, scaling momentum to retain velocity
+and clearing momentum at the dry threshold. The receipt gives
+`initial_depth_m`, `remaining_depth_m` and `withdrawn_m3`. The call leaves
+the clock unchanged. The caller controls rates and may limit each request
+to the rate times the interval duration. Later routing and evaporation can
+take the depth below the reserve.
+
+Capture state before withdrawal and restore it before each trial replay.
+Host, device and file checkpoints retain the cumulative volume per intake
+in `abstraction_m3`. The volume appears separately as `abstraction` in
+`cumulative_accounting()`. This FV1 operation supports water-only runs.
+Transport receipts cannot yet represent the mass removed by an intake.
+
 ## Validation and performance evidence
 
 The [spatial UI verification](validation/ui_spatial_review/MAIN.md) records the

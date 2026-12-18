@@ -33,7 +33,7 @@ class FullSWESolver(NativeTransportAPI):
                  dense_fraction=.65, structures=(), bed_reconstruction="constant",
                  cfl_depth_bound=None, cfl_trace_revision=None,
                  thin_film_flux_revision=THIN_FILM_FLUX_REVISION, surface_evaporation=False,
-                 align_step_clock=False):
+                 align_step_clock=False, intake_cells=None):
         """Prescribed stages use an explicitly selected ghost momentum closure.
 
         Finite-velocity extrapolation is the default. Historical discharge
@@ -74,6 +74,8 @@ class FullSWESolver(NativeTransportAPI):
             infiltration and before FV1 flux assembly. Disabled by default.
         :param align_step_clock: Use representable clock increments for
             source and hydraulic updates. Opt in for long FV1 runs.
+        :param intake_cells: Optional distinct south-first (row, column)
+            locations for explicit surface-water withdrawals between steps.
         """
         require_thin_film_flux_revision(recorded=thin_film_flux_revision, expected=THIN_FILM_FLUX_REVISION)
         modes = ('discharge_extrapolation','velocity_extrapolation','characteristic')
@@ -154,6 +156,12 @@ class FullSWESolver(NativeTransportAPI):
         for name in ("fd", "multiplier", "theta"):
             self._allocate(name=name, values=np.ones(shape))
         self.q = wp.zeros(self.nx * self.ny, dtype=wp.vec3d, device=self.device)
+        self._intakes = None
+        if intake_cells is not None:
+            if type(self) is not FullSWESolver:
+                raise ValueError("Surface intakes require the FV1 solver")
+            from floodwarp.fv1_intakes import FV1Intakes
+            self._intakes = FV1Intakes(solver=self, cells=intake_cells)
         self._source_depths = (
             wp.empty(self.q.size, dtype=wp.vec2d, device=self.device)
             if self.cfl_depth_bound == "trace_envelope" else None
@@ -188,7 +196,7 @@ class FullSWESolver(NativeTransportAPI):
         self._fields[name].assign(np.asarray(values).ravel())
 
     def set_water_depth(self, *, depth):
-        if self.steps:
+        if self.steps or (self._intakes is not None and np.any(self._fields["abstraction_m3"].numpy())):
             raise ValueError("Use a complete checkpoint to replace an evolved state")
         q = self.q.numpy()
         q[:, 0] = self._field(values=depth).ravel()
@@ -216,6 +224,22 @@ class FullSWESolver(NativeTransportAPI):
         for name, values in (("rain", rain), ("infil", infil)):
             if values is not None:
                 self._assign(name=name, values=self._field(values=values))
+
+    @property
+    def intake_cells(self):
+        """Configured intake cells in receipt order."""
+        return () if self._intakes is None else self._intakes.cells
+
+    def withdraw_surface_water(self, *, requested_m3, min_depth_m):
+        """Remove available water at the current clock and return a volume receipt.
+
+        Supply vectors in intake order. Only existing water above each minimum
+        depth is eligible. This operation keeps velocity until the dry threshold.
+        Capture state before a trial and restore it before replaying the trial.
+        """
+        if self._intakes is None:
+            raise ValueError("Construct FV1 with intake_cells before abstracting surface water")
+        return self._intakes.apply(solver=self, requested_m3=requested_m3, min_depth_m=min_depth_m)
 
     def set_uniform_rainfall_rate(self, *, rainfall_rate):
         self.set_rainfall_hyetograph(times_s=np.array([0., 1.e100]), rates_m_s=np.full(2, rainfall_rate))
@@ -560,6 +584,8 @@ class FullSWESolver(NativeTransportAPI):
                     hydraulic_geometry="coarse", row_order="south_to_north")
 
     def _validate_transport_receipts(self):
+        if self._intakes is not None:
+            raise ValueError("Transport receipts do not account for surface intakes")
         if self.surface_evaporation:
             raise ValueError("Transport receipts do not yet account for separate surface evaporation")
         configuration = self.numerical_configuration()
@@ -762,6 +788,9 @@ class FullSWESolver(NativeTransportAPI):
         if self.surface_evaporation:
             result["evaporation"] = self._integrate(self.cumulative_evaporation_m())
             result["residual"] -= result["evaporation"]
+        if self._intakes is not None:
+            result["abstraction"] = float(self._fields["abstraction_m3"].numpy().sum())
+            result["residual"] -= result["abstraction"]
         return result
 
     def get_cumulative_face_volumes(self):
@@ -785,6 +814,8 @@ class FullSWESolver(NativeTransportAPI):
                 accepted_maximum='composed_step')
         if self.align_step_clock:
             configuration["align_step_clock"] = True
+        if self._intakes is not None:
+            configuration["intake_cells"] = [list(rc) for rc in self.intake_cells]
         if self.surface_evaporation:
             configuration["surface_evaporation"] = dict(version=1, source_order="rain_infiltration_evaporation",
                                                          momentum="proportional_withdrawal")
@@ -833,6 +864,8 @@ class FullSWESolver(NativeTransportAPI):
         if self.surface_evaporation and any(np.any(state["arrays"][name] < 0.)
                                             for name in ("evaporation", "evaporation_sum")):
             raise ValueError("Invalid checkpoint evaporation demand/loss")
+        if self._intakes is not None and np.any(state["arrays"]["abstraction_m3"] < 0.):
+            raise ValueError("Invalid checkpoint abstraction volume")
         q = state["arrays"]["q"]
         if np.any(q[:, 0] < 0) or not np.array_equal(state["arrays"]["active"].astype(bool), self._active.ravel()):
             raise ValueError("Invalid checkpoint depths/mask")
