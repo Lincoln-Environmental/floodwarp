@@ -56,7 +56,7 @@ class FullSWESolver(NativeTransportAPI):
         execution_mode='dense' for the retained dense reference. Scheduling
         does not change the uniform grid, FP64 state, sources or CFL policy.
 
-        Optional structures are disjoint circular culverts with conservative
+        Optional structures include pumps and disjoint circular culverts with conservative
         post-surface exchange and zero resolved inlet jet momentum. Geometry,
         hydraulic parameters and flow history participate in checkpoint identity.
 
@@ -157,6 +157,7 @@ class FullSWESolver(NativeTransportAPI):
             self._allocate(name=name, values=np.ones(shape))
         self.q = wp.zeros(self.nx * self.ny, dtype=wp.vec3d, device=self.device)
         self._intakes = None
+        self._distribution = None
         if intake_cells is not None:
             if type(self) is not FullSWESolver:
                 raise ValueError("Surface intakes require the FV1 solver")
@@ -179,6 +180,10 @@ class FullSWESolver(NativeTransportAPI):
         self.set_rainfall_hyetograph(times_s=np.array([0., 1.e100]), rates_m_s=np.zeros(2))
         self.configure_execution(mode=execution_mode, tile_size=tile_size, dense_fraction=dense_fraction)
         self._culverts = None
+        self._pumps = None
+        if structures:
+            from floodwarp.full_swe_pumps import split_structures
+            structures, self._pumps = split_structures(self, structures)
         if structures:
             from floodwarp.full_swe_culverts import FV1Culverts
             self._culverts = FV1Culverts(solver=self, structures=structures)
@@ -237,9 +242,22 @@ class FullSWESolver(NativeTransportAPI):
         depth is eligible. This operation keeps velocity until the dry threshold.
         Capture state before a trial and restore it before replaying the trial.
         """
+        if self._distribution is not None:
+            raise ValueError("Cannot mix an instantaneous withdrawal with metered intakes")
         if self._intakes is None:
             raise ValueError("Construct FV1 with intake_cells before abstracting surface water")
         return self._intakes.apply(solver=self, requested_m3=requested_m3, min_depth_m=min_depth_m)
+
+    def configure_intake_distribution(self, *, intake_groups, delivery_cells, delivery_groups):
+        """Bind a metered intake network before the first trial. Returns its forcing and receipt API."""
+        if (self._intakes is None or self._distribution is not None or self.steps
+                or np.any(self._fields["abstraction_m3"].numpy())):
+            raise ValueError("Configure metered distribution once on a fresh FV1 solver with intake_cells")
+        from floodwarp.fv1_intakes import IntakeDistribution
+        self._distribution = IntakeDistribution(solver=self, intake_groups=intake_groups,
+            delivery_cells=delivery_cells, delivery_groups=delivery_groups)
+        self._graph = None
+        return self._distribution
 
     def set_uniform_rainfall_rate(self, *, rainfall_rate):
         self.set_rainfall_hyetograph(times_s=np.array([0., 1.e100]), rates_m_s=np.full(2, rainfall_rate))
@@ -370,6 +388,8 @@ class FullSWESolver(NativeTransportAPI):
                 inputs=[self.q, f['active'], f['rain'], f['multiplier'], f['infil'], f['f0'], f['fd'],
                     f['conductivity'], f['soil'], f['bed'], f['types_x'], f['types_y'], f['stages_x'],
                     f['stages_y'], self.nx, self.ctrl, self.gravity, self.dry_depth], device=self.device)
+        if self._distribution is not None:
+            self._distribution.bound_step(self)
         if self.align_step_clock:
             wp.launch(kernel=self._clock_kernel, dim=1, inputs=[self.ctrl], device=self.device)
         if self._transport_recording:
@@ -415,12 +435,20 @@ class FullSWESolver(NativeTransportAPI):
             inputs=[self.q, f["flux_x"], f["flux_y"], f["pressure_x"], f["pressure_y"], f["active"], f["manning"], f["maximum"], f["inflow"], f["outflow"], self.ctrl, *common, self._dx, self._dy, self.gravity, self.dry_depth,self._linear_bed, self._metrics], device=self.device)
 
     def _enqueue_step(self):
+        if self._pumps is not None:
+            self._pumps.snapshot(self)
         if self._culverts is not None:
             self._culverts.snapshot(solver=self)
         self._enqueue_sources()
+        if self._distribution is not None:
+            self._distribution.draw(self)
         self._enqueue_hydraulics()
         if self._culverts is not None:
             self._culverts.enqueue(solver=self)
+        if self._pumps is not None:
+            self._pumps.enqueue(self)
+        if self._distribution is not None:
+            self._distribution.distribute(self)
         wp.launch(kernels.finish_step, dim=1,
             inputs=[self.ctrl, self.condition, self._fields["dt_histogram"], self.minimum_dt], device=self.device)
 
@@ -480,6 +508,12 @@ class FullSWESolver(NativeTransportAPI):
         if self._culverts is not None:
             from floodwarp import full_swe_culverts
             self._load_step_module(full_swe_culverts)
+        if self._distribution is not None:
+            from floodwarp import fv1_intakes
+            self._load_step_module(fv1_intakes)
+        if self._pumps is not None:
+            from floodwarp import full_swe_pumps
+            self._load_step_module(full_swe_pumps)
         self._load_extra_step_modules()
         compilation = perf_counter() - began
         capture_seconds = 0.
@@ -593,7 +627,7 @@ class FullSWESolver(NativeTransportAPI):
             raise ValueError("Static-block hydraulics require separate accepted transport links.")
         if configuration["solver_method"] not in ("fv1", "fv2", "fv1_hancock"):
             raise ValueError("Water receipt API version 1 supports FV1, FV2 and Hancock only.")
-        if self._culverts is not None or getattr(self, "_structures", None) is not None:
+        if self._pumps is not None or self._culverts is not None or getattr(self, "_structures", None) is not None:
             raise ValueError("Structure exchanges need separate accepted transport links.")
         if self._transport_recording:
             raise RuntimeError("A native transport receipt step is already active.")
@@ -791,6 +825,9 @@ class FullSWESolver(NativeTransportAPI):
         if self._intakes is not None:
             result["abstraction"] = float(self._fields["abstraction_m3"].numpy().sum())
             result["residual"] -= result["abstraction"]
+        if self._pumps is not None:
+            result["pump_outflow"] = float(self._pumps.records.numpy()[self._pumps.external, 1].sum())
+            result["residual"] -= result["pump_outflow"]
         return result
 
     def get_cumulative_face_volumes(self):
@@ -816,13 +853,27 @@ class FullSWESolver(NativeTransportAPI):
             configuration["align_step_clock"] = True
         if self._intakes is not None:
             configuration["intake_cells"] = [list(rc) for rc in self.intake_cells]
+        if self._distribution is not None:
+            configuration["intake_distribution"] = dict(version=1, sha256=self._distribution.identity)
+        if self._pumps is not None:
+            configuration["pumps"] = dict(version=1, sha256=self._pumps.identity)
         if self.surface_evaporation:
             configuration["surface_evaporation"] = dict(version=1, source_order="rain_infiltration_evaporation",
                                                          momentum="proportional_withdrawal")
         return configuration
 
     def get_structure_diagnostics(self):
-        return [] if self._culverts is None else self._culverts.diagnostics()
+        passive = getattr(self, "_structures", None) or self._culverts
+        rows = [] if passive is None else passive.diagnostics()
+        if self._pumps is not None:
+            rows.extend(self._pumps.diagnostics())
+        return rows
+
+    def set_pump_enabled(self, *, enabled):
+        """Set individual pump enable flags by ID between hydraulic steps."""
+        if self._pumps is None:
+            raise ValueError("Configure pump structures before switching them")
+        self._pumps.switch(enabled)
 
     def numerical_configuration(self):
         """Resolved boundary semantics, including when the argument was omitted."""
@@ -866,6 +917,10 @@ class FullSWESolver(NativeTransportAPI):
             raise ValueError("Invalid checkpoint evaporation demand/loss")
         if self._intakes is not None and np.any(state["arrays"]["abstraction_m3"] < 0.):
             raise ValueError("Invalid checkpoint abstraction volume")
+        if self._distribution is not None:
+            self._distribution.validate(state["arrays"])
+        if self._pumps is not None:
+            self._pumps.validate(state["arrays"])
         q = state["arrays"]["q"]
         if np.any(q[:, 0] < 0) or not np.array_equal(state["arrays"]["active"].astype(bool), self._active.ravel()):
             raise ValueError("Invalid checkpoint depths/mask")

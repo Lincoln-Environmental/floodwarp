@@ -19,7 +19,7 @@ PRODUCTS = (
     'maximum_depth.tif', 'final_depth.tif', 'terrain.tif', 'water_balance.csv',
     'boundary_flow.csv', 'checkpoint.npz', 'run_config.json', 'diagnostics.json',
     'maximum_depth.png', 'run.log', 'map.json', 'maximum_map.png', 'final_map.png',
-    'terrain_map.png', 'metrics.json', 'runtime.csv', 'preparation.json', 'culvert_diagnostics.json',
+    'terrain_map.png', 'metrics.json', 'runtime.csv', 'preparation.json', 'culvert_diagnostics.json', 'pump_diagnostics.json',
 )
 
 
@@ -364,7 +364,7 @@ def inspect_saved_run(*, directory):
         hydrograph=read_columns(path=directory / 'boundary_flow.csv', columns=(
             'time_s', 'aggregate_boundary_outflow_m3_s', 'aggregate_boundary_inflow_m3_s')),
         balance=read_columns(path=directory / 'water_balance.csv', columns=(
-            'time_s', 'storage_m3', 'residual_m3', 'rain', 'infiltration', 'boundary_inflow', 'boundary_outflow')),
+            'time_s', 'storage_m3', 'residual_m3', 'rain', 'infiltration', 'boundary_inflow', 'boundary_outflow', 'pump_outflow')),
         runtime=read_document(path=directory / 'metrics.json') or status.get('metrics', {}),
         runtime_series=read_columns(path=directory / 'runtime.csv', columns=(
             'time_s', 'accepted_steps', 'hydraulic_seconds_cumulative', 'dt_min_s', 'dt_mean_s', 'dt_max_s')),

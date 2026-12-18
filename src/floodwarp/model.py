@@ -201,7 +201,8 @@ def diagnostics(*, model):
     storage = float(np.sum((solver.get_water_depth() * area)[model.terrain.active]))
     residual = (solver.initial_volume + ledger['rain'] + ledger.get('other_sources', 0.) +
         ledger.get('additional_sources', 0.) + ledger['boundary_inflow'] -
-        ledger['infiltration'] - ledger.get('evaporation', 0.) - ledger['boundary_outflow'] - storage)
+        ledger['infiltration'] - ledger.get('evaporation', 0.) - ledger.get('abstraction', 0.) -
+        ledger.get('pump_outflow', 0.) - ledger['boundary_outflow'] - storage)
     result = dict(time_s=model_time(model=model), storage_m3=storage, residual_m3=residual,
                   numerical=solver.numerical_configuration(), **ledger)
     if isinstance(solver, FullSWESolver):
@@ -212,7 +213,8 @@ def diagnostics(*, model):
             result["numerical"].update(bed_reconstruction=solver.bed_reconstruction,
                                        cfl_depth_bound=solver.cfl_depth_bound,
                                        cfl_trace_revision=solver.cfl_trace_revision)
-    if result["numerical"].get("solver_method") == "fv1_hancock" and "structures" in result["numerical"]:
+    if isinstance(solver, FullSWESolver) and any(
+            key in result["numerical"] for key in ("structures", "culverts", "pumps")):
         result["structure_transfers"] = solver.get_structure_diagnostics()
     return result
 

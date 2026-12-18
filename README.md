@@ -53,7 +53,7 @@ preserved. See [release status](docs/RELEASE_STATUS.md) and
 | Traditional SGS | Explicit LI Python configuration | Experimental common-stage subgrid geometry |
 | Enhanced SGS | Explicit LI Python configuration | Experimental component-aware subgrid geometry |
 
-On dev, the Python interface supports [Hancock culverts, weirs and bridge openings](docs/HANCOCK_STRUCTURES.md) and [FV1 circular culverts](docs/FV1_STRUCTURES.md).
+FV1 and MUSCL–Hancock support [pump stations](docs/PUMPS.md) in Python and the local rainfall UI. The Python interface also supports [Hancock culverts, weirs and bridge openings](docs/HANCOCK_STRUCTURES.md) and [FV1 circular culverts](docs/FV1_STRUCTURES.md).
 
 Static-mesh FV1, dynamic AMR, wavelets, mixed-precision FV1, surrogate and
 coupled-model research are excluded. Numerical agreement with an independent
@@ -240,12 +240,50 @@ FV1 defaults to exact sparse execution; `execution_mode="dense"` retains the
 reference. Existing checkpoints retain their formulation identity; incompatible
 loads fail. SGS callers must explicitly select LI.
 
+### Pump stations
+
+Pass `structures` to `create_model` or `create_overland_solver`. Use `type="pump"`
+for constant flow or a head–flow curve and `type="screw_pump"` for a screw
+with speed, displacement and partial filling. Each station can lift water
+into another cell or discharge out of the domain. The [pump guide](docs/PUMPS.md)
+covers controls, units, JSON, diagnostics and the one-hour [two-station
+example](examples/pump_stations.py).
+
 ### FV1 surface-water intakes
 
 Pass `intake_cells=[(row, column), ...]` to `FullSWESolver` or the FV1
 factory. Use distinct active cells, with row zero at the southern edge.
-At the start of an interval, give one gross volume in m³ and one retained
-depth in metres per intake, in the configured order.
+For sustained abstraction, configure a meter before the first step. The
+following example sends up to 2.5 L/s to a zone, with 75% reaching one field.
+Supply rates in m³/s. The optional supplement is an external water source
+which the caller must fund and account for.
+
+```python
+meter = solver.configure_intake_distribution(
+    intake_groups=[0], delivery_cells=[[1, 2]], delivery_groups=[0])
+meter.stage(rate_m3_s=[.0025], min_depth_m=[.10],
+            demand_m3_s=[.0025], supplement_m3_s=[0.], shares=[.75])
+solver.run_device_loop(duration=3600.)
+receipt = meter.receipt()
+```
+
+Group IDs run consecutively from zero. Give one rate and reserve per intake,
+gross demand and supplement limits per group, and one delivery share per
+distinct active field. Shares in each group sum to at most one. On every FV1
+step, rain, infiltration and evaporation act first. Intakes share the remaining
+demand according to wet capacity. A supplement covers any shortfall up to its
+rate limit. Delivery follows routing, adds water at rest and counts in the
+surface source ledger (`rain`). The first step on dry terrain also respects a
+wave-speed limit based on the maximum delivery rate. Water delivered or routed
+to an intake is available on the following step.
+
+Read `withdrawn_m3`, `removed_depth_m`, `minimum_depth_m` and `peak_m3_s`
+per intake and `supplement_m3` per group. Calling `stage` begins a new receipt
+window while preserving cumulative abstraction. File and device checkpoints
+include the current window. Restore the same group and cell topology.
+
+For a single instantaneous withdrawal on a solver without a meter, give one
+gross volume in m³ and one retained depth in metres per intake.
 
 ```python
 receipt = solver.withdraw_surface_water(requested_m3=[1.5], min_depth_m=[0.10])

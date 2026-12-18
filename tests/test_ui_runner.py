@@ -41,6 +41,39 @@ def inputs(tmp_path):
     )
 
 
+@pytest.mark.parametrize('method', ['fv1', 'fv1_hancock'])
+def test_pump_input_review_run_and_saved_ledger(inputs, tmp_path, method):
+    from floodwarp.ui_saved import inspect_saved_run
+
+    terrain = prepare_run(config=inputs).terrain
+    r, c = map(int, np.argwhere(terrain.active)[0])
+    pump = dict(type='pump', id='drain', inlet_row=r, inlet_col=c, on_depth_m=0., off_depth_m=0.,
+                outlet_stage_m=float(terrain.elevation[r, c])+1., head_flow_curve=[[0., .001], [2., 0.]])
+    document = dict(vertical_datum='local', row_order='south_to_north', structures=[pump])
+    path = tmp_path/'pumps.json'
+    path.write_text(json.dumps(document))
+    config = replace(inputs, pumps_json=str(path), solver_method=method)
+    prepared = prepare_run(config=config)
+    assert prepared.summary['pumps'] == [pump] and 'culverts' not in prepared.summary
+    assert prepared.summary['inputs']['pumps_json']['bytes'] == path.stat().st_size
+    output = tmp_path/'result'
+    execute_run(config=config, output=output)
+    row, = json.loads((output/'pump_diagnostics.json').read_text())
+    assert row['id'] == 'drain' and row['net_volume_m3'] > 0.
+    assert not (output/'culvert_diagnostics.json').exists()
+    saved = inspect_saved_run(directory=output)['balance']
+    assert saved['pump_outflow'][-1] == pytest.approx(row['net_volume_m3'])
+    assert abs(saved['residual_m3'][-1]) < 1.e-10
+    path.write_text(json.dumps(dict(document, vertical_datum='other')))
+    with pytest.raises(ValueError, match='datum'):
+        prepare_run(config=config)
+    path.write_text(json.dumps(dict(document, structures=[pump, dict(pump, id='second')])))
+    with pytest.raises(ValueError, match='distinct'):
+        prepare_run(config=config)
+    with pytest.raises(ValueError, match='FV1'):
+        prepare_run(config=replace(config, solver_method='fv2'))
+
+
 def write_field(*, path, config, values, shift=0.0, crs='EPSG:2193', nodata=None):
     from affine import Affine
 

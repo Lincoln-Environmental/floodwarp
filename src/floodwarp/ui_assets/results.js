@@ -179,7 +179,9 @@ async function openSavedRun(directory, focus) {
     fillDataList(byId('saved-water'), [
       ['Rain', savedNumber(water.rain?.at(-1),'m³')], ['Infiltration', savedNumber(water.infiltration?.at(-1),'m³')],
       ['Storage', savedNumber(water.storage_m3?.at(-1),'m³')], ['Boundary inflow', savedNumber(water.boundary_inflow?.at(-1),'m³')],
-      ['Boundary outflow', savedNumber(water.boundary_outflow?.at(-1),'m³')], ['Residual', savedNumber(water.residual_m3?.at(-1),'m³')]
+      ['Boundary outflow', savedNumber(water.boundary_outflow?.at(-1),'m³')],
+      ...(water.pump_outflow ? [['Pumped out of domain', savedNumber(water.pump_outflow.at(-1),'m³')]] : []),
+      ['Residual', savedNumber(water.residual_m3?.at(-1),'m³')]
     ]);
     fillDataList(byId('saved-runtime'), [
       ['Worker wall time', savedNumber(metrics.worker_wall_seconds ?? result.summary.elapsed_s,'s')],

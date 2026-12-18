@@ -180,6 +180,7 @@ function review(result, revision, focus=false, signature=null) {
     ['Animation arrays before compression',resources?.animation_frames ?
       `${resources.animation_frames} frames · ${(resources.animation_uncompressed_array_bytes/1024**2).toFixed(1)} MiB` : null],
     ['Circular culverts',s.culverts?.length],
+    ['Pump stations',s.pumps?.length],
     ['Boundary faces',`${faces.closed} closed · ${faces.free} FREE · ${faces.stage} stage`],
     ['Stage time series',Object.keys(s.stage_series || {}).join(', ') || null]
   ]);

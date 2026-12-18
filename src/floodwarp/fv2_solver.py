@@ -34,7 +34,7 @@ class FV2Solver(FullSWESolver):
         """
         if structures:
             raise ValueError(
-                f"{self.method_name} does not support culvert exchange. "
+                f"{self.method_name} does not support culvert exchange or pump stations. "
                 "Select solver_method='hancock' for full-SWE structures."
             )
         if limiter not in ("mc", "minmod", "adaptive"):
@@ -541,6 +541,8 @@ class FV2Solver(FullSWESolver):
             self._diagnostics.enqueue(solver=self)
         if self._structures is not None:
             self._structures.snapshot(solver=self)
+        if self._pumps is not None:
+            self._pumps.snapshot(self)
         if compact:
             self._launch_grid(k.end_sources, n, [
                 self.q, self._end, *fields, f["rain_sum"], f["maximum"], *params, carry,
@@ -571,6 +573,8 @@ class FV2Solver(FullSWESolver):
             )
         if self._structures is not None:
             self._structures.enqueue(solver=self)
+        if self._pumps is not None:
+            self._pumps.enqueue(self, hancock=True)
         if self._tiles is not None:
             self._launch(
                 kernel=hancock_tiles.commit_tiles, count=self._tiles.size,
@@ -699,6 +703,9 @@ class HancockSolver(FV2Solver):
         self._geometric_timestep = int(timestep_predictor == "geometric")
         super().__init__(limiter=limiter, **options)
         if structures:
+            from floodwarp.full_swe_pumps import split_structures
+            structures, self._pumps = split_structures(self, structures)
+        if structures:
             from floodwarp.hancock_structures import HancockStructures
 
             self._structures = HancockStructures(solver=self, structures=structures)
@@ -717,9 +724,6 @@ class HancockSolver(FV2Solver):
             report["boundary_indices"] = sum(a.size for a in self._boundary_faces)
             report["scheduling_bytes"] += sum(a.capacity for a in self._boundary_faces)
         return report
-
-    def get_structure_diagnostics(self):
-        return self._structures.diagnostics() if self._structures is not None else []
 
     def _configuration(self):
         configuration = super()._configuration()

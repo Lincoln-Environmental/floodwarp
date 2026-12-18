@@ -181,7 +181,7 @@ def directory_listing(*, path):
         directory = directory.parent
     entries = []
     for child in directory.iterdir():
-        if not child.name.startswith('.') and (child.is_dir() or child.suffix.lower() in (*AREA_SOURCE_SUFFIXES, '.gpkg', '.geojson', '.csv')):
+        if not child.name.startswith('.') and (child.is_dir() or child.suffix.lower() in (*AREA_SOURCE_SUFFIXES, '.gpkg', '.geojson', '.csv', '.json')):
             entries.append(dict(name=child.name, path=str(child), directory=child.is_dir()))
     return dict(path=str(directory), parent=str(directory.parent), entries=sorted(entries, key=entry_key))
 

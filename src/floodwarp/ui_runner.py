@@ -68,6 +68,7 @@ class RunConfig:
     animation_interval_s: float | None = None
     terrain_source_manifest: str = ''
     culverts_json: str = ''
+    pumps_json: str = ''
 
     @classmethod
     def from_submission(cls, *, options):
@@ -367,6 +368,33 @@ def read_ui_culverts(*, config, method, terrain, identities):
     return tuple(canonical)
 
 
+def read_ui_pumps(*, config, method, terrain, identities, culverts):
+    if not config.pumps_json:
+        return ()
+    if method not in ('fv1', 'fv1_hancock'):
+        raise ValueError('Choose FV1 or MUSCL–Hancock for pump stations')
+    from floodwarp.full_swe_pumps import prepare_pumps
+
+    def unique_keys(pairs):
+        values = dict(pairs)
+        if len(values) != len(pairs):
+            raise ValueError('Duplicate key in pump JSON')
+        return values
+
+    path = Path(config.pumps_json).expanduser()
+    data = path.read_bytes()
+    document = json.loads(data, object_pairs_hook=unique_keys)
+    if (not isinstance(document, dict) or document.get('vertical_datum') != terrain.metadata['vertical_datum']
+            or document.get('row_order') != 'south_to_north'):
+        raise ValueError('Pump stations require the terrain datum and south-first solver row order')
+    pumps = document.get('structures')
+    if not isinstance(pumps, list):
+        raise ValueError('Supply pump stations in a structures list')
+    prepare_pumps(active=terrain.active, dx=terrain.dx, dy=terrain.dy, pumps=pumps, passive=culverts)
+    identities['pumps_json'] = dict(path=str(path.resolve()), bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+    return tuple(pumps)
+
+
 def prepare_run(*, config):
     sample_targets(duration=config.duration_s, interval=config.interval_s)
     if not isinstance(config.record_frames, bool):
@@ -489,7 +517,8 @@ def prepare_run(*, config):
                 raise ValueError('Stage series must cover the full simulation, including recession')
             stage_series[axis] = (times_stage.tolist(), levels.tolist())
         identities['boundary_series_json'] = file_identity(path=path)
-    structures = read_ui_culverts(config=config, method=method, terrain=terrain, identities=identities)
+    culverts = read_ui_culverts(config=config, method=method, terrain=terrain, identities=identities)
+    pumps = read_ui_pumps(config=config, method=method, terrain=terrain, identities=identities, culverts=culverts)
     conditions = stage_conditions(qx=qx, qy=qy, sx=sx, sy=sy, series=stage_series,
                                   identities=identities, datum=config.boundary_stage_datum)
     stage_range = [min(row['range_m'][0] for row in conditions),
@@ -536,9 +565,11 @@ def prepare_run(*, config):
     prepared = PreparedRun(config=config, terrain=terrain, times_s=times, rates_m_s=rates,
         multiplier=multiplier, qx=qx, qy=qy, summary=summary, roughness=roughness,
         infiltration=infiltration, exponential_soil=exponential, stage_x=sx, stage_y=sy,
-        stage_series=stage_series, structures=structures)
-    if structures:
-        summary['culverts'] = list(structures)
+        stage_series=stage_series, structures=culverts+pumps)
+    if culverts:
+        summary['culverts'] = list(culverts)
+    if pumps:
+        summary['pumps'] = list(pumps)
     summary['prepared_signature'] = prepared_signature(prepared=prepared)
     return prepared
 
@@ -666,8 +697,10 @@ def execute_run(*, config, output, expected_inputs=None, expected_signature=None
         rows = []
         previous = dict(time_s=0., boundary_outflow=0., boundary_inflow=0.)
         with (output/'water_balance.csv').open('w', newline='') as balance, (output/'boundary_flow.csv').open('w', newline='') as flow, (output/'runtime.csv').open('w', newline='') as runtime:
-            balance_writer = csv.DictWriter(balance, fieldnames=['time_s', 'storage_m3', 'residual_m3',
-                'rain', 'infiltration', 'boundary_inflow', 'boundary_outflow'], extrasaction='ignore')
+            columns = ['time_s', 'storage_m3', 'residual_m3', 'rain', 'infiltration', 'boundary_inflow', 'boundary_outflow']
+            if 'pumps' in prepared.summary:
+                columns.append('pump_outflow')
+            balance_writer = csv.DictWriter(balance, fieldnames=columns, extrasaction='ignore')
             flow_writer = csv.DictWriter(flow, fieldnames=['time_s', 'interval_s',
                 'aggregate_boundary_outflow_m3_s', 'aggregate_boundary_inflow_m3_s'])
             runtime_writer = csv.DictWriter(runtime, fieldnames=['time_s', 'accepted_steps', 'steps_interval',
@@ -734,7 +767,11 @@ def execute_run(*, config, output, expected_inputs=None, expected_signature=None
         save_result_maps(output=output, model=model, boundary_qx=prepared.qx, boundary_qy=prepared.qy)
         write_json(path=output/'diagnostics.json', value=rows)
         if prepared.structures:
-            write_json(path=output/'culvert_diagnostics.json', value=model.solver.get_structure_diagnostics())
+            records = model.solver.get_structure_diagnostics()
+            for kind in ('culvert', 'pump'):
+                ids = {item['id'] for item in prepared.summary.get(kind+'s', [])}
+                if ids:
+                    write_json(path=output/(kind+'_diagnostics.json'), value=[r for r in records if r['id'] in ids])
         resolved['actual_final_time_s'] = model_time(model=model)
         write_json(path=output/'run_config.json', value=resolved)
         metrics['output_seconds'] += time.monotonic()-output_started

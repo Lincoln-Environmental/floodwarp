@@ -443,9 +443,6 @@ class _Step:
         scale = wp.empty(0, dtype=wp.vec2d, device=self.device)
         for stage in range(1 + int(rk)):
             stage_out = self.array(q) if rk and not stage else end
-            if stage:
-                inv = next_inv
-                flags = next_flags
             if flags.size:
                 self.grid(muscl.mark_compressive_stencils, n, [stage_in, a, flags, s.nx, s.ny,
                                                                s.dry_depth, s.gravity])
@@ -506,7 +503,7 @@ class _Step:
             next_inv, next_flags = self.array(inv), wp.zeros_like(flags)
             self.grid(muscl.euler, n, [stage_in, trace, stage_out, next_inv, next_flags, stage, a, *slopes,
                                       *fluxes[stage], *pressure, ctrl, s.nx, s._dx, s._dy, s.gravity, s.dry_depth, scale, s._metrics])
-            stage_in = stage_out
+            stage_in, inv, flags = stage_out, next_inv, next_flags
         if compact:
             self.grid(muscl.end_sources, n, [q, end, *fields, f["rain_sum"], f["maximum"], *params, carry], save=[q, soil])
         else:
@@ -751,6 +748,8 @@ class HydraulicLinearization:
 
     def __init__(self, solver, observations, *, checkpoint_budget=8, check_output=None, use_cuda_graph=None,
                  device_loop=False, stage_series_qx=None, stage_series_qy=None):
+        if getattr(solver, "_pumps", None) is not None or getattr(solver, "_distribution", None) is not None:
+            raise ValueError("Hydraulic derivatives do not include pump or metered intake controls")
         if (type(solver) not in (FullSWESolver, HancockSolver, MUSCLEulerSolver, FV2Solver)
                 or solver._flux_mode >= 4 or solver._transport_recording):
             raise ValueError("Hydraulic derivatives require uniform full SWE without research fluxes")
