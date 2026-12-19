@@ -1,5 +1,9 @@
 # Local explicit steps inside the full pressure solver
 
+This report covers the initial implementation. See the
+[current implicit default](IMPLICIT_DEFAULT.md) for updated timings,
+workspace sizes, and pressure solver checks.
+
 **Local switching ran 2.32–2.81× faster than default explicit Hancock on
 three connected, fully wet grids.** Each contained a front or an opening
 that forced the [previous whole-grid switch](FULL_SWE.md) to take explicit
@@ -23,7 +27,8 @@ print(stats["local_peak_cells"], stats["local_substeps"])
 ```
 
 Omit both switches on a fresh model for the default explicit control.
-Use only `implicit_gravity=True` for whole-grid switching. All three
+Use `implicit_gravity=True, local_switching=False` for whole-grid switching
+on current dev. All three
 configurations retain the two momentum equations, advective terms,
 source splitting and accepted water ledgers. Checkpoints distinguish
 the three integrators. See [input restrictions](../../docs/INPUTS.md#experimental-hancock-scheduling-and-timestep-controls).
@@ -148,7 +153,7 @@ depends on how far a disturbance spreads during the run.
    receipts retain the large-step schedule. Rapid changes within a step
    can require a smaller maximum timestep.
 
-The added workspace is approximately 75 bytes per cell on a fully active
+The initial implementation added approximately 75 bytes per cell on a fully active
 grid, in addition to the pressure hierarchy. In a captured CUDA graph
 the band selection and inner loop stay on device. Warp 1.17 and CUDA
 12.9 compiled all 19 forward kernels in the local and pressure modules

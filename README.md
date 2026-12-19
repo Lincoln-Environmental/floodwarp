@@ -90,10 +90,13 @@ The opt-in research solver `solver_method='fv2'` uses MUSCL reconstruction and S
 
 On dev, `create_overland_solver` and `create_model` accept `implicit_gravity=True`
 for slow flow in deep water. This keeps both momentum components and their
-advection. The original explicit Hancock step remains the default and takes
-over automatically at fast fronts. Add `local_switching=True` to let a
-small wet front take shorter explicit steps while the surrounding water
-uses one pressure solve. See the [local switching results and limits](validation/warp_efficiency_review/LOCAL_SWITCHING.md).
+advection. With implicit gravity, small wet fronts now take shorter explicit
+Hancock steps while the surrounding water uses one pressure solve. The
+solver checks the band on every trial and can switch the whole raster
+back to explicit Hancock. Set `local_switching=False` for the earlier
+whole-grid switch. Omitting both options keeps default explicit Hancock.
+See the [Warp CPU timings and accuracy checks](validation/warp_efficiency_review/IMPLICIT_DEFAULT.md).
+
 For localized rain and narrow channels
 try explicit Hancock with `execution_mode="tiles"` separately. See the
 [full solver comparison](validation/warp_efficiency_review/FULL_SWE.md)

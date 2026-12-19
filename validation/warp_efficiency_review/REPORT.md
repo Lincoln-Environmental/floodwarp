@@ -1,9 +1,9 @@
 # Warp solver efficiency on dev
 
-**Start with the [full shallow-water benchmark](FULL_SWE.md).** It compares
-the new `implicit_gravity=True` option and explicit tile scheduling with
-the original default adaptive MUSCL–Hancock solver. It includes both
-momentum components, wetting, drying, sources and water accounting.
+**Start with the [current implicit default](IMPLICIT_DEFAULT.md).** It
+compares full solves with default explicit Hancock and the previous
+local solver. The [earlier full shallow-water benchmark](FULL_SWE.md)
+covers whole-grid switching and explicit tile scheduling.
 
 The [local switching experiment](LOCAL_SWITCHING.md) tests whether a
 small wet front can use explicit Hancock substeps while the remainder of

@@ -15,17 +15,15 @@ For an existing model, keep its physical inputs and other default settings.
 ```python
 from floodwarp.model import advance, create_model
 
-model = create_model(**model_inputs, implicit_gravity=True)
+model = create_model(**model_inputs, implicit_gravity=True, local_switching=False)
 stats = advance(model=model, end_time=end_time)
 print(stats["pressure_steps"], stats["steps"], stats["pressure_retries"])
 ```
 
-Use a fresh model for the explicit comparison and omit `implicit_gravity`.
+Use a fresh model for the explicit comparison and omit both options.
 
-For a localized wet front in a smooth basin, see the subsequent
-[local switching comparison](LOCAL_SWITCHING.md). It adds
-`local_switching=True` and times both earlier methods alongside it.
-The results below use whole-grid switching.
+The results below use whole-grid switching. On current dev, enabling
+implicit gravity alone selects [local switching](IMPLICIT_DEFAULT.md).
 
 ## What changed in the comparison
 
@@ -235,7 +233,8 @@ reuses fine smoothing scratch. Coarse mass comes from aggregate dimensions.
 
 ## Configuration and diagnostics
 
-Pass `implicit_gravity=True` to `create_overland_solver` or `create_model`.
+For the whole-grid method in this report, pass `implicit_gravity=True`
+and `local_switching=False` to `create_overland_solver` or `create_model`.
 Keep the dense compact adaptive Hancock settings, uniform square cells,
 one-sided free faces, contact-HLL, FP64 predictor and fluxes, standard
 forcing and legacy CFL. The option has its own checkpoint identity.
@@ -274,7 +273,7 @@ physical case from the rainfall basin.
 ## Reproduce on CPU or GPU
 
 The [comparison runner](../warp_default.py) times the installed version
-with and without `implicit_gravity=True`. From the repository root with
+with default Hancock and whole-grid implicit gravity. From the repository root with
 the dev wheel installed, run the following commands. Substitute
 `--device cuda:0` on a CUDA machine.
 
