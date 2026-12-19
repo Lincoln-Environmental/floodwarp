@@ -7,11 +7,18 @@ import warp as wp
 
 from . import _swe_readback as readback
 from . import full_swe_kernels as swe
-from .local_refinement import as_local_grid
 from .leaf_transport import (
-    DEFAULT_LOCAL_ADVECTION, Connections, LeafGraph, LeafHeat, LeafTransport, LeafWaterReceipt,
-    connections, field, reduction_size,
+    DEFAULT_LOCAL_ADVECTION,
+    Connections,
+    LeafGraph,
+    LeafHeat,
+    LeafTransport,
+    LeafWaterReceipt,
+    connections,
+    field,
+    reduction_size,
 )
+from .local_refinement import as_local_grid
 
 wp.set_module_options({"enable_backward": False, "fuse_fp": False})
 
@@ -23,6 +30,7 @@ class Faces:
     geometry: wp.array(dtype=wp.vec2d)
     kind: wp.array(dtype=wp.int32)
     stage: wp.array(dtype=wp.float64)
+    inflow: wp.array(dtype=wp.float64)  # unit discharge, exterior faces only
     flux: wp.array(dtype=wp.vec3d)
     pressure: wp.array(dtype=wp.vec2d)
     volume: wp.array(dtype=wp.float64)
@@ -49,13 +57,15 @@ class Cells:
 
 @wp.kernel
 def _begin(ctrl: wp.array(dtype=wp.float64), cap: wp.float64):
-    # elapsed, duration, dt, steps, error, rounding, stage CFL limit, retries
+    # elapsed, duration, dt, steps, error, rounding, stage CFL limit, retries,
+    # repack, request for a transfer receipt, at least one limited donor
     remaining = (ctrl[1]-ctrl[0])+ctrl[5]
-    active = ctrl[4] == wp.float64(0.) and ctrl[0] < ctrl[1]
+    active = ctrl[4] == wp.float64(0.) and ctrl[0] < ctrl[1] and ctrl[8] == wp.float64(0.)
     ctrl[2] = wp.where(active, wp.min(cap, remaining), wp.float64(0.))
     if ctrl[7] > wp.float64(0.):
         ctrl[2] = wp.min(ctrl[2], ctrl[6])
     ctrl[6] = wp.float64(1.e300)
+    ctrl[10] = wp.float64(0.)
 
 
 @wp.func
@@ -63,6 +73,34 @@ def _rotate(q: wp.vec3d, axis: int):
     if axis == 1:
         return wp.vec3d(q[0], q[2], q[1])
     return q
+
+
+@wp.func
+def _inflow_flux(f: Faces, k: int, h: wp.float64, normal: wp.float64,
+                 gravity: wp.float64, cfl: wp.float64):
+    # Inward unit discharge is prescribed. Match the outgoing shallow
+    # water characteristic u - 2c, where u is positive into the domain.
+    # On dry or supercritical entry use critical depth as the closure.
+    direction = wp.where(f.conn.left[k] < 0, wp.float64(1.), wp.float64(-1.))
+    q = f.inflow[k - (f.kind.shape[0] - f.inflow.shape[0])]
+    wave = wp.sqrt(gravity*h)
+    two = wp.float64(2.)
+    invariant = direction*normal - two*wave
+    critical = wp.pow(gravity*q, wp.float64(1.)/wp.float64(3.))
+    c = critical
+    if invariant < -critical:
+        # The subcritical root of 2c - gq/c² + invariant = 0 lies above
+        # both lower bounds. Newton iterates increase towards that root.
+        c = wp.max(critical, -invariant/two)
+        for _ in range(6):
+            speed = gravity*q/(c*c)
+            c -= (two*c - speed + invariant)/(two + two*speed/c)
+    depth = c*c/gravity
+    velocity = q/depth
+    flux = wp.vec3d(direction*q, q*velocity + wp.float64(.5)*gravity*depth*depth, wp.float64(0.))
+    f.flux[k] = _rotate(flux, f.axis[k])
+    fastest = wp.max(wave + wp.abs(normal), c + velocity)
+    return wp.float64(.5)*cfl*f.geometry[k][1]/fastest
 
 
 @wp.func
@@ -80,6 +118,12 @@ def _face(c: Cells, f: Faces, k: int, gravity: wp.float64, dry: wp.float64, cfl:
         ghost = inside
         if f.kind[k] == 1:
             ghost = wp.vec3d(inside[0], -inside[1], inside[2])
+        elif f.kind[k] == 4:
+            f.pressure[k] = wp.vec2d(wp.float64(.5)*gravity*inside[0]*inside[0])
+            normal = wp.float64(0.)
+            if inside[0] > dry:
+                normal = inside[1]/inside[0]
+            return _inflow_flux(f, k, inside[0], normal, gravity, cfl)
         elif f.kind[k] == 3:
             ghost = swe.stage_ghost(inside, wp.max(zero, f.stage[k]-z), dry, 1)
         l = wp.where(a < 0, ghost, inside)
@@ -121,21 +165,31 @@ def _riemann(c: Cells, f: Faces, ctrl: wp.array(dtype=wp.float64),
         wp.atomic_min(ctrl, 2, limit)
 
 
+@wp.func
+def _index(ids: wp.array(dtype=wp.int32), k: int):
+    if ids.shape[0] != 0:
+        return ids[k]
+    return k
+
+
 @wp.kernel
 def _draining(c: Cells, f: Faces, ctrl: wp.array(dtype=wp.float64),
-              donor: wp.array(dtype=wp.vec3d)):
+              donor: wp.array(dtype=wp.vec3d), cells: wp.array(dtype=wp.int32)):
     if ctrl[2] <= wp.float64(0.):
         return
-    i = wp.tid()
+    i = _index(cells, wp.tid())
     total = wp.float64(0.)
     for p in range(f.conn.offsets[i], f.conn.offsets[i+1]):
         e = f.conn.edges[p]
         k = wp.abs(e)-1
         q = f.flux[k][0] * f.geometry[k][0]
         total += wp.max(wp.float64(0.), wp.where(e > 0, q, -q))
-    c.theta[i] = wp.float64(1.)
+    theta = wp.float64(1.)
     if total > wp.float64(0.):
-        c.theta[i] = wp.min(wp.float64(1.), donor[i][0]*c.area[i]/(ctrl[2]*total))
+        theta = wp.min(wp.float64(1.), donor[i][0]*c.area[i]/(ctrl[2]*total))
+    c.theta[i] = theta
+    if theta < wp.float64(1.):
+        wp.atomic_max(ctrl, 10, wp.float64(1.))
 
 
 @wp.kernel
@@ -205,7 +259,7 @@ def _update(c: Cells, f: Faces, ctrl: wp.array(dtype=wp.float64), interior: int,
     c.transfer[i] = infiltration
     c.incoming[i] = rain+incoming
     c.outgoing[i] = infiltration+outgoing
-    c.totals[i] += wp.vec4d(rain, infiltration, incoming, outgoing)
+    c.totals[i] = c.totals[i] + wp.vec4d(rain, infiltration, incoming, outgoing)
 
 
 @wp.kernel
@@ -234,17 +288,17 @@ def _exchange(c: Cells, down: wp.array(dtype=wp.float64), gross: wp.array(dtype=
     c.q[i] = wp.vec3d(depth, factor*c.q[i][1], factor*c.q[i][2])
     c.end[i] = available-net
     c.transfer[i] = net
-    c.incoming[i] += addition
-    c.outgoing[i] += removal
-    c.returned[i] += addition
-    c.totals[i] += wp.vec4d(wp.float64(0.), removal, wp.float64(0.), wp.float64(0.))
+    c.incoming[i] = c.incoming[i] + addition
+    c.outgoing[i] = c.outgoing[i] + removal
+    c.returned[i] = c.returned[i] + addition
+    c.totals[i] = c.totals[i] + wp.vec4d(wp.float64(0.), removal, wp.float64(0.), wp.float64(0.))
 
 
 @wp.kernel
 def _finish(ctrl: wp.array(dtype=wp.float64), minimum: wp.float64):
     if ctrl[0] < ctrl[1]:
         if ctrl[2] <= wp.float64(0.):
-            if ctrl[7] == wp.float64(0.):
+            if ctrl[7] == wp.float64(0.) and ctrl[8] == wp.float64(0.):
                 ctrl[4] = wp.float64(1.)
             return
         # Compensated summation prevents an extra step after long runs
@@ -266,10 +320,11 @@ def _finish(ctrl: wp.array(dtype=wp.float64), minimum: wp.float64):
 
 
 class LocalFV1Solver:
-    """Fixed local mesh with reflective, free outflow or stage boundaries.
+    """Fixed local mesh with reflective, free outflow, stage or inflow boundaries.
 
     Arrays follow LocalGrid leaf IDs. Boundary values follow boundary_cells(side).
     A stage is in metres. Use "free" for one-way outflow. Unspecified sides are walls.
+    Set inward discharges after construction with set_boundary_inflow.
     """
 
     method_name = "fv1"
@@ -295,9 +350,13 @@ class LocalFV1Solver:
         self.has_prescribed_infiltration = False
         c.precipitation, c.transfer, c.returned = g.empty(), g.empty(), wp.zeros_like(c.area)
         c.theta, c.start, c.end, c.incoming, c.outgoing = (g.empty() for _ in range(5))
-        self.ctrl = wp.zeros(8, dtype=wp.float64, device=device)
+        self.ctrl = wp.zeros(11, dtype=wp.float64, device=device)
+        self._all_ids = wp.empty(0, dtype=wp.int32, device=device)
         sides = dict(boundaries or {})
-        self.closed_boundaries = all(value is None for value in sides.values())
+        self._open_sides = {side for side, value in sides.items() if value is not None}
+        self.closed_boundaries = not self._open_sides
+        self._boundary_ranges = {}
+        offset = 0
         left, right, axes = [grid.left], [grid.right], [grid.axis]
         widths = np.minimum(grid.widths[grid.left, grid.axis], grid.widths[grid.right, grid.axis])
         lengths, distances = [grid.span], [widths]
@@ -305,6 +364,8 @@ class LocalFV1Solver:
         for side, axis, positive in (("west", 0, False), ("east", 0, True),
                                      ("south", 1, False), ("north", 1, True)):
             ids, spans = g.boundary(side)
+            self._boundary_ranges[side] = (offset, offset + len(ids))
+            offset += len(ids)
             ghost = np.full_like(ids, -1)
             left.append(ids if positive else ghost)
             right.append(ghost if positive else ids)
@@ -324,6 +385,7 @@ class LocalFV1Solver:
                               dtype=wp.vec2d, device=device)
         f.kind = wp.array(np.concatenate(kinds), dtype=wp.int32, device=device)
         f.stage = g.upload(np.concatenate(stages))
+        f.inflow = wp.zeros(offset, dtype=wp.float64, device=device)
         f.flux = wp.empty(f.axis.size, dtype=wp.vec3d, device=device)
         f.pressure = wp.empty(f.axis.size, dtype=wp.vec2d, device=device)
         f.volume = g.empty(f.axis.size)
@@ -333,6 +395,39 @@ class LocalFV1Solver:
         self._counterflow = None
         self._no_gross = wp.empty(0, dtype=wp.vec2d, device=device)
         self._backup = wp.empty_like(c.q), wp.empty_like(c.totals), wp.empty_like(c.returned)
+
+    def set_boundary_inflow(self, *, side, discharge_m3_s):
+        """Replace one side with inward discharges in m³/s, zero for walls.
+
+        A scalar is a total distributed in proportion to exposed length.
+        An array supplies one volume rate per face in boundary_cells order.
+        Rates remain constant until the next call, including CUDA replay.
+        """
+        if side not in self._boundary_ranges:
+            raise ValueError("Expected west, east, south or north")
+        start, stop = self._boundary_ranges[side]
+        spans = self.graph.boundary(side)[1]
+        if stop == start:
+            raise ValueError("No exposed faces on this side")
+        rates = np.asarray(discharge_m3_s, dtype=np.float64)
+        if rates.ndim == 0:
+            rates = np.full_like(spans, float(rates) / spans.sum(), dtype=np.float64)
+        elif rates.shape == spans.shape:
+            rates = rates / spans
+        else:
+            raise ValueError("Expected a total discharge or one rate per boundary face")
+        if not np.all(np.isfinite(rates)) or np.any(rates < 0.):
+            raise ValueError("Inflow must be finite and nonnegative")
+        # Preserve the pointers used by captured CUDA graphs.
+        self.faces.inflow[start:stop].assign(rates)
+        interior = self.graph.m
+        kinds = np.where(rates > 0., 4, 1).astype(np.int32)
+        self.faces.kind[interior+start:interior+stop].assign(kinds)
+        if np.any(rates):
+            self._open_sides.add(side)
+        else:
+            self._open_sides.discard(side)
+        self.closed_boundaries = not self._open_sides
 
     def set_water_depth(self, depth):
         if self.steps:
@@ -382,36 +477,43 @@ class LocalFV1Solver:
         size, lanes = reduction_size(m, self.device)
         wp.launch(_riemann, dim=size, block_dim=lanes, device=self.device, inputs=[
             c, f, ctrl, self.gravity, self.dry_depth, self.cfl, lanes])
-        wp.launch(_draining, dim=n, inputs=[c, f, ctrl, c.q], device=self.device)
+        wp.launch(_draining, dim=n, inputs=[c, f, ctrl, c.q, self._all_ids], device=self.device)
         wp.launch(_accept, dim=m, inputs=[f, c, ctrl], device=self.device)
         wp.launch(_update, dim=n, inputs=[c, f, ctrl, self.graph.m, self.gravity, self.dry_depth], device=self.device)
         wp.launch(_finish, dim=1, inputs=[ctrl, self.minimum_dt], device=self.device)
 
-    def _run(self, duration, limit, one=False, fixed=False):
+    def _run(self, duration, limit, one=False, fixed=False, scheduler=None):
         if (not math.isfinite(duration) or duration <= 0 or isinstance(limit, bool)
                 or not isinstance(limit, (int, np.integer)) or limit < 1):
             raise ValueError("Expected positive duration and step limit")
-        self.ctrl.assign(np.array([0., duration, 0., 0., 0., 0., 0., 0.]))
+        control = np.zeros(self.ctrl.size)
+        control[1], control[9] = duration, float(one)
+        self.ctrl.assign(control)
         state = self.cells.q, self.cells.totals, self.cells.returned
         for backup, value in zip(self._backup, state):
             wp.copy(backup, value)
         try:
-            if self.device.is_cuda and self._graph is None:
+            if self.device.is_cuda and (self._graph is None or scheduler is not None):
                 wp.load_module(module=__name__, device=self.device)
                 if self.method_name != "fv1":
                     wp.load_module(module=__package__+".local_fv2", device=self.device)
-                with wp.ScopedCapture(device=self.device) as capture:
-                    self._enqueue()
-                self._graph = capture.graph
+                if scheduler is None:
+                    with wp.ScopedCapture(device=self.device) as capture:
+                        self._enqueue()
+                    self._graph = capture.graph
+            if scheduler is not None:
+                enqueue = scheduler()
+            elif self._graph is not None:
+                def enqueue():
+                    wp.capture_launch(self._graph)
+            else:
+                enqueue = self._enqueue
             steps = 0
             while steps < limit:
-                batch = min(32 if self._graph is not None else 1, limit-int(steps))
+                batch = min(32 if self.device.is_cuda else 1, limit-int(steps))
                 for _ in range(batch):
-                    if self._graph is None:
-                        self._enqueue()
-                    else:
-                        wp.capture_launch(self._graph)
-                elapsed, _, dt, steps, invalid, _, _, retries = self.ctrl.numpy()
+                    enqueue()
+                elapsed, _, dt, steps, invalid, _, _, retries, repack, _, _ = self.ctrl.numpy()
                 if retries >= 12:
                     raise ArithmeticError("Local stage CFL retry limit exceeded")
                 if invalid == 2.:
@@ -420,6 +522,11 @@ class LocalFV1Solver:
                     raise ArithmeticError(f"Invalid local {self.method_name.upper()} state")
                 if elapsed >= duration or (one and (fixed or steps > 0)):
                     break
+                if repack:
+                    # The step into the outer ring has committed. Subsequent
+                    # launches in the CUDA batch were held by _begin.
+                    self.ctrl[8:9].zero_()
+                    enqueue = scheduler()
             if (not one or fixed) and elapsed < duration:
                 raise ArithmeticError("CFL restricted the requested interval or exceeded the step limit")
             if not math.isfinite(self.time+elapsed) or self.time+elapsed <= self.time:
@@ -430,7 +537,7 @@ class LocalFV1Solver:
             raise
         self.time += float(elapsed)
         self.steps += int(steps)
-        return dict(steps=int(steps), duration_s=float(elapsed), cuda_graph=self._graph is not None)
+        return {"steps": int(steps), "duration_s": float(elapsed), "cuda_graph": self.device.is_cuda}
 
     def _restore_previous_state(self, time, steps):
         """Undo the last accepted interval if its downstream receiver rejects it."""
@@ -494,5 +601,6 @@ class LocalFV1Solver:
         storage = self.get_water_depth() @ self.grid.areas
         returned = float(self.cells.returned.numpy().sum())
         residual = self.initial_volume + rain + returned - infil + added - removed - storage
-        return dict(storage=float(storage), rain=float(rain), infiltration=float(infil), exfiltration=returned,
-                    boundary_inflow=float(added), boundary_outflow=float(removed), residual=float(residual))
+        return {"storage": float(storage), "rain": float(rain), "infiltration": float(infil),
+                "exfiltration": returned, "boundary_inflow": float(added), "boundary_outflow": float(removed),
+                "residual": float(residual)}

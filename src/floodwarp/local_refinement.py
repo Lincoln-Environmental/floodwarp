@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Balanced block and quadtree geometry adapted from DarcyWarp adc58dd."""
 
+import copy
 import itertools
 from collections import defaultdict
 
 import numpy as np
 
-from .refinement import _FeatureMapping, _check_extent, _unit_edges
+from .refinement import _check_extent, _FeatureMapping, _unit_edges
 
 
 def as_local_grid(plan):
@@ -299,6 +300,24 @@ class LocalGrid(_FeatureMapping):
         if side not in self._sides:
             raise ValueError("Expected west, east, south or north")
         return self._sides[side][1]
+
+    def with_cell_ordered_faces(self):
+        """Return a mesh with nearby face records for neighbouring leaf IDs.
+
+        Keep each axis together and sort split faces by the coarser cell.
+        Stable sorting preserves the original gather order around every
+        cell. Leaf IDs are unchanged. Construct flow and transport from
+        the same returned grid since interior face IDs can change.
+        """
+        grid = copy.copy(self)
+        owner = np.where(self.level[self.left] <= self.level[self.right], self.left, self.right)
+        order = np.lexsort((owner, self.axis))
+        grid._edges = self._edges[order]
+        grid.left, grid.right, grid.axis = grid._edges.T[:3]
+        grid.span = self.span[order]
+        for a in (grid._edges, grid.left, grid.right, grid.axis, grid.span):
+            a.setflags(write=False)
+        return grid
 
     def restrict(self, active):
         """Compact an active footprint. Use parent_ids to gather input fields.

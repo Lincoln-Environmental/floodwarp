@@ -243,6 +243,41 @@ of 0.4 m on the west and allows one-way outflow on the east. Arrays for
 a side follow `grid.boundary_cells(side)`. Use `cumulative_accounting()`
 to inspect accepted rainfall, infiltration and open-boundary exchanges.
 
+### Prescribed river inflow
+
+Call `water.set_boundary_inflow(side="west", discharge_m3_s=10.)` to
+replace the west boundary with 10 m³/s distributed by exposed length.
+To feed only the channel, pass an array of face discharges in m³/s
+ordered like `water.grid.boundary_cells("west")`. Use zero for a wall.
+The array must be finite and nonnegative. A call replaces the whole side
+and holds those rates until the next call. The total enters the
+`boundary_inflow` account. See the [six-week river](six_week_flood.md).
+
+With inward velocity positive, the inlet matches the outgoing characteristic
+`u − 2√(gh)` to the inside state. Dry entry or a characteristic incompatible
+with a subcritical root uses critical depth. Normal momentum flux includes
+hydrostatic pressure. Inflow has no tangential momentum. For known
+supercritical inlet states this single prescribed quantity cannot specify
+depth and velocity independently.
+
+### Water-only stepping
+
+For a mostly dry mesh use
+`water.run_device_loop(duration=900., sparse=True)` on local Hancock.
+The device includes every nonzero state, rain source, stage and inflow,
+plus two rings of neighbours. Water reaching the outer ring triggers a
+new list before the next step. Every forcing interval starts a fresh check.
+If the list is empty or includes at least half the mesh, the solver uses
+the full grid. The result reports `packs`, `active_cells` and `active_faces`
+for the number of list builds and the final work sizes. The default is
+`sparse=False`. Single steps with transport receipts always use the full grid.
+
+For FloodWarp blocks or quadtrees, `grid = grid.with_cell_ordered_faces()`
+places faces of nearby cells together in memory. Choose this before
+constructing flow and transport. The returned mesh has the same leaf IDs
+and may have different interior face IDs. Use it consistently for all
+face fields and receipts.
+
 Use `remaining_time` for a single CFL-limited step, or `fixed_dt` to require
 an exact interval and reject it if unsafe. For water alone,
 `run_device_loop(duration=...)` batches CUDA graph launches. A failed call

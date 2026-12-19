@@ -8,10 +8,20 @@ private until both the donor limit and the stage CFL tests have passed.
 import numpy as np
 import warp as wp
 
-from . import fv2_kernels as fv2
 from . import full_swe_kernels as swe
+from . import fv2_kernels as fv2
 from .leaf_transport import Connections, reduction_size
-from .local_fv1 import Cells, Faces, LocalFV1Solver, _begin, _draining, _finish, _rotate
+from .local_fv1 import (
+    Cells,
+    Faces,
+    LocalFV1Solver,
+    _begin,
+    _draining,
+    _finish,
+    _index,
+    _inflow_flux,
+    _rotate,
+)
 from .solver_defaults import DEFAULT_SOLVER_METHOD, canonical_solver_method
 
 wp.set_module_options({"enable_backward": False, "fuse_fp": False})
@@ -24,6 +34,7 @@ class Reconstruction:
     metric: wp.array(dtype=wp.float64)
     skew: wp.array(dtype=wp.vec4d)
     complete: wp.array(dtype=wp.int32)
+    neighbours: wp.array(dtype=wp.vec4i)
     sx: wp.array(dtype=wp.vec4d)
     sy: wp.array(dtype=wp.vec4d)
     trace: wp.array(dtype=wp.vec3d)
@@ -82,6 +93,16 @@ def _geometry(graph):
     geom.metric = graph.upload(metric)
     geom.skew = upload(skew, wp.vec4d)
     geom.complete = upload(complete, wp.int32)
+    # The common interior stencil has four aligned unit differences.
+    # Exclude even slight deviations in the stored metrics so this path
+    # leaves the arithmetic on graded cells and split faces unchanged.
+    neighbours = np.full((graph.n, 4), -1, dtype=np.int32)
+    neighbours[owner, side] = other
+    regular = (complete == 3) & (np.bincount(owner, minlength=graph.n) == 4)
+    regular &= (skew == 0.).all(axis=1) & (neighbours >= 0).all(axis=1)
+    regular[owner[metric != np.where(order < graph.m, 1., -1.)]] = False
+    neighbours[~regular] = -1
+    geom.neighbours = upload(neighbours, wp.vec4i)
     geom.sx, geom.sy = (wp.empty(graph.n, dtype=wp.vec4d, device=graph.device) for _ in range(2))
     geom.trace = wp.empty(graph.n, dtype=wp.vec3d, device=graph.device)
     return geom
@@ -89,12 +110,14 @@ def _geometry(graph):
 
 @wp.kernel
 def _propose(c: Cells, width: wp.array(dtype=wp.vec2d), ctrl: wp.array(dtype=wp.float64),
-             gravity: wp.float64, cfl: wp.float64, dry: wp.float64, lanes: int):
+             gravity: wp.float64, cfl: wp.float64, dry: wp.float64, lanes: int,
+             cells: wp.array(dtype=wp.int32), count: int):
     if ctrl[0] >= ctrl[1] or ctrl[4] != wp.float64(0.):
         return
-    i = wp.tid()
+    tid = wp.tid()
     limit = wp.float64(1.e300)
-    if i < c.q.shape[0]:
+    if tid < count:
+        i = _index(cells, tid)
         q = c.q[i]
         if q[0] > dry:
             wave = wp.sqrt(gravity*q[0])
@@ -104,7 +127,7 @@ def _propose(c: Cells, width: wp.array(dtype=wp.vec2d), ctrl: wp.array(dtype=wp.
             limit = wp.float64(.45)*cfl/rate
     if lanes > 1:
         limit = wp.tile_min(wp.tile(limit))[0]
-    if i % lanes == 0:
+    if tid % lanes == 0:
         wp.atomic_min(ctrl, 2, limit)
 
 
@@ -112,6 +135,8 @@ def _propose(c: Cells, width: wp.array(dtype=wp.vec2d), ctrl: wp.array(dtype=wp.
 def _source(q: wp.vec3d, rain: wp.float64, infil: wp.float64, n: wp.float64,
             dt: wp.float64, gravity: wp.float64, dry: wp.float64):
     zero = wp.float64(0.)
+    if q[0] == zero and rain == zero:
+        return wp.vec4d(zero)
     duration = wp.float64(.5)*dt
     # Symmetric Manning and constant-rate mass exchange, with finite supply.
     before = fv2.drag(q, n, wp.float64(.5)*duration, gravity, dry)
@@ -123,10 +148,10 @@ def _source(q: wp.vec3d, rain: wp.float64, infil: wp.float64, n: wp.float64,
 
 @wp.kernel
 def _start(c: Cells, base: wp.array(dtype=wp.vec3d), ctrl: wp.array(dtype=wp.float64),
-           gravity: wp.float64, dry: wp.float64):
-    i = wp.tid()
+           gravity: wp.float64, dry: wp.float64, cells: wp.array(dtype=wp.int32)):
     if ctrl[2] <= wp.float64(0.):
         return
+    i = _index(cells, wp.tid())
     wet = _source(c.q[i], c.rain[i], c.infil[i], c.roughness[i], ctrl[2], gravity, dry)
     base[i] = wp.vec3d(wet[0], wet[1], wet[2])
     c.transfer[i] = wet[3]*c.area[i]
@@ -138,26 +163,15 @@ def _limit(a: wp.vec4d, b: wp.vec4d, rule: int):
     return wp.vec4d(slopes[0], slopes[1], fv2.limited(a[2], b[2], rule), fv2.limited(a[3], b[3], rule))
 
 
-@wp.kernel
-def _reconstruct(conn: Connections, axis: wp.array(dtype=wp.int32), geom: Reconstruction,
-                 bed: wp.array(dtype=wp.float64), q: wp.array(dtype=wp.vec3d),
-                 ctrl: wp.array(dtype=wp.float64), gravity: wp.float64, dry: wp.float64,
-                 limiter: int, hancock: int):
-    if ctrl[2] <= wp.float64(0.):
-        return
-    i = wp.tid()
-    base = q[i]
-    h = base[0]
+@wp.func
+def _general_slopes(i: int, conn: Connections, axis: wp.array(dtype=wp.int32), geom: Reconstruction,
+                    bed: wp.array(dtype=wp.float64), q: wp.array(dtype=wp.vec3d),
+                    gravity: wp.float64, dry: wp.float64, limiter: int):
+    h = q[i][0]
+    u, v = q[i][1]/h, q[i][2]/h
     zero = wp.float64(0.)
     flat = wp.vec4d(zero)
-    geom.trace[i] = base
     valid = geom.complete[i]
-    if h <= dry or valid == 0:
-        geom.sx[i] = flat
-        geom.sy[i] = flat
-        return
-    u = base[1]/h
-    v = base[2]/h
     # Give every loop accumulator its own Warp value. Reusing a single
     # zero vector here aliases the loop variables during code generation.
     a, b = wp.vec4d(zero), wp.vec4d(zero)
@@ -204,6 +218,50 @@ def _reconstruct(conn: Connections, axis: wp.array(dtype=wp.int32), geom: Recons
         sx = _limit(a, b, rule)
     elif valid == 2:
         sy = _limit(c, d, rule)
+    return sx, sy
+
+
+@wp.func
+def _regular_slope(lo: wp.vec3d, hi: wp.vec3d, zlo: wp.float64, zhi: wp.float64,
+                   h: wp.float64, z: wp.float64, u: wp.float64, v: wp.float64,
+                   rule: int, dry: wp.float64):
+    if lo[0] <= dry or hi[0] <= dry:
+        return wp.vec4d(wp.float64(0.))
+    return _limit(wp.vec4d(h-lo[0], z-zlo, u-lo[1]/lo[0], v-lo[2]/lo[0]),
+                  wp.vec4d(hi[0]-h, zhi-z, hi[1]/hi[0]-u, hi[2]/hi[0]-v), rule)
+
+
+@wp.kernel
+def _reconstruct(conn: Connections, axis: wp.array(dtype=wp.int32), geom: Reconstruction,
+                 bed: wp.array(dtype=wp.float64), q: wp.array(dtype=wp.vec3d),
+                 ctrl: wp.array(dtype=wp.float64), gravity: wp.float64, dry: wp.float64,
+                 limiter: int, hancock: int, cells: wp.array(dtype=wp.int32)):
+    if ctrl[2] <= wp.float64(0.):
+        return
+    i = _index(cells, wp.tid())
+    base = q[i]
+    h = base[0]
+    flat = wp.vec4d(wp.float64(0.))
+    geom.trace[i] = base
+    if h <= dry or geom.complete[i] == 0:
+        geom.sx[i] = flat
+        geom.sy[i] = flat
+        return
+    u, v = base[1]/h, base[2]/h
+    ids = geom.neighbours[i]
+    if ids[0] >= 0:
+        west, east, south, north = q[ids[0]], q[ids[1]], q[ids[2]], q[ids[3]]
+        rule = wp.min(limiter, 1)
+        if limiter == 2 and (
+                (west[0] > dry and fv2.compression_rule(west, base, 0, gravity) == 0)
+                or (east[0] > dry and fv2.compression_rule(base, east, 0, gravity) == 0)
+                or (south[0] > dry and fv2.compression_rule(south, base, 1, gravity) == 0)
+                or (north[0] > dry and fv2.compression_rule(base, north, 1, gravity) == 0)):
+            rule = 0
+        sx = _regular_slope(west, east, bed[ids[0]], bed[ids[1]], h, bed[i], u, v, rule, dry)
+        sy = _regular_slope(south, north, bed[ids[2]], bed[ids[3]], h, bed[i], u, v, rule, dry)
+    else:
+        sx, sy = _general_slopes(i, conn, axis, geom, bed, q, gravity, dry, limiter)
 
     hx, hy = sx[0]-sx[1], sy[0]-sy[1]
     excursion = wp.float64(.5)*(wp.abs(hx)+wp.abs(hy))
@@ -246,6 +304,12 @@ def _face(c: Cells, f: Faces, geom: Reconstruction, k: int,
     a, b = f.conn.left[k], f.conn.right[k]
     axis = f.axis[k]
     i, j = wp.where(a >= 0, a, b), wp.where(b >= 0, b, a)
+    # Empty traces have zero slopes. Clear the previous flux as a front
+    # recedes, but keep stage and discharge faces live on dry ground.
+    if f.kind[k] <= 2 and geom.trace[i][0] == zero and geom.trace[j][0] == zero:
+        f.pressure[k] = wp.vec2d(zero)
+        f.flux[k] = wp.vec3d(zero)
+        return wp.float64(1.e300)
     dr = geom.offset[k]
     dl = dr[0]*geom.sx[i]+dr[1]*geom.sy[i]
     dh = dr[2]*geom.sx[j]+dr[3]*geom.sy[j]
@@ -270,6 +334,10 @@ def _face(c: Cells, f: Faces, geom: Reconstruction, k: int,
         else:
             right = ghost
     p = wp.vec2d(_correction(ql[0], dl, left[0], gravity), _correction(qr[0], dh, right[0], gravity))
+    if f.kind[k] == 4:
+        f.pressure[k] = p
+        state = wp.where(a < 0, right, left)
+        return _inflow_flux(f, k, state[0], state[1], gravity, cfl)
     flux = fv2.primitive_contact(left, right, gravity, dry)
     f.pressure[k] = p
     value = wp.vec3d(flux[0], flux[1], flux[2])
@@ -285,16 +353,18 @@ def _face(c: Cells, f: Faces, geom: Reconstruction, k: int,
 
 @wp.kernel
 def _riemann(c: Cells, f: Faces, geom: Reconstruction, ctrl: wp.array(dtype=wp.float64),
-             gravity: wp.float64, dry: wp.float64, cfl: wp.float64, lanes: int):
+             gravity: wp.float64, dry: wp.float64, cfl: wp.float64, lanes: int,
+             faces: wp.array(dtype=wp.int32), count: int):
     if ctrl[2] <= wp.float64(0.):
         return
-    k = wp.tid()
+    tid = wp.tid()
     limit = wp.float64(1.e300)
-    if k < f.axis.shape[0]:
+    if tid < count:
+        k = _index(faces, tid)
         limit = _face(c, f, geom, k, gravity, dry, cfl)
     if lanes > 1:
         limit = wp.tile_min(wp.tile(limit))[0]
-    if k % lanes == 0:
+    if tid % lanes == 0:
         wp.atomic_min(ctrl, 6, limit)
 
 
@@ -312,15 +382,18 @@ def _check(ctrl: wp.array(dtype=wp.float64), final: int):
 
 @wp.kernel
 def _accept(c: Cells, f: Faces, ctrl: wp.array(dtype=wp.float64), stage: int,
-            counter: wp.array(dtype=wp.float64)):
-    if ctrl[2] <= wp.float64(0.):
+            counter: wp.array(dtype=wp.float64), faces: wp.array(dtype=wp.int32)):
+    # A water-only step without a limited donor already has the accepted flux.
+    if ctrl[2] <= wp.float64(0.) or (ctrl[9] == wp.float64(0.) and ctrl[10] == wp.float64(0.)):
         return
-    k = wp.tid()
+    k = _index(faces, wp.tid())
     flux = f.flux[k]
     donor = wp.where(flux[0] >= wp.float64(0.), f.conn.left[k], f.conn.right[k])
     if donor >= 0:
         flux *= c.theta[donor]
     f.flux[k] = flux
+    if ctrl[9] == wp.float64(0.):
+        return
     q = flux[0]*f.geometry[k][0]*ctrl[2]
     if stage == 2 and k < counter.shape[0]:
         previous = f.volume[k]
@@ -335,12 +408,13 @@ def _accept(c: Cells, f: Faces, ctrl: wp.array(dtype=wp.float64), stage: int,
 
 @wp.kernel
 def _advance(c: Cells, f: Faces, base: wp.array(dtype=wp.vec3d), stage_q: wp.array(dtype=wp.vec3d),
-             ctrl: wp.array(dtype=wp.float64), interior: int, stage: int, gravity: wp.float64, dry: wp.float64):
-    i = wp.tid()
+             ctrl: wp.array(dtype=wp.float64), interior: int, stage: int, gravity: wp.float64, dry: wp.float64,
+             cells: wp.array(dtype=wp.int32), core: wp.array(dtype=wp.int32)):
     dt = ctrl[2]
     zero = wp.float64(0.)
     if dt <= zero:
         return
+    i = _index(cells, wp.tid())
     initial = base[i]
     if stage == 2:
         initial = stage_q[i]
@@ -356,9 +430,9 @@ def _advance(c: Cells, f: Faces, base: wp.array(dtype=wp.vec3d), stage_q: wp.arr
         if k >= interior:
             added += wp.max(zero, volume_change)
             removed += wp.max(zero, -volume_change)
-        traction = wp.vec2d(f.flux[k][1], f.flux[k][2])
         normal = wp.where(edge > 0, f.pressure[k][0], f.pressure[k][1])
-        traction[f.axis[k]] -= normal
+        traction = wp.vec2d(f.flux[k][1] - wp.where(f.axis[k] == 0, normal, zero),
+                            f.flux[k][2] - wp.where(f.axis[k] == 1, normal, zero))
         momentum += sign*dt*f.geometry[k][0]/c.area[i]*traction
 
     if volume < -wp.float64(1.e-12)*c.area[i] or not wp.isfinite(volume) or not wp.isfinite(momentum):
@@ -379,16 +453,22 @@ def _advance(c: Cells, f: Faces, base: wp.array(dtype=wp.vec3d), stage_q: wp.arr
     out = _source(q, c.rain[i], c.infil[i], c.roughness[i], dt, gravity, dry)
     rain = dt*c.rain[i]*c.area[i]
     infil = c.transfer[i]+out[3]*c.area[i]
-    c.start[i] = c.q[i][0]*c.area[i]
-    c.end[i] = out[0]*c.area[i]
-    if not wp.isfinite(out) or not wp.isfinite(rain+infil) or not wp.isfinite(c.end[i]):
+    end = out[0]*c.area[i]
+    if not wp.isfinite(out) or not wp.isfinite(rain+infil) or not wp.isfinite(end):
         wp.atomic_max(ctrl, 4, wp.float64(1.))
+    if ctrl[9] != zero:
+        c.start[i] = c.q[i][0]*c.area[i]
+        c.end[i] = end
+        c.transfer[i] = infil
+        c.precipitation[i] = rain
+        c.incoming[i] = added+rain
+        c.outgoing[i] = removed+infil
     c.q[i] = wp.vec3d(out[0], out[1], out[2])
-    c.transfer[i] = infil
-    c.precipitation[i] = rain
-    c.incoming[i] = added+rain
-    c.outgoing[i] = removed+infil
-    c.totals[i] += wp.vec4d(rain, infil, added, removed)
+    # Each cell has exactly one writer. In-place += would emit four atomics.
+    if rain != zero or infil != zero or added != zero or removed != zero:
+        c.totals[i] = c.totals[i] + wp.vec4d(rain, infil, added, removed)
+    if core.shape[0] > 0 and out[0] > zero and core[i] == 0:
+        wp.atomic_max(ctrl, 8, wp.float64(1.))
 
 
 class _LocalMUSCL(LocalFV1Solver):
@@ -407,30 +487,34 @@ class _LocalMUSCL(LocalFV1Solver):
             self._stage = wp.empty_like(self._base)
             self._counterflow = self.graph.empty(self.graph.m)
 
-    def _enqueue(self):
+    def _enqueue(self, packed=None, commands=None):
         g, f, c, geom = self.graph, self.faces, self.cells, self._geometry
         ctrl, gravity, dry = self.ctrl, self.gravity, self.dry_depth
+        cells, faces, core = packed if packed is not None else (self._all_ids,) * 3
+        nc, nf = cells.size or g.n, faces.size or f.axis.size
 
-        def launch(kernel, n, *args):
-            wp.launch(kernel, dim=n, device=self.device, inputs=list(args))
+        def launch(kernel, n, *args, **options):
+            command = wp.launch(kernel, dim=n, device=self.device, inputs=args,
+                                record_cmd=commands is not None, **options)
+            if commands is not None:
+                commands.append(command)
 
         launch(_begin, 1, ctrl, self.maximum_dt)
-        size, lanes = reduction_size(g.n, self.device)
-        wp.launch(_propose, dim=size, block_dim=lanes, device=self.device, inputs=[
-            c, geom.width, ctrl, gravity, self.cfl, dry, lanes])
-        launch(_start, g.n, c, self._base, ctrl, gravity, dry)
-        size, lanes = reduction_size(f.axis.size, self.device)
+        size, lanes = reduction_size(nc, self.device)
+        launch(_propose, size, c, geom.width, ctrl, gravity, self.cfl, dry, lanes, cells, nc, block_dim=lanes)
+        launch(_start, nc, c, self._base, ctrl, gravity, dry, cells)
+        size, lanes = reduction_size(nf, self.device)
         for stage in ((1, 2) if self.method_name == "fv2" else (0,)):
             state = self._stage if stage == 2 else self._base
-            launch(_reconstruct, g.n, g.conn, f.axis, geom, c.bed, state, ctrl, gravity, dry,
-                   self._rule, int(self.method_name == "fv1_hancock"))
-            wp.launch(_riemann, dim=size, block_dim=lanes, device=self.device, inputs=[
-                c, f, geom, ctrl, gravity, dry, self.cfl, lanes])
+            launch(_reconstruct, nc, g.conn, f.axis, geom, c.bed, state, ctrl, gravity, dry,
+                   self._rule, int(self.method_name == "fv1_hancock"), cells)
+            launch(_riemann, size, c, f, geom, ctrl, gravity, dry, self.cfl, lanes,
+                   faces, nf, block_dim=lanes)
             launch(_check, 1, ctrl, int(stage != 1))
-            launch(_draining, g.n, c, f, ctrl, state)
-            launch(_accept, f.axis.size, c, f, ctrl, stage,
-                   self._counterflow if self._counterflow is not None else f.volume)
-            launch(_advance, g.n, c, f, self._base, self._stage, ctrl, g.m, stage, gravity, dry)
+            launch(_draining, nc, c, f, ctrl, state, cells)
+            launch(_accept, nf, c, f, ctrl, stage,
+                   self._counterflow if self._counterflow is not None else f.volume, faces)
+            launch(_advance, nc, c, f, self._base, self._stage, ctrl, g.m, stage, gravity, dry, cells, core)
         launch(_finish, 1, ctrl, self.minimum_dt)
 
 
@@ -442,6 +526,36 @@ class LocalFV2Solver(_LocalMUSCL):
 class LocalHancockSolver(_LocalMUSCL):
     """Unsplit MUSCL–Hancock with a primitive half-time predictor."""
     method_name = "fv1_hancock"
+
+    def run_device_loop(self, *, duration, max_steps=1000000, sparse=False):
+        """Optionally compact dry regions during a water-only interval."""
+        if not sparse:
+            return super().run_device_loop(duration=duration, max_steps=max_steps)
+        from .local_active import ActiveLeaves
+
+        if not hasattr(self, "_active"):
+            self._active = ActiveLeaves(self)
+        stats = {"packs": 0, "active_cells": self.grid.n, "active_faces": self.faces.axis.size}
+
+        def schedule():
+            packed = self._active.pack(self)
+            stats["packs"] += 1
+            stats["active_cells"] = self.grid.n if packed is None else packed[0].size
+            stats["active_faces"] = self.faces.axis.size if packed is None else packed[1].size
+            if self.device.is_cuda:
+                with wp.ScopedCapture(device=self.device) as capture:
+                    self._enqueue(packed)
+                return lambda: wp.capture_launch(capture.graph)
+            commands = []
+            self._enqueue(packed, commands)
+
+            def replay():
+                for command in commands:
+                    command.launch()
+
+            return replay
+
+        return self._run(duration, max_steps, scheduler=schedule) | stats
 
 
 class LocalMUSCLEulerSolver(_LocalMUSCL):
