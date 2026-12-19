@@ -1,9 +1,8 @@
 """Reusable Warp vector primitives and deterministic weighted reductions.
 
-The reduction baseline favours reproducibility over peak throughput: each
-logical block accumulates a fixed contiguous range in a fixed order, then the
-partial array is reduced recursively.  It avoids atomics and keeps all field
-data on the selected device.
+Each FP64 partial covers a contiguous range of 256 values. CUDA lanes read
+adjacent values and reduce in a fixed shuffle tree. The CPU retains serial
+chunk order. Neither device uses floating-point atomics for these reductions.
 """
 
 from __future__ import annotations
@@ -17,6 +16,42 @@ from .warp_backend import require_warp
 wp = require_warp()
 
 _REDUCTION_CHUNK = 256
+
+
+@wp.func_native("""
+#ifdef __CUDA_ARCH__
+    return 32;
+#else
+    return 1;
+#endif
+""")
+def reduction_width() -> int:
+    """One full CUDA warp or a single CPU thread per FP64 partial."""
+
+
+@wp.func_native("""
+#ifdef __CUDA_ARCH__
+    #pragma unroll
+    for (int step = 16; step > 0; step >>= 1)
+        value += __shfl_down_sync(0xffffffffu, value, step);
+#endif
+    return value;
+""", adj_snippet="""
+#ifdef __CUDA_ARCH__
+    adj_value += __shfl_sync(0xffffffffu, adj_ret, 0);
+#else
+    adj_value += adj_ret;
+#endif
+""")
+def reduce_lanes(value: wp.float64) -> wp.float64:
+    """All lanes enter, including zero-padded lanes. Only lane zero writes."""
+
+
+@wp.func
+def store_partial(tid: int, value: wp.float64, partials: wp.array(dtype=wp.float64)):
+    total = reduce_lanes(value)
+    if tid % reduction_width() == 0:
+        partials[tid / reduction_width()] = total
 
 
 @wp.kernel
@@ -171,16 +206,17 @@ def _weighted_dot_partial_f32_f64(
     count: int,
     partials: wp.array(dtype=wp.float64),
 ):
-    block = wp.tid()
-    start = block * _REDUCTION_CHUNK
+    tid = wp.tid()
+    width = reduction_width()
+    start = tid / width * _REDUCTION_CHUNK
     end = wp.min(start + _REDUCTION_CHUNK, count)
     total = wp.float64(0.0)
-    for index in range(start, end):
+    for index in range(start + tid % width, end, width):
         if active[index] != 0:
             total = total + weights[index] * wp.float64(left[index]) * wp.float64(
                 right[index]
             )
-    partials[block] = total
+    store_partial(tid, total, partials)
 
 
 @wp.kernel
@@ -192,14 +228,15 @@ def _weighted_dot_partial_f64(
     count: int,
     partials: wp.array(dtype=wp.float64),
 ):
-    block = wp.tid()
-    start = block * _REDUCTION_CHUNK
+    tid = wp.tid()
+    width = reduction_width()
+    start = tid / width * _REDUCTION_CHUNK
     end = wp.min(start + _REDUCTION_CHUNK, count)
     total = wp.float64(0.0)
-    for index in range(start, end):
+    for index in range(start + tid % width, end, width):
         if active[index] != 0:
             total = total + weights[index] * left[index] * right[index]
-    partials[block] = total
+    store_partial(tid, total, partials)
 
 
 @wp.kernel
@@ -223,13 +260,14 @@ def _sum_partial_f64(
     count: int,
     partials: wp.array(dtype=wp.float64),
 ):
-    block = wp.tid()
-    start = block * _REDUCTION_CHUNK
+    tid = wp.tid()
+    width = reduction_width()
+    start = tid / width * _REDUCTION_CHUNK
     end = wp.min(start + _REDUCTION_CHUNK, count)
     total = wp.float64(0.0)
-    for index in range(start, end):
+    for index in range(start + tid % width, end, width):
         total = total + source[index]
-    partials[block] = total
+    store_partial(tid, total, partials)
 
 
 @wp.kernel
@@ -344,6 +382,9 @@ class WarpVectorOps:
         self.partial_size = max(
             1, (self.size + _REDUCTION_CHUNK - 1) // _REDUCTION_CHUNK
         )
+        # Always launch whole warps for reduce_lanes, even on the final
+        # chunk. FP32-only reductions retain the original one-thread order.
+        self.partial_width = 32 if self.device.is_cuda and self.wp_reduction_dtype == wp.float64 else 1
         self.partials_a = wp.zeros(
             self.partial_size, dtype=self.wp_reduction_dtype, device=self.device
         )
@@ -527,31 +568,35 @@ class WarpVectorOps:
         self._validate(right, "right")
         self._validate_auxiliary(weights, "weights", self.wp_reduction_dtype)
         self._validate_auxiliary(active, "active", wp.int32)
-        count = self.size
         wp.launch(
             self._dot_kernel,
-            dim=(count + _REDUCTION_CHUNK - 1) // _REDUCTION_CHUNK,
-            inputs=[left, right, weights, active, count],
-            outputs=[self.partials_a],
+            dim=self.partial_size * self.partial_width,
+            inputs=[left, right, weights, active, self.size],
+            outputs=[self.partials_a if self.partial_size > 1 else self.scalar],
             device=self.device,
         )
-        source = self.partials_a
-        destination = self.partials_b
-        count = (count + _REDUCTION_CHUNK - 1) // _REDUCTION_CHUNK
+        self.reduce_partials(self.scalar)
+        return self.scalar
+
+    def reduce_partials(self, output: Any) -> None:
+        """Finish the fixed reduction tree directly in a device scalar.
+
+        The first kernel writes partials_a, or output itself for one chunk.
+        The final level needs no separate device copy.
+        """
+        source, destination = self.partials_a, self.partials_b
+        count = self.partial_size
         while count > 1:
             next_count = (count + _REDUCTION_CHUNK - 1) // _REDUCTION_CHUNK
             wp.launch(
                 self._sum_kernel,
-                dim=next_count,
+                dim=next_count * self.partial_width,
                 inputs=[source, count],
-                outputs=[destination],
+                outputs=[destination if next_count > 1 else output],
                 device=self.device,
             )
             source, destination = destination, source
             count = next_count
-        if source.ptr != self.scalar.ptr:
-            wp.copy(self.scalar, source, count=1)
-        return self.scalar
 
     def norm_device(self, values: Any, weights: Any, active: Any) -> Any:
         """Return a reusable reduction-precision weighted-L2 scalar.

@@ -72,6 +72,8 @@ class TransportSolver:
     :param linear_maximum_iterations: Maximum iterations per implicit solve.
     :param linear_preconditioner: "auto" selects a packed V-cycle for implicit
         CPU steps with intercell transfers. "diagonal" retains Jacobi scaling.
+        "warp_multigrid" selects a parallel V-cycle on CPU or CUDA for
+        a single fully active FP64 diffusion layer with no face flow.
     :param linear_restart: Krylov restart length.
     :param use_cuda_graphs: Reuse eligible CUDA graphs in the Warp backend.
     """
@@ -155,7 +157,12 @@ class TransportSolver:
         from .packed_cpu import enabled
 
         self.linear_preconditioner = linear_preconditioner
-        self.packed_enabled = enabled(linear_preconditioner, device) and method == "backward_euler"
+        if linear_preconditioner == "warp_multigrid":
+            if backend != "warp" or method != "backward_euler":
+                raise ValueError("warp_multigrid requires Warp backward_euler")
+            self.packed_enabled = False
+        else:
+            self.packed_enabled = enabled(linear_preconditioner, device) and method == "backward_euler"
         if method != "backward_euler" and linear_preconditioner == "packed":
             raise ValueError("packed requires backward_euler for stationary transport")
         if backend == "numpy":

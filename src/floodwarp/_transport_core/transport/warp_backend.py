@@ -511,7 +511,8 @@ class WarpTransportBackend:
         self.problem = problem
         from .packed_cpu import enabled
 
-        self.packed_enabled = enabled(linear_preconditioner, device)
+        multigrid = linear_preconditioner == "warp_multigrid"
+        self.packed_enabled = not multigrid and enabled(linear_preconditioner, device)
         self._plane = None
         if self.packed_enabled:
             from .packed import make_packed_cycle
@@ -583,6 +584,12 @@ class WarpTransportBackend:
         self.safety = 1.0 - 4.0 * float(np.finfo(self.dtype).eps)
         self.use_cuda_graphs = bool(use_cuda_graphs)
         self.graphs_enabled = self.use_cuda_graphs and bool(self._device.is_cuda)
+        if multigrid:
+            from .warp_multigrid import WarpDiffusionCycle
+
+            self._plane = self._packed = WarpDiffusionCycle.from_problem(
+                problem, self.timestep, use_graph=self.graphs_enabled
+            )
         self._graphs: dict[str, Any] = {}
         self._krylov: WarpFGMRESWorkspace | None = None
         self._sample_indices_host: np.ndarray | None = None

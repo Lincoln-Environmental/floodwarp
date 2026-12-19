@@ -1,4 +1,4 @@
-"""CPU V-cycle for the diffusion part of stationary implicit transport."""
+"""Shared diffusion hierarchy and the serial packed cycle for stationary transport."""
 
 import numpy as np
 from numba import njit
@@ -81,8 +81,8 @@ def _coarsen(mass, loss, east, north):
     return storage, sinks, blocks[2, :, :, :, 1].sum(axis=1), blocks[3, :, 1, :, :].sum(axis=2)
 
 
-def make_packed_cycle(problem):
-    """Specialise the fully wet diffusion problem. Other systems use packed CSR."""
+def plane_fields(problem):
+    """Return shared storage, loss diagonal and links for a fully wet diffusion layer."""
     if (type(problem.grid) is not StructuredGrid3D or problem.shape[0] != 1
             or not problem.active.all() or problem.storage_dtype != np.float64
             or np.any(problem.face_flow)):
@@ -93,25 +93,35 @@ def make_packed_cycle(problem):
     east, north = _links(problem, 1), _links(problem, 3)
     if not (east.any() or north.any()):
         return None
-    return PackedCycle(mass, problem.linear_diagonal.reshape(mass.shape), east, north)
+    return mass, problem.linear_diagonal.reshape(mass.shape), east, north
+
+
+def plane_levels(mass, rate, east, north):
+    """Piecewise constant Galerkin hierarchy, including partial edge aggregates."""
+    loss = np.maximum(rate - _sum_links(east, north), 0.0)
+    while True:
+        yield mass, rate, east, north
+        if mass.size == 1:
+            return
+        mass, loss, east, north = _coarsen(mass, loss, east, north)
+        rate = loss + _sum_links(east, north)
+
+
+def make_packed_cycle(problem):
+    """Specialise the fully wet diffusion problem. Other systems use packed CSR."""
+    fields = plane_fields(problem)
+    return None if fields is None else PackedCycle(*fields)
 
 
 class PackedCycle:
     """Solver-owned contiguous levels and scratch for a stationary, fully wet layer."""
 
     def __init__(self, mass, rate, east, north):
-        # Boundary losses, extraction and outgoing upwind flux remain diagonal.
-        # FGMRES always uses the full transport operator, including incoming flow.
-        loss = np.maximum(rate - _sum_links(east, north), 0.0)
         widths, offsets, fields = [], [0], []
-        while True:
+        for mass, rate, east, north in plane_levels(mass, rate, east, north):
             widths.append(mass.shape[1])
             offsets.append(offsets[-1] + mass.size)
             fields.append((mass, rate, east, north))
-            if mass.size == 1:
-                break
-            mass, loss, east, north = _coarsen(mass, loss, east, north)
-            rate = loss + _sum_links(east, north)
         self.offsets = np.asarray(offsets)
         self.widths = np.asarray(widths)
         self.mass, self.rate, self.east, self.north = (

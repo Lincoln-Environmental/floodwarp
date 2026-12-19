@@ -16,9 +16,59 @@ from typing import Any, Callable
 import numpy as np
 
 from ..backend.warp_backend import require_warp
-from ..backend.warp_vector import WarpVectorOps
+from ..backend.warp_vector import WarpVectorOps, _REDUCTION_CHUNK, reduction_width, store_partial
 
 wp = require_warp()
+
+
+@wp.kernel(enable_backward=False)
+def _project_dot(
+    work: wp.array(dtype=Any),
+    direction: wp.array(dtype=Any),
+    following: wp.array(dtype=Any),
+    active: wp.array(dtype=wp.int32),
+    column: wp.array(dtype=wp.float64),
+    slot: int,
+    squared_norm: bool,
+    partials: wp.array(dtype=wp.float64),
+):
+    # The first two entries are the unmodified squared norm and first
+    # projection coefficient. Later dots consume the preceding update.
+    tid = wp.tid()
+    width = reduction_width()
+    begin = tid / width * _REDUCTION_CHUNK
+    end = wp.min(begin + _REDUCTION_CHUNK, work.shape[0])
+    alpha = work.dtype(0.0)
+    if slot >= 2:
+        alpha = work.dtype(-column[slot - 1])
+    total = wp.float64(0.0)
+    for i in range(begin + tid % width, end, width):
+        value = work[i]
+        if slot >= 2:
+            value += alpha * direction[i]
+            work[i] = value
+        if active[i] != 0:
+            other = value
+            if not squared_norm:
+                other = following[i]
+            total += wp.float64(value) * wp.float64(other)
+    store_partial(tid, total, partials)
+
+
+@wp.kernel(enable_backward=False)
+def _normalized_copy(
+    source: wp.array(dtype=Any),
+    inverse_norm: wp.float64,
+    dest: wp.array(dtype=Any),
+):
+    i = wp.tid()
+    dest[i] = dest.dtype(inverse_norm) * source[i]
+
+
+for _dtype in (wp.float32, wp.float64):
+    _array = wp.array(dtype=_dtype)
+    wp.overload(_project_dot, {"work": _array, "direction": _array, "following": _array})
+    wp.overload(_normalized_copy, {"source": _array, "dest": _array})
 
 
 @dataclass(slots=True)
@@ -56,21 +106,19 @@ class WarpFGMRESWorkspace:
             size=self.size,
             reduction_dtype=np.float64,
         )
-        self.weights = wp.array(
-            np.ones(self.size, dtype=np.float64), dtype=wp.float64, device=self.device
-        )
-        self.basis = [self.vectors.zeros() for _ in range(self.restart + 1)]
-        self.preconditioned = [self.vectors.zeros() for _ in range(self.restart)]
+        # Each vector is filled before use. Allocate only reached directions.
+        self.basis = [self.vectors.empty()]
+        self.preconditioned = []
+        self._column = wp.empty(2 * self.restart + 2, dtype=wp.float64, device=self.device)
+        self._entries = [self._column[i:i + 1] for i in range(self._column.size)]
         self.solution = self.vectors.zeros()
         self.residual = self.vectors.zeros()
         self.work = self.vectors.zeros()
         self.applied = self.vectors.zeros()
 
-    def _dot(self, left: Any, right: Any) -> float:
-        return self.vectors.dot(left, right, self.weights, self.active)
-
     def _norm(self, values: Any) -> float:
-        squared = self._dot(values, values)
+        self._project(values, values, values, 0)
+        squared = self.vectors.scalar_to_host(self._entries[0])
         if not np.isfinite(squared) or squared < 0.0:
             return float("nan")
         return float(np.sqrt(squared))
@@ -81,6 +129,40 @@ class WarpFGMRESWorkspace:
         apply_operator(self.solution, self.applied)
         self.vectors.linear_combination(rhs, 1.0, self.applied, -1.0, self.residual)
         return self._norm(self.residual)
+
+    def _project(self, work: Any, direction: Any, following: Any, slot: int) -> None:
+        # Preserve the fixed FP64 reduction tree of WarpVectorOps.dot.
+        # The last block writes directly to the next device coefficient.
+        count = self.vectors.partial_size
+        entry = self._entries[slot]
+        wp.launch(
+            _project_dot, dim=count * self.vectors.partial_width, device=self.device,
+            inputs=[work, direction, following, self.active, self._column, slot, following is work],
+            outputs=[self.vectors.partials_a if count > 1 else entry],
+        )
+        self.vectors.reduce_partials(entry)
+
+    def _orthogonalize(self, column, hessenberg):
+        """Two ordered modified Gram-Schmidt passes, one small host read."""
+        n = column + 1
+        self._project(self.work, self.work, self.work, 0)
+        self._project(self.work, self.work, self.basis[0], 1)
+        for sweep in range(2):
+            for row in range(n):
+                following = self.basis[row + 1] if row < column else self.basis[0]
+                if sweep == 1 and row == column:
+                    # The last dot uses the updated work vector on both sides.
+                    following = self.work
+                self._project(self.work, self.basis[row], following, 2 + sweep * n + row)
+        entries = self._column[:2 * n + 2].numpy()
+        if not np.isfinite(entries).all() or entries[0] < 0.0 or entries[-1] < 0.0:
+            return float("nan"), float("nan")
+        hessenberg[:n, column] = entries[1:n + 1] + entries[n + 1:2 * n + 1]
+        return float(np.sqrt(entries[0])), float(np.sqrt(entries[-1]))
+
+    def _normalize(self, source, norm, destination):
+        wp.launch(_normalized_copy, dim=self.size, device=self.device,
+                  inputs=[source, wp.float64(1.0 / norm)], outputs=[destination])
 
     def solve(
         self,
@@ -128,8 +210,7 @@ class WarpFGMRESWorkspace:
         maximum = int(maximum_iterations)
         machine_epsilon = float(np.finfo(self.dtype).eps)
         while iterations < maximum:
-            self.vectors.copy(self.residual, self.basis[0])
-            self.vectors.scale(self.basis[0], 1.0 / beta)
+            self._normalize(self.residual, beta, self.basis[0])
             hessenberg = np.zeros((self.restart + 1, self.restart), dtype=np.float64)
             cosine = np.zeros(self.restart, dtype=np.float64)
             sine = np.zeros(self.restart, dtype=np.float64)
@@ -138,29 +219,20 @@ class WarpFGMRESWorkspace:
             used = 0
             arnoldi_breakdown = False
             for column in range(min(self.restart, maximum - iterations)):
+                if column == len(self.preconditioned):
+                    self.preconditioned.append(self.vectors.empty())
                 apply_preconditioner(self.basis[column], self.preconditioned[column])
                 apply_operator(self.preconditioned[column], self.work)
-                original_norm = self._norm(self.work)
-                if not np.isfinite(original_norm):
-                    return WarpKrylovResult(False, iterations, float("nan"))
-                # Two modified Gram--Schmidt passes make the small restarted
-                # basis more robust for heterogeneous, nonsymmetric transport.
-                for _ in range(2):
-                    for row in range(column + 1):
-                        coefficient = self._dot(self.work, self.basis[row])
-                        if not np.isfinite(coefficient):
-                            return WarpKrylovResult(False, iterations, float("nan"))
-                        hessenberg[row, column] += coefficient
-                        self.vectors.axpy(self.basis[row], -coefficient, self.work)
-                next_norm = self._norm(self.work)
-                if not np.isfinite(next_norm):
+                original_norm, next_norm = self._orthogonalize(column, hessenberg)
+                if not np.isfinite(original_norm) or not np.isfinite(next_norm):
                     return WarpKrylovResult(False, iterations, float("nan"))
                 hessenberg[column + 1, column] = next_norm
                 threshold = machine_epsilon * max(original_norm, np.finfo(float).tiny)
                 arnoldi_breakdown = next_norm <= threshold
                 if not arnoldi_breakdown:
-                    self.vectors.copy(self.work, self.basis[column + 1])
-                    self.vectors.scale(self.basis[column + 1], 1.0 / next_norm)
+                    if column + 1 == len(self.basis):
+                        self.basis.append(self.vectors.empty())
+                    self._normalize(self.work, next_norm, self.basis[column + 1])
                 for row in range(column):
                     first = hessenberg[row, column]
                     second = hessenberg[row + 1, column]
