@@ -20,6 +20,8 @@ exchange between different surface and soil grids.
 Install the `grid` extra for feature-based refinement. Run the
 [Orton Bradley crop](examples/local_terrain.py) with rainfall and tracer,
 or see the guide for local sediment transport and soil exchange.
+The [six-week flood](docs/six_week_flood.md) includes a prepared 100 km²
+quadtree, 5–20 m cells, a river hydrograph, five storms and hourly restarts.
 
 The spatial UI is now also on main / v0.1.3. See the
 [spatial UI guide](docs/UI_SPATIAL.md). Original v0.1.2 distributions are unchanged.
