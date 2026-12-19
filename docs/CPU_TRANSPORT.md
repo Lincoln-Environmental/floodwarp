@@ -5,8 +5,9 @@
 `linear_preconditioner="auto"` selects a packed multigrid V-cycle for
 implicit CPU transport. Supply `"diagonal"` to compare with Jacobi scaling.
 An explicit `"packed"` request requires a CPU. A diagonal system with no
-intercell transfers needs only diagonal scaling. The CUDA transport path
-keeps its existing preconditioner.
+intercell transfers needs only diagonal scaling. CUDA keeps diagonal scaling
+by default. For stationary single-layer diffusion, see the separate
+[parallel Warp cycle](NATIVE_TRANSPORT.md#parallel-diffusion-cycle).
 
 `TransportSolver` and `TransientTransportSolver` retain the SSPRK2/MUSCL
 time integration default. Select `method="backward_euler", advection="upwind"`

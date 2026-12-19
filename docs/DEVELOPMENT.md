@@ -22,6 +22,11 @@ and [structure inputs](HANCOCK_STRUCTURES.md).
 [CPU solver measurements](CPU_SOLVERS.md) cover forward tile scheduling,
 optional CPU graph replay, local wetting fronts and packed implicit transport.
 
+The [Warp efficiency review](../validation/warp_efficiency_review/REPORT.md)
+covers GPU-compatible tile scheduling and ledger updates, FGMRES reductions,
+a parallel diffusion cycle and a validation-only pressure solve. The production
+surface integrators remain explicit.
+
 Work on dev. main receives ordinary validated merges/fast-forwards. This
 repository has independent history; do not change the original Overlander
 research checkout as part of FloodWarp maintenance.

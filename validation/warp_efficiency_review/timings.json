@@ -1,0 +1,620 @@
+{
+  "device": "cpu",
+  "processor": "AMD EPYC 9V74",
+  "python": "3.14.10",
+  "warp": "1.17.0",
+  "numpy": "2.3.5",
+  "scipy": "1.16.3",
+  "base": "cc184a676a05cd1ed27eaaa7dd1e086e8076a715",
+  "current": "3b7dffab3b26c5410b7a4edff0b3604de481757e",
+  "protocol": "Each case used two processes pinned to the same logical CPU, with one warmup per revision. Eight timed pairs alternated order. The new warp_multigrid option ran alone after the matching diagonal pairs. All repetitions in each record shared the exact controls shown.",
+  "records": [
+    {
+      "case": "localized",
+      "control": {
+        "steps": 59,
+        "dt_min_s": 0.045743948585528216,
+        "dt_max_s": 0.7455854627373709,
+        "dt_rms_s": 0.6929748936793982,
+        "rejected_cfl_trials": 1,
+        "cuda_graph": false,
+        "checkpoint": "393d0858259dcbd01636b2ab1d291f7d41cd02f79e98581cb888336fa9a79151",
+        "residual_m3": 1.1641532182693481e-10
+      },
+      "times_s": {
+        "base": [
+          0.52395882,
+          0.6041464,
+          0.5353071,
+          0.68544033,
+          0.58325005,
+          0.5853102,
+          0.52088529,
+          0.62732235
+        ],
+        "current": [
+          0.22587185,
+          0.19843219,
+          0.19074863,
+          0.23055961,
+          0.21899632,
+          0.21387583,
+          0.18376072,
+          0.18921309
+        ]
+      },
+      "median_s": {
+        "base": 0.58428013,
+        "current": 0.20615401
+      }
+    },
+    {
+      "case": "broad_patch",
+      "control": {
+        "steps": 59,
+        "dt_min_s": 0.045743948585528216,
+        "dt_max_s": 0.7455854627373709,
+        "dt_rms_s": 0.6929748936793982,
+        "rejected_cfl_trials": 1,
+        "cuda_graph": false,
+        "checkpoint": "19cf7d5fd2a106c1aaac4886008f1df208312404a1ed8e056267a1c9a58d5572",
+        "residual_m3": 1.4551915228366852e-10
+      },
+      "times_s": {
+        "base": [
+          0.79159462,
+          0.97686109,
+          1.16322768,
+          0.91305672,
+          0.85411945,
+          1.01776785,
+          0.9100326,
+          0.9292971
+        ],
+        "current": [
+          0.67984151,
+          0.62224829,
+          0.67435533,
+          0.64202139,
+          0.59976899,
+          0.58307831,
+          0.58026626,
+          0.52656846
+        ]
+      },
+      "median_s": {
+        "base": 0.92117691,
+        "current": 0.61100864
+      }
+    },
+    {
+      "case": "channel",
+      "control": {
+        "steps": 17,
+        "dt_min_s": 0.43315894342064,
+        "dt_max_s": 0.7455854627373709,
+        "dt_rms_s": 0.7092711944132353,
+        "rejected_cfl_trials": 1,
+        "cuda_graph": false,
+        "checkpoint": "e99abc69c86f7ce6c29a11a27173b15d0a511335012d7b062f71e33e027bf49f",
+        "residual_m3": 0.0
+      },
+      "times_s": {
+        "base": [
+          0.20518689,
+          0.24169065,
+          0.19752754,
+          0.20842834,
+          0.19953878,
+          0.20155397,
+          0.21038759,
+          0.21084297
+        ],
+        "current": [
+          0.1070566,
+          0.11723995,
+          0.10775012,
+          0.10421475,
+          0.11224537,
+          0.10612579,
+          0.11504016,
+          0.10695518
+        ]
+      },
+      "median_s": {
+        "base": 0.20680762,
+        "current": 0.10740336
+      }
+    },
+    {
+      "case": "rain",
+      "control": {
+        "steps": 14,
+        "dt_min_s": 0.5598698948052316,
+        "dt_max_s": 0.7455865325357305,
+        "dt_rms_s": 0.7156571898982393,
+        "rejected_cfl_trials": 1,
+        "cuda_graph": false,
+        "checkpoint": "57d25daedf621113db65373ebc386e3ae2e880f162ac5e5d1be48a2b74aea29a",
+        "residual_m3": 0.0
+      },
+      "times_s": {
+        "base": [
+          0.20280278,
+          0.25741783,
+          0.19424639,
+          0.1981266,
+          0.18952429,
+          0.18068443,
+          0.18617776,
+          0.20330931
+        ],
+        "current": [
+          0.21473264,
+          0.21630423,
+          0.20037112,
+          0.20885573,
+          0.19101125,
+          0.19398502,
+          0.18539936,
+          0.31768263
+        ]
+      },
+      "median_s": {
+        "base": 0.1961865,
+        "current": 0.20461343
+      }
+    },
+    {
+      "case": "floodplain",
+      "control": {
+        "steps": 20,
+        "dt_min_s": 0.19674832318611024,
+        "dt_max_s": 0.5340262499201557,
+        "dt_rms_s": 0.5050765215473122,
+        "rejected_cfl_trials": 1,
+        "cuda_graph": false,
+        "checkpoint": "37ef41cfc88982147cc81d00190ff00e5dea250716b5f82268a81ca172d7154b",
+        "residual_m3": 1.3969838619232178e-09
+      },
+      "times_s": {
+        "base": [
+          1.08353897,
+          1.30764102,
+          1.26925672,
+          1.24679271,
+          1.18275368,
+          1.19919784,
+          1.22803716,
+          1.04546853
+        ],
+        "current": [
+          1.08116188,
+          1.00347706,
+          1.25555445,
+          1.16566517,
+          1.20705258,
+          1.05653414,
+          1.15130551,
+          1.00781984
+        ]
+      },
+      "median_s": {
+        "base": 1.2136175,
+        "current": 1.1162337
+      }
+    },
+    {
+      "dispersion": 0.02,
+      "linear_preconditioner": "diagonal",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 7,
+        "max_error": 3.75921516138078e-13,
+        "mass_error": 3.637978807091713e-12,
+        "concentration": "0f1e04d09f38b7b59b8358d652d9eec37bd4220ff90d1bda9730b3ff48800fa4"
+      },
+      "times_s": {
+        "base": [
+          0.03626377,
+          0.03360818,
+          0.04891001,
+          0.03172574,
+          0.04042117,
+          0.03663875,
+          0.04453156,
+          0.03351181
+        ],
+        "current": [
+          0.03034952,
+          0.0306146,
+          0.03345764,
+          0.02920158,
+          0.0373075,
+          0.03564611,
+          0.03942005,
+          0.04106467
+        ]
+      },
+      "median_s": {
+        "base": 0.03645126,
+        "current": 0.03455187
+      }
+    },
+    {
+      "dispersion": 0.02,
+      "linear_preconditioner": "warp_multigrid",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 7,
+        "max_error": 8.459899447643693e-14,
+        "mass_error": 3.637978807091713e-12,
+        "concentration": "296fe461f1990b129f3c88119c5cbda5c07d6bb6b7ee771a023831bbd6008864"
+      },
+      "times_s": {
+        "current": [
+          0.04455183,
+          0.03477898,
+          0.03813362,
+          0.05593634,
+          0.03711502,
+          0.03750826,
+          0.0393984,
+          0.0466544
+        ]
+      },
+      "median_s": {
+        "current": 0.03876601
+      }
+    },
+    {
+      "dispersion": 0.02,
+      "linear_preconditioner": "auto",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 3,
+        "max_error": 3.0531133177191805e-13,
+        "mass_error": 3.637978807091713e-12,
+        "concentration": "402035553734d5b3e07252dd1d70e48259bf78da0d51c3c68c8f72e4c66f2b97"
+      },
+      "times_s": {
+        "base": [
+          0.0242163,
+          0.02547067,
+          0.03471127,
+          0.02652404,
+          0.02596865,
+          0.02891332,
+          0.02371143,
+          0.02471796
+        ],
+        "current": [
+          0.02599188,
+          0.02417006,
+          0.02508178,
+          0.02817185,
+          0.02503155,
+          0.02461516,
+          0.02147656,
+          0.02634152
+        ]
+      },
+      "median_s": {
+        "base": 0.02571966,
+        "current": 0.02505666
+      }
+    },
+    {
+      "dispersion": 1.0,
+      "linear_preconditioner": "diagonal",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 33,
+        "max_error": 6.173062061520795e-12,
+        "mass_error": 3.637978807091713e-12,
+        "concentration": "acd7dae11ef50a0e8fd6a377f9708bcdbb52624f2d17e555475b4e0f12716a60"
+      },
+      "times_s": {
+        "base": [
+          0.24494045,
+          0.22006899,
+          0.22550328,
+          0.21279159,
+          0.20987437,
+          0.20216739,
+          0.24450546,
+          0.21174126
+        ],
+        "current": [
+          0.18484193,
+          0.20367064,
+          0.18388699,
+          0.17766285,
+          0.19219545,
+          0.17347661,
+          0.18248262,
+          0.16999175
+        ]
+      },
+      "median_s": {
+        "base": 0.21643029,
+        "current": 0.18318481
+      }
+    },
+    {
+      "dispersion": 1.0,
+      "linear_preconditioner": "warp_multigrid",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 11,
+        "max_error": 3.2165381469440035e-12,
+        "mass_error": -3.637978807091713e-12,
+        "concentration": "8f82a2e92df3bc0ff536021ecf4dc7bc70095722b3346667463cb6902224239d"
+      },
+      "times_s": {
+        "current": [
+          0.04970663,
+          0.06113445,
+          0.05581864,
+          0.05288552,
+          0.05576685,
+          0.05766808,
+          0.07275522,
+          0.06223038
+        ]
+      },
+      "median_s": {
+        "current": 0.05674336
+      }
+    },
+    {
+      "dispersion": 1.0,
+      "linear_preconditioner": "auto",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 8,
+        "max_error": 4.578559753554146e-13,
+        "mass_error": 3.637978807091713e-12,
+        "concentration": "f94f12a0a7d5cbaad868bfeeca1bb2f0b295f098b8acd6616e5de02dd916337c"
+      },
+      "times_s": {
+        "base": [
+          0.05396153,
+          0.05179136,
+          0.05400889,
+          0.04832484,
+          0.05456861,
+          0.05023881,
+          0.05204005,
+          0.0460598
+        ],
+        "current": [
+          0.04680759,
+          0.05425526,
+          0.05311024,
+          0.05152034,
+          0.04578905,
+          0.04790346,
+          0.04824723,
+          0.04524893
+        ]
+      },
+      "median_s": {
+        "base": 0.0519157,
+        "current": 0.04807535
+      }
+    },
+    {
+      "dispersion": 20.0,
+      "linear_preconditioner": "diagonal",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 139,
+        "max_error": 1.0110490222814406e-10,
+        "mass_error": 1.1489100870676339e-07,
+        "concentration": "76d59f3e3c9b584e808bfa852926cb06407289c5ec8f472fbef5de091b352051"
+      },
+      "times_s": {
+        "base": [
+          0.93270367,
+          0.83822789,
+          0.83547963,
+          0.84849661,
+          0.88194958,
+          0.89746892,
+          0.87571759,
+          0.90305727
+        ],
+        "current": [
+          0.84138463,
+          0.75257374,
+          0.73394885,
+          0.69326165,
+          0.74952314,
+          0.85725948,
+          0.82386201,
+          0.76460564
+        ]
+      },
+      "median_s": {
+        "base": 0.87883358,
+        "current": 0.75858969
+      }
+    },
+    {
+      "dispersion": 20.0,
+      "linear_preconditioner": "warp_multigrid",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 20,
+        "max_error": 1.8937074131031295e-11,
+        "mass_error": -6.875779945403337e-10,
+        "concentration": "6bebd5386b8bc70d4bc23995a37e9dc3c8cd5af5f8859efabc8d64d5811e8746"
+      },
+      "times_s": {
+        "current": [
+          0.10338905,
+          0.10265276,
+          0.0986591,
+          0.10361999,
+          0.10889103,
+          0.11011886,
+          0.10577096,
+          0.10412362
+        ]
+      },
+      "median_s": {
+        "current": 0.1038718
+      }
+    },
+    {
+      "dispersion": 20.0,
+      "linear_preconditioner": "auto",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 15,
+        "max_error": 1.3754108962871214e-11,
+        "mass_error": -7.275957614183426e-12,
+        "concentration": "e01549b508436778dcd76415dcacdd113a95e37e187ed9e73575bf38ae29c5b3"
+      },
+      "times_s": {
+        "base": [
+          0.09801666,
+          0.09607347,
+          0.09804231,
+          0.09145815,
+          0.0921135,
+          0.09598657,
+          0.09366652,
+          0.09332463
+        ],
+        "current": [
+          0.08368556,
+          0.08398603,
+          0.09803047,
+          0.08969337,
+          0.0892756,
+          0.09318511,
+          0.08550673,
+          0.09177108
+        ]
+      },
+      "median_s": {
+        "base": 0.09482654,
+        "current": 0.08948449
+      }
+    },
+    {
+      "dispersion": 100.0,
+      "linear_preconditioner": "diagonal",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 335,
+        "max_error": 3.759872413411358e-10,
+        "mass_error": 1.3193202903494239e-06,
+        "concentration": "88a8fe26e9b750d363b7595cc4fa9d921fdd7282155ba6ac7f2e7808e9a6463d"
+      },
+      "times_s": {
+        "base": [
+          2.10536137,
+          2.14936596,
+          2.23434075,
+          2.06464104,
+          1.99323915,
+          2.08706209,
+          2.18726614,
+          2.18843295
+        ],
+        "current": [
+          1.83617864,
+          1.88113397,
+          1.74828868,
+          1.72586944,
+          1.97134979,
+          1.9222906,
+          1.8858459,
+          1.70614069
+        ]
+      },
+      "median_s": {
+        "base": 2.12736366,
+        "current": 1.85865631
+      }
+    },
+    {
+      "dispersion": 100.0,
+      "linear_preconditioner": "warp_multigrid",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 28,
+        "max_error": 8.40487679454327e-11,
+        "mass_error": -3.2669049687683582e-09,
+        "concentration": "ed0d379eafa53dc2884ae73fedd08eb54fe00f43e98eb2db81850fa32d373f06"
+      },
+      "times_s": {
+        "current": [
+          0.18079985,
+          0.1744172,
+          0.16470299,
+          0.16551144,
+          0.17650148,
+          0.16543998,
+          0.16419041,
+          0.16094147
+        ]
+      },
+      "median_s": {
+        "current": 0.16547571
+      }
+    },
+    {
+      "dispersion": 100.0,
+      "linear_preconditioner": "auto",
+      "accepted_steps": 1,
+      "rejected_steps": 0,
+      "control": {
+        "iterations": 21,
+        "max_error": 1.0828182794853092e-10,
+        "mass_error": 4.0381564758718014e-10,
+        "concentration": "54060312b4936377a7088bb6f44aac1667b967e7aec51e5635eda63832913756"
+      },
+      "times_s": {
+        "base": [
+          0.13962945,
+          0.14008719,
+          0.14707105,
+          0.20964999,
+          0.15274372,
+          0.14196997,
+          0.14619281,
+          0.13520451
+        ],
+        "current": [
+          0.130741,
+          0.12717278,
+          0.14752825,
+          0.13539175,
+          0.12511571,
+          0.1220198,
+          0.12377193,
+          0.12336063
+        ]
+      },
+      "median_s": {
+        "base": 0.14408139,
+        "current": 0.12614424
+      }
+    }
+  ]
+}

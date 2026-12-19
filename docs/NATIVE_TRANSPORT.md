@@ -93,6 +93,35 @@ Implicit CPU solute, coupled transport and suspended sediment use
 for the original scaling. See [CPU transport](CPU_TRANSPORT.md) for the
 supported paths, conservation checks and one-step measurements.
 
+### Parallel diffusion cycle
+
+For stationary diffusion on CPU or CUDA, select the parallel V-cycle explicitly.
+
+```python
+solver = TransportSolver(
+    problem, backend="warp", device="cuda:0", method="backward_euler",
+    advection="upwind", linear_preconditioner="warp_multigrid",
+)
+```
+
+Use a fully active single-layer `StructuredGrid3D`, positive cell water volumes,
+FP64 storage, zero face flow and diagonal dispersion with at least one
+interior link. Other configurations raise an error when this option is requested.
+The CPU and CUDA defaults are unchanged. Diagonal scaling can be cheaper for
+weak diffusion. For stiff diffusion, compare complete solves including setup.
+
+Both packed cycles use the same coarse operators. The parallel variant smooths
+with damped Jacobi, gathers each coarse residual in one thread and keeps
+corrections on device. It refreshes all shifted diagonals when the timestep
+changes. FGMRES still applies the full face operator to check convergence.
+
+Warp FGMRES batches both modified Gram–Schmidt passes into one coefficient
+readback per Arnoldi column. Each FP64 reduction uses fixed groups of 256
+values. CUDA sums across 32 lanes, so roundoff and convergence near a threshold
+can differ from serial chunk sums. See the [timings and numerical controls](../validation/warp_efficiency_review/REPORT.md).
+
+### Surface dispersion
+
 For live surface receipts, scalar dispersion `D` means `diag(D, D, 0)` in m²/s.
 Explicit diagonal coefficients and full symmetric horizontal tensors preserve
 the x–y cross term. Set every vertical component to zero, for example:

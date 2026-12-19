@@ -87,10 +87,17 @@ executable is required. See [development guidance](docs/DEVELOPMENT.md).
 
 The opt-in research solver `solver_method='fv2'` uses MUSCL reconstruction and SSP-RK2 with contact-HLL. Its analytical tests, GPU costs and Orton Bradley storm comparisons are documented in the [FV2 investigation](validation/fv2_review/REPORT.md).
 
+For localized rainfall and narrow channels, try Hancock with `execution_mode="tiles"`.
+See the [Warp timing controls](validation/warp_efficiency_review/REPORT.md) for
+the effect of rain coverage and a separate closed-basin gravity-wave experiment.
+
 ## Native transport on dev
 
 Implicit CPU transport uses a packed V-cycle by default. See the
 [solver controls and numerical checks](docs/CPU_TRANSPORT.md).
+For a stationary FP64 diffusion layer, Warp also offers an opt-in
+[parallel multigrid preconditioner](docs/NATIVE_TRANSPORT.md#parallel-diffusion-cycle)
+on CUDA and CPU.
 
 Live Warp transport now keeps accepted water receipts, coefficient assembly,
 solute and particle state, sediment exchange and rollback buffers on the
