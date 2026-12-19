@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 import warp as wp
-from floodwarp.config import WP_FLOAT, _float_env
+from floodwarp.config import NP_FLOAT, PRECISION_MODE, WP_FLOAT, _float_env
 from floodwarp.diagnostics import compute_diagnostics
 from floodwarp.infiltration import green_ampt_infiltration_increment_m
 from floodwarp.local_inertial_kernels import DL_DT, DL_RAIN_RATE, DL_SIZE, device_loop_apply_sources_kernel
@@ -168,8 +168,15 @@ def _committed_constant_source_result(device: str, execution_path: str):
     return (float(solver.get_water_depth()[0, 0]), float(solver.applied_infil.numpy()[0, 0]))
 
 
-def test_constant_committed_outflow_uses_post_outflow_wet_fraction(device):
-    execution_path = 'device_loop_source'
+@pytest.mark.skipif(PRECISION_MODE != "mixed", reason="Only mixed rejects traditional subgrid geometry")
+def test_mixed_rejects_unsupported_subgrid_sources():
+    with pytest.raises(ValueError, match="conditioned mixed-precision kernel path"):
+        make_constant_subgrid_solver()
+
+
+@pytest.mark.skipif(PRECISION_MODE == "mixed", reason="Traditional subgrid requires FP32 or FP64")
+@pytest.mark.parametrize("execution_path", ["host_source", "device_loop_source"])
+def test_constant_committed_outflow_uses_post_outflow_wet_fraction(device, execution_path):
     if device == "cuda:0" and not wp.is_device_available(device):
         pytest.skip("CUDA is unavailable")
 
@@ -178,18 +185,22 @@ def test_constant_committed_outflow_uses_post_outflow_wet_fraction(device):
     )
     committed_outflow_depth = 2.0
     capacity_depth = 0.1  # rate 0.1 m/s over the 1 s source interval
-    expected_infiltration = 0.2 * capacity_depth
+    # The wet fraction, rate and stored depth use the hydraulic precision.
+    # Check their representable values, including the FP32 multiplication.
+    expected_infiltration = NP_FLOAT(0.2) * NP_FLOAT(capacity_depth)
+    expected_depth = NP_FLOAT(2.2) - expected_infiltration
 
     # Source application itself retains the committed flux for continuity.
-    assert source_depth == pytest.approx(2.2 - expected_infiltration, abs=1.0e-12)
-    assert applied_infil == pytest.approx(expected_infiltration, abs=1.0e-12)
+    assert source_depth == pytest.approx(float(expected_depth), abs=1.0e-12)
+    assert applied_infil == pytest.approx(float(expected_infiltration), abs=1.0e-12)
     assert source_depth - committed_outflow_depth >= 0.0
 
     # Once continuity consumes the prescribed outflow, H_initial - Q_out =
     # H_final + I exactly. This distinguishes the correct 20% result from
     # the erroneous pre-outflow full-wet result.
     post_continuity_depth = source_depth - committed_outflow_depth
-    assert 2.2 - committed_outflow_depth == pytest.approx(post_continuity_depth + applied_infil, abs=1.0e-12)
+    recovered = NP_FLOAT(post_continuity_depth + applied_infil + committed_outflow_depth)
+    assert float(recovered) == pytest.approx(float(NP_FLOAT(2.2)), abs=1.0e-12)
 
 
 def exponential_solver(ny=1, nx=1, *, f0=0.01, fd=0.1, k=0.001, active_mask=None, **kwargs):
@@ -334,6 +345,7 @@ def test_device_loop_and_lts_match_global_green_ampt_source_update():
         )
 
 
+@pytest.mark.skipif(PRECISION_MODE == "mixed", reason="Traditional subgrid requires FP32 or FP64")
 def test_subgrid_green_ampt_uses_available_water_and_conserves_mass():
     native = np.zeros((5, 5), dtype=np.float64)
     solver = LocalInertialSolver(

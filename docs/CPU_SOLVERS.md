@@ -67,6 +67,38 @@ direct integration on uniform and graded grids and check snapshot ownership.
 The CUDA kernels were compiled offline for SM 89. GPU timings and numerical
 parity still need a CUDA device.
 
+## Local water balance at reduced precision
+
+With `FLOODWARP_PRECISION=mixed` or `fp32`, local time stepping (LTS) keeps
+the unused fraction of a depth update in each cell's existing FP64 volume
+register. Rain, other sources and infiltration use the same metered amounts
+in storage and accounting. The outflow limiter reserves enough water for
+the two FP32 rounding operations when it rescales a discharge. These changes
+apply to the indexed and graph kernels.
+
+At each completed macrostep, `compute_diagnostics` includes the retained
+volume in `total_surface_water_volume` and also reports it separately as
+`lts_storage_remainder_m3`. The depth raster retains its original precision.
+The next LTS call uses that volume even if the schedule capacity changes.
+Resetting depth or switching to global stepping starts from the raster,
+which can round storage once at the transition. Traditional subgrid geometry
+supports FP32 and FP64. The conditioned mixed path rejects it.
+
+In the 8 × 8 draining valley test, 1,800 s of nominal 20 mm/h rain delivers
+64 m³. On the CPU the mixed-precision balance residual fell from
+−3.98 × 10⁻⁶ m³ to −1.42 × 10⁻¹⁴ m³, including 5.36 × 10⁻⁷ m³ held in
+the register. This measures closure against applied rainfall. Rounding
+the source rate and timesteps gave 64.00000078 m³ of applied rain.
+Separate tests apply eight increments of 2⁻²⁶ m to a closed 1 m column
+and check each volume, the final depth raster, a reset and a mode change.
+
+```bash
+for precision in fp64 fp32 mixed
+do
+  FLOODWARP_PRECISION=$precision python -m pytest -q tests/test_local_inertial.py tests/test_sources.py tests/test_rainfall.py
+done
+```
+
 ## CPU measurements
 
 These are synthetic tests pinned to one AMD EPYC 9V74 hardware thread per
