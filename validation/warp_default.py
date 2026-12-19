@@ -5,16 +5,37 @@ import argparse
 import json
 from pathlib import Path
 from statistics import median
+from time import perf_counter
 
 import numpy as np
 import warp as wp
 
 from floodwarp.solver_factory import create_overland_solver
-from validation.fv1_riemann_cases import analytical_domain
+from validation.fv1_riemann_cases import analytical_domain, stoker_star
 
 # (width, height, multiplier of the initial surface displacement)
 BASINS = {"basin": (256, 128, 1.0), "large": (512, 256, 1.0), "strong": (128, 64, 5.0)}
-CASES = (*BASINS, "rain", "ritter", "stoker", "thacker", "outlet")
+CASES = (*BASINS, "rain", "ritter", "stoker", "thacker", "weak", "outlet")
+
+
+def weak_dam_depth(x, *, dx, time, jump=0.08, gravity=9.81):
+    """Exact Stoker depth averaged over each cell before the waves hit the walls."""
+    west, east = x - dx / 2.0, x + dx / 2.0
+    if time == 0:
+        return 1.0 + jump * np.clip(-west / dx, 0.0, 1.0)
+    left = 1.0 + jump
+    hs, us, shock = stoker_star(left=left, right=1.0, gravity=gravity)
+    c = np.sqrt(gravity * left)
+    head = np.clip(-c * time, west, east)
+    tail = np.clip((us - np.sqrt(gravity * hs)) * time, west, east)
+    edge = np.clip(shock * time, west, east)
+    # Integral of (2 c - x/t)^2 / (9 g) across the rarefaction fan.
+    fan = (
+        time
+        * ((2 * c - head / time) ** 3 - (2 * c - tail / time) ** 3)
+        / (27 * gravity)
+    )
+    return ((head - west) * left + fan + (edge - tail) * hs + east - edge) / dx
 
 
 def basin(nx, ny, *, refine=1, amplitude=1.0, device="cpu"):
@@ -86,6 +107,19 @@ def setup(case, *, device, implicit=False, refine=1):
         nx, ny, amplitude = BASINS[case]
         initial = basin(nx, ny, refine=refine, amplitude=amplitude, device=device)
         return raster(**initial, **options), 64.0
+    if case == "weak":
+        # A small wet-bed dam break decays below a face-jump threshold
+        # well before the shock is resolved.
+        _, x = np.indices((5 * refine, 128 * refine))
+        model = raster(
+            depth=1.0 + 0.08 * (x < 64 * refine),
+            bed=np.zeros_like(x),
+            dx=2.0 / refine,
+            rough=0.0,
+            device=device,
+            **options,
+        )
+        return model, 20.0
     if case == "rain":
         ny, nx = 96 * refine, 160 * refine
         j, i = np.indices((ny, nx))
@@ -187,13 +221,17 @@ def compare(case, *, device, repeats=3, refine=1):
     if repeats < 1 or refine < 1:
         raise ValueError("Use positive repeat and refinement counts")
     times = {False: [], True: []}
+    end_to_end = {False: [], True: []}
     results = {}
     for trial in range(repeats + 1):
         for implicit in (False, True) if trial % 2 else (True, False):
+            began = perf_counter()
             _, record = simulate(case, device=device, implicit=implicit)
+            elapsed = perf_counter() - began
             seconds = record.pop("wall_s")
             if trial:
                 times[implicit].append(seconds)
+                end_to_end[implicit].append(elapsed)
                 if results[implicit] != record:
                     raise ArithmeticError("Non-reproducible solve diagnostics")
             results[implicit] = record
@@ -205,13 +243,22 @@ def compare(case, *, device, repeats=3, refine=1):
             **results[implicit],
             times_s=times[implicit],
             median_s=median(times[implicit]),
+            end_to_end_s=end_to_end[implicit],
+            end_to_end_median_s=median(end_to_end[implicit]),
             sampled_error=errors(samples, reference),
         )
+        if case == "weak":
+            x = (np.arange(128) + 0.5 - 64) * 2.0
+            exact = weak_dam_depth(x, dx=2.0, time=20.0)
+            rows[label]["final_sample_stoker_depth_rmse_m"] = float(
+                np.mean((samples[-1, 0] - exact) ** 2) ** 0.5
+            )
     return dict(
         case=case,
         reference_refinement=refine,
         **rows,
         speedup=median(times[False]) / median(times[True]),
+        end_to_end_speedup=median(end_to_end[False]) / median(end_to_end[True]),
     )
 
 

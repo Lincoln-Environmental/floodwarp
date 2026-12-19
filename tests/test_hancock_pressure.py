@@ -5,7 +5,7 @@ import pytest
 
 from floodwarp.hydraulic_adjoint import HydraulicLinearization
 from floodwarp.solver_factory import create_overland_solver
-from validation.warp_default import basin, raster, setup
+from validation.warp_default import basin, raster, setup, weak_dam_depth
 
 
 def _loop(model, duration):
@@ -45,14 +45,21 @@ def test_masked_shoreline_lake_and_disconnected_pools(device):
 
 
 @pytest.mark.parametrize("transpose", [False, True])
-def test_transverse_momentum_moves_with_the_current(device, transpose):
+@pytest.mark.parametrize("taper_walls", [False, True])
+def test_transverse_momentum_moves_with_the_current(device, transpose, taper_walls):
     # On the interior plateau h=1, u=0.5 and v(x,t)=v(x-0.5*t,0) solve the
     # full equations. A local-inertial update would leave the pulse still.
-    _, i = np.indices((128, 192))
+    j, i = np.indices((128, 192))
     x = i + 0.5 - 96.0
     h = np.ones_like(x)
-    hu = 0.5 * np.minimum(1.0, (96.0 - np.abs(x)) / 40.0)
+    carrier = np.minimum(1.0, (96.0 - np.abs(x)) / 40.0)
+    hu = 0.5 * carrier
     hv = 0.1 * np.exp(-((x / 6.0) ** 2))
+    if taper_walls:
+        # Remove the wall impact while preserving the same central plateau.
+        y = j + 0.5 - 64.0
+        hu = 0.5 * np.sin(0.5 * np.pi * carrier)
+        hv *= np.sin(0.5 * np.pi * np.minimum(1.0, (64.0 - np.abs(y)) / 32.0))
     if transpose:
         h, hu, hv = h.T, hv.T, hu.T
     model = raster(
@@ -65,9 +72,12 @@ def test_transverse_momentum_moves_with_the_current(device, transpose):
     )
     model.set_momentum(hu=hu, hv=hv)
     stats = _loop(model, 5.0)
-    assert (
-        stats["pressure_steps"] == stats["steps"] and stats["pressure_iterations"] > 0
-    )
+    assert stats["pressure_iterations"] > 0
+    if taper_walls:
+        assert stats["pressure_steps"] == stats["steps"]
+    else:
+        # A short wave reflected from the wall requires explicit steps.
+        assert 0 < stats["pressure_steps"] < stats["steps"]
     assert (
         stats["pressure_retries"] == 0 and stats["pressure_residual_fraction"] <= 1.005
     )
@@ -78,12 +88,14 @@ def test_transverse_momentum_moves_with_the_current(device, transpose):
     _assert_balanced(model)
 
 
-@pytest.mark.parametrize("case", ["ritter", "stoker"])
+@pytest.mark.parametrize("case", ["ritter", "stoker", "weak"])
 def test_front_uses_native_explicit_steps(device, case):
-    original, _ = setup(case, device=device)
+    original, duration = setup(case, device=device)
     candidate, _ = setup(case, device=device, implicit=True)
-    a = _loop(original, 1.0)
-    b = _loop(candidate, 1.0)
+    if case != "weak":
+        duration = 1.0
+    a = _loop(original, duration)
+    b = _loop(candidate, duration)
     assert b["pressure_steps"] == b["pressure_iterations"] == 0
     for key in ("steps", "rejected_cfl_trials", "dt_min_s", "dt_rms_s", "dt_max_s"):
         assert a[key] == b[key]
@@ -92,6 +104,10 @@ def test_front_uses_native_explicit_steps(device, case):
         np.testing.assert_array_equal(
             before["arrays"][key], after["arrays"][key], err_msg=key
         )
+    if case == "weak":
+        x = (np.arange(128) + 0.5 - 64) * 2.0
+        exact = weak_dam_depth(x, dx=2.0, time=duration)
+        assert np.mean((candidate.get_water_depth() - exact) ** 2) ** 0.5 < 0.0021
     _assert_balanced(candidate)
 
 
@@ -156,7 +172,8 @@ def test_pressure_forcing_receipts_and_restart(device, tmp_path):
 
 
 def test_true_residual_failure_retries_without_committing(device, monkeypatch):
-    options = basin(35, 17, device=device)
+    # Resolve both modes well enough to enter the pressure solve.
+    options = basin(65, 33, device=device)
     model, clean = [raster(**options, implicit_gravity=True) for _ in range(2)]
     for m in (model, clean):
         m.set_source_rates(rain=1e-5, infil=3e-6)
@@ -186,7 +203,7 @@ def test_pressure_switch_matches_independent_dense_solve(device):
     ny, nx = 5, 9
     y, x = np.indices((ny, nx))
     model = raster(
-        depth=1.0 + 0.005 * np.cos(x + 0.25 * y),
+        depth=1.0 + 0.003 * np.cos(np.pi * (x + 0.5) / nx),
         bed=np.zeros_like(x),
         rough=0.0,
         dx=2.0,

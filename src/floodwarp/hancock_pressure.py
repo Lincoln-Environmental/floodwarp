@@ -35,6 +35,12 @@ CONTROL_SIZE = 23
 _RADIUS = 0.4
 _DEGREE = 14
 
+# Screen for at least a fourfold timestep gain. At gravity Courant 2,
+# half C^2 times a surface second difference estimates the directional
+# change in depth. Limit this indicator to 0.1% of peak depth.
+_GAIN_SQ = 16.0
+_MAX_CURVATURE = 5.0e-4
+
 
 @wp.kernel(enable_backward=False)
 def predict_advection(
@@ -116,17 +122,30 @@ def smooth_pair(
 
 
 @wp.func
-def explicit_depth(
+def screen_depth(
     a: int,
     b: int,
+    previous: int,
     q: wp.array(dtype=wp.vec3d),
     bed: wp.array(dtype=wp.float64),
+    active: wp.array(dtype=wp.int32),
     dry: wp.float64,
 ):
     ha = q[a][0]
     hb = q[b][0]
     dz = bed[b] - bed[a]
-    if smooth_pair(ha, hb, hb - ha + dz, dz, dry):
+    jump = hb - ha + dz
+    if smooth_pair(ha, hb, jump, dz, dry):
+        # Even a small jump can hide a poorly resolved front. Fold the
+        # curvature test into the existing max reduction. For deep stencils
+        # the comparison below is exactly |second difference| <= tol*h_max.
+        # Shallow stencils below h_max/gain^2 do not set the global step.
+        if previous >= 0 and active[previous] != 0 and q[previous][0] > dry:
+            curvature = wp.abs(jump - surface_jump(previous, a, q, bed))
+            depth = wp.min(q[previous][0], wp.min(ha, hb))
+            return wp.min(
+                depth, curvature * wp.float64(1.0 / (_MAX_CURVATURE * _GAIN_SQ))
+            )
         return wp.float64(0.0)
     # Only water above the shared sill can impose a front CFL.
     return wp.max(ha - wp.max(dz, wp.float64(0.0)), hb + wp.min(dz, wp.float64(0.0)))
@@ -157,9 +176,10 @@ def screen(
     if tx[w] >= 2 or tx[w + 1] >= 2 or ty[i] >= 2 or ty[i + nx] >= 2:
         exposed = h
     if (i + 1) % nx != 0 and active[i + 1] != 0:
-        exposed = wp.max(exposed, explicit_depth(i, i + 1, q, bed, dry))
+        west = wp.where(i % nx != 0, i - 1, -1)
+        exposed = wp.max(exposed, screen_depth(i, i + 1, west, q, bed, active, dry))
     if i + nx < q.shape[0] and active[i + nx] != 0:
-        exposed = wp.max(exposed, explicit_depth(i, i + nx, q, bed, dry))
+        exposed = wp.max(exposed, screen_depth(i, i + nx, i - nx, q, bed, active, dry))
     speed = (wp.abs(q[i][1]) + wp.abs(q[i][2])) * inverse[i]
     if speed * speed > wp.float64(0.25) * g * h:
         # Keep the explicit shock-capturing step at high local Froude number.
@@ -184,7 +204,7 @@ def select_step(
     condition[0] = int(
         signals[2] == wp.float64(0.0)
         and signals[0] > dry
-        and g * signals[0] >= wp.float64(16.0) * wp.max(cap * cap, signals[1])
+        and g * signals[0] >= wp.float64(_GAIN_SQ) * wp.max(cap * cap, signals[1])
     )
 
 
