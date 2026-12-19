@@ -18,7 +18,13 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
                            explicit_maximum_dt=60., adaptive_dt_growth_factor=1.5,
                            hydraulic_geometry_mode="coarse", subgrid_bed_elevation=None,
                            subgrid_resolution_m=None, structures=(), **options):
-    """Use grid for local meshes or the four raster dimensions for structured solvers."""
+    """Use grid for local meshes or the four raster dimensions for structured solvers.
+
+    The default adaptive Hancock method is explicit. On uniform square cells
+    pass implicit_gravity=True for experimental semi-implicit full-SWE steps.
+    This requires dense execution. The solver keeps the explicit update
+    where high velocities or exposed faces limit the timestep.
+    """
     solver_method = canonical_solver_method(method=solver_method)
     if explicit_minimum_dt is None:
         explicit_minimum_dt = 0. if grid is not None else 1.e-3

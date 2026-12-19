@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Direct comparisons with the full shallow-water solver returned by the public factory."""
 
+import argparse
 import json
+from pathlib import Path
 from statistics import median
 
 import numpy as np
@@ -12,6 +14,7 @@ from validation.fv1_riemann_cases import analytical_domain
 
 # (width, height, multiplier of the initial surface displacement)
 BASINS = {"basin": (256, 128, 1.0), "large": (512, 256, 1.0), "strong": (128, 64, 5.0)}
+CASES = (*BASINS, "rain", "ritter", "stoker", "thacker", "outlet")
 
 
 def basin(nx, ny, *, refine=1, amplitude=1.0, device="cpu"):
@@ -51,6 +54,34 @@ def raster(*, depth, bed, dx, rough, device, **options):
 def setup(case, *, device, implicit=False, refine=1):
     """The comparison changes just the gravity option on the same initialized model."""
     options = {"implicit_gravity": True} if implicit else {}
+    if case == "outlet":
+        if refine != 1:
+            raise ValueError(
+                "The retained outlet fixture only exists on its native grid"
+            )
+        path = (
+            Path(__file__).parent / "fixtures/fv1_retained_outlet_crop_0.4/inputs.npz"
+        )
+        with np.load(path, allow_pickle=False) as data:
+            ny, nx = data["depth"].shape
+            model = create_overland_solver(
+                nx=nx,
+                ny=ny,
+                dx=float(data["dx"]),
+                dy=float(data["dy"]),
+                bed_elevation=data["bed"],
+                manning_n=data["roughness"],
+                active_mask=data["mask"].astype(bool),
+                device=device,
+                **options,
+            )
+            model.set_water_depth(depth=data["depth"])
+            model.set_momentum(hu=data["hu"], hv=data["hv"])
+            model.set_boundary_type_qx(boundary_type=data["bx"])
+            model.set_boundary_type_qy(boundary_type=data["by"])
+            model.set_boundary_stage_qx(stage=data["sx"])
+            model.set_boundary_stage_qy(stage=data["sy"])
+            return model, float(data["duration"])
     if case in BASINS:
         nx, ny, amplitude = BASINS[case]
         initial = basin(nx, ny, refine=refine, amplitude=amplitude, device=device)
@@ -97,7 +128,7 @@ def setup(case, *, device, implicit=False, refine=1):
 def simulate(case, *, device, implicit=False, refine=1, samples=1):
     """Only the synchronized hydraulic loop is timed. Sampled replays are separate."""
     model, duration = setup(case, device=device, implicit=implicit, refine=refine)
-    steps = trials = iterations = projected = failures = 0
+    steps = trials = iterations = projected = failures = sweeps = 0
     seconds = residual_fraction = 0.0
     fields = []
     for _ in range(samples):
@@ -106,6 +137,7 @@ def simulate(case, *, device, implicit=False, refine=1, samples=1):
         trials += report["rejected_cfl_trials"]
         projected += report.get("pressure_steps", 0)
         iterations += report.get("pressure_iterations", 0)
+        sweeps += report.get("pressure_chebyshev_sweeps", 0)
         failures += report.get("pressure_retries", 0)
         residual_fraction = max(
             residual_fraction, report.get("pressure_residual_fraction", 0.0)
@@ -130,6 +162,7 @@ def simulate(case, *, device, implicit=False, refine=1, samples=1):
         "rejected": trials,
         "pressure_steps": projected,
         "iterations": iterations,
+        "chebyshev_sweeps": sweeps,
         "pressure_retries": failures,
         "residual_fraction": residual_fraction,
         "wall_s": seconds,
@@ -184,6 +217,26 @@ def compare(case, *, device, repeats=3, refine=1):
 
 if __name__ == "__main__":
     wp.init()
-    device = "cuda:0" if wp.is_cuda_available() else "cpu"
-    for case in ("basin", "strong", "large", "rain", "ritter", "stoker", "thacker"):
-        print(json.dumps(compare(case, device=device), indent=2), flush=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--device", default="cuda:0" if wp.is_cuda_available() else "cpu"
+    )
+    parser.add_argument("--case", choices=CASES, action="append")
+    parser.add_argument("--repeats", type=int, default=4)
+    parser.add_argument(
+        "--refine",
+        type=int,
+        default=1,
+        help="Reference grid refinement along each axis",
+    )
+    args = parser.parse_args()
+    selected = args.case or CASES
+    if args.refine != 1 and "outlet" in selected:
+        parser.error(
+            "For fine references use --case to select cases other than the fixed outlet raster"
+        )
+    for name in selected:
+        result = compare(
+            name, device=args.device, repeats=args.repeats, refine=args.refine
+        )
+        print(json.dumps(result, indent=2), flush=True)

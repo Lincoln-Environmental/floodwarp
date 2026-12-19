@@ -16,15 +16,24 @@ from floodwarp._surface_pressure import (
     WORST_RATIO_SQ,
     SurfacePressure,
     _action,
+    _diagonal,
     _Level,
 )
+from floodwarp._transport_core.transport.warp_multigrid import _neighbors
 from floodwarp.fv1_plus_kernels import predict_cell
 
 ITERATIONS = 18
 MAX_RESIDUAL_SQ = 19
 LINEAR_RETRIES = 20
 PRESSURE_STEPS = 21
-CONTROL_SIZE = 22
+CHEBYSHEV_SWEEPS = 22
+CONTROL_SIZE = 23
+
+# For D = diag(A), the absolute row sums of I - inv(D) A are 1 - 1/D.
+# If max(D) <= 5/3 these are <= 0.4. Fourteen Chebyshev steps bound
+# ||r||/||b|| by sqrt(5/3)/T_14(1/0.4) < 7.7e-10 for a zero start.
+_RADIUS = 0.4
+_DEGREE = 14
 
 
 @wp.kernel(enable_backward=False)
@@ -280,6 +289,7 @@ def assemble_system(
     ctrl: wp.array(dtype=wp.float64),
     dx: wp.float64,
     valid: wp.array(dtype=wp.int32),
+    signals: wp.array(dtype=wp.float64),
 ):
     i = wp.tid()
     nx = level.width
@@ -289,6 +299,7 @@ def assemble_system(
     if i >= nx:
         total += level.north[i - nx]
     level.inverse[i] = wp.float64(1.0) / total
+    fv.cfl_atomic_max(signals, 3, total)
     value = wp.float64(0.0)
     accept = ctrl[2] <= ctrl[17] and ctrl[7] == wp.float64(0.0)
     if i == 0:
@@ -303,6 +314,30 @@ def assemble_system(
     delta[i] = wp.float64(0.0)
     b[i] = value
     level.rhs[i] = value
+
+
+@wp.kernel(enable_backward=False)
+def select_chebyshev(
+    signals: wp.array(dtype=wp.float64),
+    again: wp.array(dtype=wp.int32),
+    selected: wp.array(dtype=wp.int32),
+):
+    selected[0] = int(
+        again[0] != 0
+        and signals[3] <= wp.float64(1.0) / (wp.float64(1.0) - wp.float64(_RADIUS))
+    )
+
+
+@wp.kernel(enable_backward=False)
+def chebyshev(
+    level: _Level,
+    x: wp.array(dtype=wp.float64),
+    previous: wp.array(dtype=wp.float64),
+    weight: wp.float64,
+):
+    i = wp.tid()
+    update = level.inverse[i] * (level.rhs[i] + _neighbors(level, i, x))
+    previous[i] = update + (weight - wp.float64(1.0)) * (update - previous[i])
 
 
 @wp.func
@@ -371,8 +406,13 @@ def midpoint(
 
 
 @wp.kernel(enable_backward=False)
-def check_pressure(ctrl: wp.array(dtype=wp.float64), stats: wp.array(dtype=wp.float64)):
+def check_pressure(
+    ctrl: wp.array(dtype=wp.float64),
+    stats: wp.array(dtype=wp.float64),
+    polynomial: wp.array(dtype=wp.int32),
+):
     ctrl[ITERATIONS] += stats[TOTAL_ITERS]
+    ctrl[CHEBYSHEV_SWEEPS] += wp.float64(_DEGREE * polynomial[0])
     if stats[FAILED] != wp.float64(0.0):
         ctrl[LINEAR_RETRIES] += wp.float64(1.0)
         ctrl[17] = wp.min(ctrl[17], wp.float64(0.5) * ctrl[2])
@@ -451,9 +491,10 @@ class HancockPressure(SurfacePressure):
 
     def __init__(self, solver):
         super().__init__(solver._shape, solver.device, max_levels=4)
-        self.signals = wp.zeros(3, dtype=wp.float64, device=self.device)
+        self.signals = wp.zeros(4, dtype=wp.float64, device=self.device)
         self.selected = wp.zeros(1, dtype=wp.int32, device=self.device)
         self.valid = wp.empty_like(self.selected)
+        self.polynomial = wp.empty_like(self.selected)
 
     def preload(self):
         super().preload()
@@ -462,6 +503,23 @@ class HancockPressure(SurfacePressure):
             device=self.device,
             block_dim=1 if self.device.is_cpu else None,
         )
+
+    def solve(self):
+        # The zero initial guess lets both solvers reuse the RHS norm.
+        self.check(0)
+        self.launch(select_chebyshev, self.signals, self.again, self.polynomial, dim=1)
+        wp.capture_if(self.polynomial, on_true=self._chebyshev, on_false=self.pcg)
+
+    def _chebyshev(self):
+        # A fixed sequence avoids all per-iteration reductions. The first
+        # iterate is D^-1 b, and each even iterate lands back in delta.
+        self.launch(_diagonal, self.level)
+        x, previous = self.level.x, self.delta
+        weight = 1.0 / (1.0 - 0.5 * _RADIUS**2)
+        for _ in range(1, _DEGREE):
+            self.launch(chebyshev, self.level, x, previous, weight)
+            x, previous = previous, x
+            weight = 1.0 / (1.0 - 0.25 * _RADIUS**2 * weight)
 
     def enqueue(self, solver):
         f = solver._fields
@@ -565,6 +623,7 @@ class HancockPressure(SurfacePressure):
             ctrl,
             dx,
             self.valid,
+            self.signals,
         )
         self.solve()
         self.launch(
@@ -584,7 +643,7 @@ class HancockPressure(SurfacePressure):
             self.valid,
         )
         self.check(3)
-        self.launch(check_pressure, ctrl, self.stats, dim=1)
+        self.launch(check_pressure, ctrl, self.stats, self.polynomial, dim=1)
         for axis, (name, links) in enumerate(directions):
             self.launch(
                 correct_faces,
@@ -612,6 +671,7 @@ class HancockPressure(SurfacePressure):
         return {
             "pressure_steps": int(ctrl[PRESSURE_STEPS]),
             "pressure_iterations": int(ctrl[ITERATIONS]),
+            "pressure_chebyshev_sweeps": int(ctrl[CHEBYSHEV_SWEEPS]),
             "pressure_residual_fraction": float(ctrl[MAX_RESIDUAL_SQ]) ** 0.5,
             "pressure_retries": int(ctrl[LINEAR_RETRIES]),
         }

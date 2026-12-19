@@ -303,6 +303,15 @@ class FV2Solver(FullSWESolver):
 
     def _explicit_faces(self, q, stage, compact):
         f, ctrl, n = self._fields, self.ctrl, self.q.size
+        # The pressure path has already excluded speeds above 0.5 sqrt(g h).
+        # Only explicit trials can reach the 0.8 sqrt(g h) compression test.
+        if self._shock_flags.size:
+            self._launch_grid(
+                k.mark_compressive_stencils,
+                n,
+                [q, f["active"], self._shock_flags, self.nx, self.ny, self.dry_depth, self.gravity],
+                layout=0,
+            )
         if self.method_name != "fv1_hancock" or not self._fuse_prediction:
             self._launch_grid(
                 k.slopes,
@@ -495,13 +504,6 @@ class FV2Solver(FullSWESolver):
             if stage and type(self)._stage_forcing is not FV2Solver._stage_forcing:
                 # A manufactured residual may change depth after the Euler kernel.
                 self._launch_grid(k.inverse_depth, n, [q, self._inverse, self.dry_depth], layout=0)
-            if self._shock_flags.size:
-                self._launch_grid(
-                    k.mark_compressive_stencils,
-                    n,
-                    [q, f["active"], self._shock_flags, self.nx, self.ny, self.dry_depth, self.gravity],
-                    layout=0,
-                )
             if self._pressure is None:
                 face_q, forcing_stage = self._explicit_faces(q, stage, compact)
             else:

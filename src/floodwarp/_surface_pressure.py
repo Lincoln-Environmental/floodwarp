@@ -90,6 +90,8 @@ def _check(
         )
         stats[STEP_ITERS] = wp.float64(0.0)
         stats[PREVIOUS_RHO] = wp.float64(0.0)
+        # With a zero initial guess the RHS is also the initial residual.
+        again[0] = int(norm2[0] > stats[TOLERANCE_SQ])
     elif stage == 3:
         fraction = norm2[0] / stats[TOLERANCE_SQ]
         if not wp.isfinite(fraction) or fraction > wp.float64(1.01):
@@ -271,6 +273,12 @@ class SurfacePressure:
 
     def solve(self):
         """Solve from the current delta, RHS b and initial residual r."""
+        self.check(0)
+        self.check(1)
+        self.pcg()
+
+    def pcg(self):
+        """Refresh the hierarchy and iterate from the checked residual."""
         if self.multigrid:
             for j, coarse in enumerate(self.mg.levels[1:]):
                 self.launch(
@@ -280,6 +288,4 @@ class SurfacePressure:
                     self.mass[j + 1],
                     dim=coarse.x.size,
                 )
-        self.check(0)
-        self.check(1)
         wp.capture_while(self.again, while_body=self.iteration)
