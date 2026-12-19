@@ -1,14 +1,18 @@
 # Warp solver efficiency on dev
 
-The biggest hydraulic gain was on a broad, mostly dry grid with localized rain.
-The 2× target was reached there. Dense rainfall was slightly slower. The
-parallel V-cycle reduced iteration counts on stiff diffusion and on a separate
-fully wet gravity-wave problem.
+**Start with the [full shallow-water benchmark](FULL_SWE.md).** It compares
+the new `implicit_gravity=True` option and explicit tile scheduling with
+the original default adaptive MUSCL–Hancock solver. It includes both
+momentum components, wetting, drying, sources and water accounting.
+
+The earlier studies below isolate individual changes. They compare matched
+Hancock schedules, stationary transport preconditioners and a reduced
+gravity-wave experiment. Each section has its own baseline.
 
 **All wall times below are Warp CPU measurements.** This host had no CUDA
 device. CUDA verification covers compilation and compiler resources only.
 
-## Hancock hydraulics
+## Hancock hydraulics with matched schedules
 
 The comparison uses the same solver, forcing, precision, CFL settings and
 execution mode on dev at `cc184a67` and with the changes at `3b7dffab`.
@@ -95,15 +99,15 @@ all paired CPU cases retained their concentration digests and iteration counts.
 CUDA uses 32 lanes per 256-element FP64 partial, with a fixed shuffle order.
 Last bits can change relative to serial sums, including at convergence thresholds.
 
-## Fully wet gravity-wave experiment
+## Earlier local-inertial gravity-wave experiment
 
 [The validation script](../warp_gravity.py) tests the parallel hierarchy on
 a time-dependent pressure operator. It is outside the production package.
 It assumes a closed, fully wet square-cell basin with constant roughness,
 no advection and no external sources. A cell at or below 0.1 mm invalidates
-the run. This is a local-inertial experiment. Production full shallow-water
-solves still use the explicit equations and their existing wetting and drying
-rules.
+the run. This local-inertial control preceded the integration of gravity
+into the [full Hancock step](FULL_SWE.md). Its timings apply only to the
+reduced model. The two implementations now share pressure solver kernels.
 
 The model updates face depth and friction estimates at the midpoint, using
 the previous increment to predict depth. With surface increment δ, midpoint
@@ -170,7 +174,7 @@ outlets or an advective flood. [Both basin runs](gravity.txt)
 ## CUDA checks and reproduction
 
 The Warp 1.17.0 ahead-of-time compiler and CUDA 12.9 `ptxas` compiled the
-changed modules for SM 80 and SM 89. All 63 selected forward entry points
+changed modules for SM 80 and SM 89. All 76 selected forward entry points
 per target had zero spill stores and loads. The SM 89 predictor used 122
 registers per thread and the contact kernel used 62. An experimental flux
 shortcut raised the contact register count and was discarded. Inspection

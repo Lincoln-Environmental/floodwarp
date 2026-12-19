@@ -1,0 +1,3180 @@
+{
+  "base": "cc184a676a05cd1ed27eaaa7dd1e086e8076a715",
+  "current": "7b7c82ff3e4c08b7f6a081f9dd0bcfdbb9f8a8f3",
+  "intermediate_vcycle": "e878aa9415210a899805c2b1550b6737af0d233d",
+  "before_workspace_reuse": "04f1fa73a6c380b420e796e79e83e15b0df16cc6",
+  "device": "cpu",
+  "processor": "AMD EPYC 9V74",
+  "python": "3.14.10",
+  "warp": "1.17.0",
+  "numpy": "2.3.5",
+  "scipy": "1.16.3",
+  "pressure_option": "implicit_gravity=True on current",
+  "explicit": "Public create_overland_solver with solver_method omitted on base and current",
+  "protocol": "One warm-up each. Four timed triplets on one logical CPU per case alternating base/pressure/current and current/pressure/base. Independent quarterly field replays on the original and semi-implicit solver. Medians in seconds. Every timed repetition had the listed result.",
+  "keys": {
+    "times": "synchronized loop seconds",
+    "end_s": "whole warm run seconds from entry to simulate through output readback and balance check",
+    "result": "single uninterrupted run",
+    "samples": "separate four-stop replay with stops i * duration_s / 4",
+    "state_hash": "SHA-256 of time by [h,hu,hv] by y by x in C order as little-endian float64",
+    "rmse_h_hu_hv": "depth (m), x momentum (m^2/s), y momentum (m^2/s)",
+    "iterations": "PCG iterations",
+    "chebyshev_sweeps": "total sweeps on diagonally dominant systems",
+    "rejected": "all rejected trials, including pressure_retries",
+    "residual_fraction": "max accepted true pressure residual divided by its tolerance",
+    "rms_reference_change_m": "Depth RMS between explicit 2x and 4x area averages on the coarse grid"
+  },
+  "workspace": {
+    "shape_yx": [
+      256,
+      512
+    ],
+    "before_pressure_array_bytes": 15343748,
+    "after_pressure_array_bytes": 11509892,
+    "additional_control_bytes": 40,
+    "includes_allocator_overhead": false
+  },
+  "cases": {
+    "rain": {
+      "current": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 590,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 1919.999999999999,
+            "infiltration": 272.36131703607805,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 59407.378839150035,
+            "residual": 3.637978807091713e-11
+          },
+          "state_hash": "55cb88480e54ebe74cdf7a05de1b8615d577e5c7338d215912663c1b0f6dc90c"
+        },
+        "times": [
+          4.1242228500004785,
+          4.339124180999534,
+          4.005112324999573,
+          3.9066988009999477
+        ],
+        "end_s": [
+          4.131880861999889,
+          4.3581011810001655,
+          4.012941774000865,
+          3.915893306999351
+        ],
+        "median_s": 4.0646675875000255,
+        "end_to_end_median_s": 4.072411318000377
+      },
+      "pressure": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 170,
+          "rejected": 2,
+          "pressure_steps": 170,
+          "iterations": 0,
+          "chebyshev_sweeps": 2366,
+          "pressure_retries": 0,
+          "residual_fraction": 0.07045501202701662,
+          "water": {
+            "rain": 1920.0000000000014,
+            "infiltration": 272.36391030566296,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 59407.37624588041,
+            "residual": 7.275957614183426e-11
+          },
+          "state_hash": "267c29dfeb7c40181d3d97f7020f9d8d19e5186bde61536fdf6bab038a2961ea"
+        },
+        "times": [
+          2.1066828799994255,
+          1.9421987679997983,
+          1.9337504780005474,
+          1.9608863970006496
+        ],
+        "end_s": [
+          2.1162110239993126,
+          1.9587504099999933,
+          1.9404748419992757,
+          1.9690347340001608
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 172,
+          "rejected": 2,
+          "pressure_steps": 172,
+          "iterations": 0,
+          "chebyshev_sweeps": 2394,
+          "pressure_retries": 0,
+          "residual_fraction": 0.07045501202701662,
+          "water": {
+            "rain": 1920.000000000002,
+            "infiltration": 272.36391034923025,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 59407.37624583687,
+            "residual": 4.3655745685100555e-11
+          },
+          "state_hash": "5088a003b3505a8d299af8df8d701e5c1f7e9fc18fbd8d47fef058ee54254e9b"
+        },
+        "median_s": 1.951542582500224,
+        "end_to_end_median_s": 1.963892572000077
+      },
+      "base": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 590,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 1919.999999999999,
+            "infiltration": 272.36131703607805,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 59407.378839150035,
+            "residual": 3.637978807091713e-11
+          },
+          "state_hash": "55cb88480e54ebe74cdf7a05de1b8615d577e5c7338d215912663c1b0f6dc90c"
+        },
+        "times": [
+          4.527632534000077,
+          4.288573503999942,
+          3.9996139280001444,
+          4.091964920000464
+        ],
+        "end_s": [
+          4.540169161999984,
+          4.301745433999713,
+          4.003247420999287,
+          4.101889170000504
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 591,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 1919.9999999999989,
+            "infiltration": 272.36131703702563,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 59407.37883914904,
+            "residual": 8.731149137020111e-11
+          },
+          "state_hash": "a57fd75059d4303b8e2e533d88581a9a5128cb602b024903790fb053e7391ba1"
+        },
+        "median_s": 4.190269212000203,
+        "end_to_end_median_s": 4.201817302000109
+      },
+      "speedup_vs_original": 2.1471574587072695,
+      "speedup_vs_current": 2.082797282492584,
+      "final_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.00019059135397508863,
+          1.6272469570794076e-05,
+          3.5659025475601e-05
+        ],
+        "max_depth_error_m": 0.0022176031614540904
+      },
+      "sampled_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.00012548110339106184,
+          1.0874940735767137e-05,
+          2.4893304453124245e-05
+        ],
+        "max_depth_error_m": 0.0022132255001722327
+      },
+      "reference_grid_factor": 4,
+      "reference_state_hash": "dff717d6d80df0bd7a3149c3bae61ef42a89fcb5f12f3b05a2c9c8a4ea2f6356",
+      "original_sampled_error": {
+        "rmse_h_hu_hv": [
+          0.0003761637521528425,
+          5.0402207656377665e-05,
+          7.857258788776061e-05
+        ],
+        "max_depth_error_m": 0.0038914095529763194
+      },
+      "pressure_sampled_error": {
+        "rmse_h_hu_hv": [
+          0.00038699436211228795,
+          5.4831108145647545e-05,
+          9.259435495962615e-05
+        ],
+        "max_depth_error_m": 0.003777713141784528
+      },
+      "rms_reference_change_m": 0.00014968861832198385,
+      "duration_s": 240,
+      "shape_yx": [
+        96,
+        160
+      ],
+      "end_to_end_speedup_vs_original": 2.13953520773332,
+      "end_to_end_speedup_vs_current": 2.073642609612262
+    },
+    "strong": {
+      "current": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 640,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 32768.0,
+            "residual": 0.0
+          },
+          "state_hash": "81a132a16570ffab1ebd0f510e5afbb831ea044158a84990609134a428bece8e"
+        },
+        "times": [
+          2.1272469550003734,
+          2.0467383609993703,
+          2.1499857969993172,
+          2.1149035690004894
+        ],
+        "end_s": [
+          2.133044219000112,
+          2.050212725000165,
+          2.1523949949996677,
+          2.1178548089992546
+        ],
+        "median_s": 2.1210752620004314,
+        "end_to_end_median_s": 2.1254495139996834
+      },
+      "pressure": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 63,
+          "rejected": 1,
+          "pressure_steps": 63,
+          "iterations": 561,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.987117459735467,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 32768.0,
+            "residual": 0.0
+          },
+          "state_hash": "7608b76ad66dca1505ac189486ceed29219ae7390f0261e708bd54c1879a75c3"
+        },
+        "times": [
+          0.5856021869994947,
+          0.570273012999678,
+          0.5990959379996639,
+          0.6423889099996813
+        ],
+        "end_s": [
+          0.5889114750007138,
+          0.5733769499993286,
+          0.6043859229994268,
+          0.6461503749997064
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 65,
+          "rejected": 1,
+          "pressure_steps": 65,
+          "iterations": 558,
+          "chebyshev_sweeps": 28,
+          "pressure_retries": 0,
+          "residual_fraction": 0.9980381172502676,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 32768.0,
+            "residual": 0.0
+          },
+          "state_hash": "e90e442a2952d11bea6535dcd0caaa91cc0609feba583ad66786c9c00a143009"
+        },
+        "median_s": 0.5923490624995793,
+        "end_to_end_median_s": 0.5966486990000703
+      },
+      "base": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 640,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 32768.0,
+            "residual": 0.0
+          },
+          "state_hash": "81a132a16570ffab1ebd0f510e5afbb831ea044158a84990609134a428bece8e"
+        },
+        "times": [
+          2.087487315000544,
+          2.108478830000422,
+          2.219295113000044,
+          2.1717335829998774
+        ],
+        "end_s": [
+          2.0903321069999947,
+          2.1111732819999816,
+          2.2215558030002285,
+          2.175672793000558
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 641,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 32768.0,
+            "residual": 0.0
+          },
+          "state_hash": "4ac487fa5cbfa618c596fcb1705879d61e37bdcbfb3ecc79ad807e7848ad91b9"
+        },
+        "median_s": 2.1401062065001497,
+        "end_to_end_median_s": 2.14342303750027
+      },
+      "speedup_vs_original": 3.612913975873254,
+      "speedup_vs_current": 3.5807860538344953,
+      "final_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0005587258923629937,
+          0.0006878933155532196,
+          0.001271759573970517
+        ],
+        "max_depth_error_m": 0.0038371035190275515
+      },
+      "sampled_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0004349217538464947,
+          0.0005032376486034035,
+          0.0008394893649314304
+        ],
+        "max_depth_error_m": 0.003849735459591108
+      },
+      "reference_grid_factor": 4,
+      "reference_state_hash": "f1331bb54cec595a2797c12625dafaac873c25387d9e96978f78af53b16711c8",
+      "original_sampled_error": {
+        "rmse_h_hu_hv": [
+          0.0003564858184014558,
+          0.0004155841687845193,
+          0.0005359354704089185
+        ],
+        "max_depth_error_m": 0.004369548432475057
+      },
+      "pressure_sampled_error": {
+        "rmse_h_hu_hv": [
+          0.00025244225987872945,
+          0.0001970632256913276,
+          0.0004841377146227206
+        ],
+        "max_depth_error_m": 0.0027968052572200364
+      },
+      "rms_reference_change_m": 7.235080700637706e-05,
+      "duration_s": 64,
+      "shape_yx": [
+        64,
+        128
+      ],
+      "end_to_end_speedup_vs_original": 3.5924372936578166,
+      "end_to_end_speedup_vs_current": 3.562313162773582
+    },
+    "basin": {
+      "current": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 590,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 131071.99999999999,
+            "residual": 1.4551915228366852e-11
+          },
+          "state_hash": "a756fc7d799a8e5029aaa0cb927835f2b384f9cfb20f1eee44efbfad180aa203"
+        },
+        "times": [
+          6.927771641000618,
+          6.935058441000365,
+          7.057330738000019,
+          7.216195887999675
+        ],
+        "end_s": [
+          6.934047591000308,
+          6.940952197000115,
+          7.062549018000027,
+          7.221356035000099
+        ],
+        "median_s": 6.996194589500192,
+        "end_to_end_median_s": 7.001750607500071
+      },
+      "pressure": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 59,
+          "rejected": 1,
+          "pressure_steps": 59,
+          "iterations": 509,
+          "chebyshev_sweeps": 14,
+          "pressure_retries": 0,
+          "residual_fraction": 0.9693213013975001,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 131072.0,
+            "residual": 0.0
+          },
+          "state_hash": "c60cc0da8fa2c7f39a65bbfa07579dab6d3185188539ca80c8c42f3df8bb6341"
+        },
+        "times": [
+          1.9183833950000917,
+          1.800799644000108,
+          1.7906349839995528,
+          1.9027975179997156
+        ],
+        "end_s": [
+          1.9299165709999215,
+          1.8077369980001095,
+          1.799344795000252,
+          1.909059506999256
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 60,
+          "rejected": 1,
+          "pressure_steps": 60,
+          "iterations": 519,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.9693213013975001,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 131072.0,
+            "residual": 0.0
+          },
+          "state_hash": "154bee4902bbb052c9ea3ab66927ac4f73124db2c8cda5512284ff00830a66ff"
+        },
+        "median_s": 1.8517985809999118,
+        "end_to_end_median_s": 1.8583982524996827
+      },
+      "base": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 590,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 131071.99999999999,
+            "residual": 1.4551915228366852e-11
+          },
+          "state_hash": "a756fc7d799a8e5029aaa0cb927835f2b384f9cfb20f1eee44efbfad180aa203"
+        },
+        "times": [
+          6.998543912000059,
+          7.565853152999807,
+          7.473026824999579,
+          7.377312825999979
+        ],
+        "end_s": [
+          7.007375492000392,
+          7.571771343999899,
+          7.481922295999539,
+          7.385801026999616
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 591,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 131072.0,
+            "residual": 0.0
+          },
+          "state_hash": "6deec8ecc28909b95e822bc4e2132e38f7c95b7e2a81e5af17f53131c6ca836d"
+        },
+        "median_s": 7.425169825499779,
+        "end_to_end_median_s": 7.433861661499577
+      },
+      "speedup_vs_original": 4.009707050045598,
+      "speedup_vs_current": 3.7780537588070033,
+      "final_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          2.4694120589937773e-05,
+          2.3595992154660153e-05,
+          3.966208838864939e-05
+        ],
+        "max_depth_error_m": 0.00038406597721363234
+      },
+      "sampled_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          2.4986108324000497e-05,
+          2.4469097613976952e-05,
+          2.516787551534952e-05
+        ],
+        "max_depth_error_m": 0.00041656995425209953
+      },
+      "reference_grid_factor": 4,
+      "reference_state_hash": "e0c706d3fe4fa55e3211338b970e0c28eda6aa11a14dd7d3c450e99bf5c431d1",
+      "original_sampled_error": {
+        "rmse_h_hu_hv": [
+          2.3741123575602976e-05,
+          2.30649897665424e-05,
+          1.677241026341625e-05
+        ],
+        "max_depth_error_m": 0.00039387553735603653
+      },
+      "pressure_sampled_error": {
+        "rmse_h_hu_hv": [
+          6.875883166667808e-06,
+          4.268636795114264e-06,
+          1.2285435085591045e-05
+        ],
+        "max_depth_error_m": 2.570861863149254e-05
+      },
+      "rms_reference_change_m": 4.818058353634912e-06,
+      "duration_s": 64,
+      "shape_yx": [
+        128,
+        256
+      ],
+      "end_to_end_speedup_vs_original": 4.000144560779954,
+      "end_to_end_speedup_vs_current": 3.7676265558699273
+    },
+    "large": {
+      "current": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 588,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 524288.0,
+            "residual": 0.0
+          },
+          "state_hash": "b5975f458e53b1605df2aeb40ce4d4cfaec1b46c4d225030503fc4a996299ee1"
+        },
+        "times": [
+          32.688462930999776,
+          33.720573435000006,
+          31.667531852999673,
+          29.242752578000363
+        ],
+        "end_s": [
+          32.71417474900045,
+          33.73717086000033,
+          31.689775221000673,
+          29.273094332000255
+        ],
+        "median_s": 32.177997391999725,
+        "end_to_end_median_s": 32.20197498500056
+      },
+      "pressure": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 59,
+          "rejected": 1,
+          "pressure_steps": 59,
+          "iterations": 457,
+          "chebyshev_sweeps": 14,
+          "pressure_retries": 0,
+          "residual_fraction": 0.879815868933151,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 524288.0,
+            "residual": 0.0
+          },
+          "state_hash": "68c908a2968d28af51fafdda3c42a4900f0d3ce9b8103665bd8416361efaf531"
+        },
+        "times": [
+          9.364141045999531,
+          9.261568530999284,
+          7.914459951000026,
+          8.032579933999841
+        ],
+        "end_s": [
+          9.402298179999889,
+          9.302597010000682,
+          7.942901182999776,
+          8.092711378999411
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 60,
+          "rejected": 1,
+          "pressure_steps": 60,
+          "iterations": 468,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.879815868933151,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 524288.0,
+            "residual": 0.0
+          },
+          "state_hash": "a0b6f86598cfffde1cf263d6d3f09061eb654e50cab3f3b41d3febb83b6e18ab"
+        },
+        "median_s": 8.647074232499563,
+        "end_to_end_median_s": 8.697654194500046
+      },
+      "base": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 588,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 524288.0,
+            "residual": 0.0
+          },
+          "state_hash": "b5975f458e53b1605df2aeb40ce4d4cfaec1b46c4d225030503fc4a996299ee1"
+        },
+        "times": [
+          32.08444466600031,
+          37.95666203000019,
+          28.854976266999984,
+          27.763809308999953
+        ],
+        "end_s": [
+          32.12970950900035,
+          37.98952440599987,
+          28.872721568000088,
+          27.784830118999707
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 590,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 524288.0,
+            "residual": 0.0
+          },
+          "state_hash": "97a89283529d24d3a7479f9ef65c530788399957ca95d8593e216455c49ecf52"
+        },
+        "median_s": 30.469710466500146,
+        "end_to_end_median_s": 30.50121553850022
+      },
+      "speedup_vs_original": 3.5237017339323145,
+      "speedup_vs_current": 3.7212583732727142,
+      "final_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          9.423840212401918e-06,
+          9.559653962747274e-06,
+          3.5022575784677566e-06
+        ],
+        "max_depth_error_m": 0.0001654942358153555
+      },
+      "sampled_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          6.966524717145843e-06,
+          9.572167284709747e-06,
+          3.3973552131418267e-06
+        ],
+        "max_depth_error_m": 0.0001655711039556529
+      },
+      "reference_grid_factor": 2,
+      "reference_state_hash": "bff66a8c72315c9492ea3357707f0ae7aea6a1826ac0fb58b452b0b9c30b0286",
+      "original_sampled_error": {
+        "rmse_h_hu_hv": [
+          5.247873510427547e-06,
+          7.147948550341394e-06,
+          2.570073895095391e-06
+        ],
+        "max_depth_error_m": 0.00012314033577265349
+      },
+      "pressure_sampled_error": {
+        "rmse_h_hu_hv": [
+          2.1372781284084106e-06,
+          3.1558205064311927e-06,
+          1.3261324930025618e-06
+        ],
+        "max_depth_error_m": 4.24307681829994e-05
+      },
+      "duration_s": 64,
+      "shape_yx": [
+        256,
+        512
+      ],
+      "end_to_end_speedup_vs_original": 3.5068324006014904,
+      "end_to_end_speedup_vs_current": 3.7023747167786287
+    },
+    "weak": {
+      "current": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 175,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 2662.4,
+            "residual": 0.0
+          },
+          "state_hash": "7400be89e8566440561541b194ecb51a8a5a0dca7f1f4cfba80a5009a402d824"
+        },
+        "times": [
+          0.12047401300060301,
+          0.21181007499944826,
+          0.12283698200008075,
+          0.10790139599976101
+        ],
+        "end_s": [
+          0.12426359100027184,
+          0.2204125150001346,
+          0.12501471100040362,
+          0.11006276199987042
+        ],
+        "median_s": 0.12165549750034188,
+        "end_to_end_median_s": 0.12463915100033773
+      },
+      "pressure": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 175,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 2662.4,
+            "residual": 0.0
+          },
+          "state_hash": "7400be89e8566440561541b194ecb51a8a5a0dca7f1f4cfba80a5009a402d824"
+        },
+        "times": [
+          0.12100967700007459,
+          0.1251692030000413,
+          0.1554838110005221,
+          0.12168921600004978
+        ],
+        "end_s": [
+          0.12580373099990538,
+          0.13396499800001038,
+          0.15793123799994646,
+          0.12393895100012742
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 176,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 2662.3999999999996,
+            "residual": 4.547473508864641e-13
+          },
+          "state_hash": "19fd67d2366b45f2a708c8130caa254ac2ba88e1932f74a1f8c32cfdda2e4934"
+        },
+        "median_s": 0.12342920950004554,
+        "end_to_end_median_s": 0.12988436449995788
+      },
+      "base": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 175,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 2662.4,
+            "residual": 0.0
+          },
+          "state_hash": "7400be89e8566440561541b194ecb51a8a5a0dca7f1f4cfba80a5009a402d824"
+        },
+        "times": [
+          0.12080968400005077,
+          0.11033617300017795,
+          0.10520375199939735,
+          0.1221463070005484
+        ],
+        "end_s": [
+          0.12453178400028264,
+          0.12054319100025168,
+          0.1068636410000181,
+          0.12434748099985882
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 176,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 2662.3999999999996,
+            "residual": 4.547473508864641e-13
+          },
+          "state_hash": "19fd67d2366b45f2a708c8130caa254ac2ba88e1932f74a1f8c32cfdda2e4934"
+        },
+        "median_s": 0.11557292850011436,
+        "end_to_end_median_s": 0.12244533600005525
+      },
+      "speedup_vs_original": 0.9363499042750631,
+      "speedup_vs_current": 0.9856297224385691,
+      "final_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_depth_error_m": 0.0
+      },
+      "sampled_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_depth_error_m": 0.0
+      },
+      "duration_s": 20,
+      "shape_yx": [
+        5,
+        128
+      ],
+      "end_to_end_speedup_vs_original": 0.9427257581885073,
+      "end_to_end_speedup_vs_current": 0.959616282376915
+    },
+    "outlet": {
+      "current": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 97,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 76.4741589686897,
+            "storage": 15003.719867399552,
+            "residual": 0.0
+          },
+          "state_hash": "fe0d5f2b02166c96ffca5343362e08ea34ac4c2543bd8fd3e1bd86e00c47d4c9"
+        },
+        "times": [
+          0.41038487999958306,
+          0.4205271280006855,
+          0.4162305870004275,
+          0.4247903179993955
+        ],
+        "end_s": [
+          0.4196696669996527,
+          0.4287952340000629,
+          0.42511083699992014,
+          0.4341441369997483
+        ],
+        "median_s": 0.4183788575005565,
+        "end_to_end_median_s": 0.42695303549999153
+      },
+      "pressure": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 97,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 76.4741589686897,
+            "storage": 15003.719867399552,
+            "residual": 0.0
+          },
+          "state_hash": "fe0d5f2b02166c96ffca5343362e08ea34ac4c2543bd8fd3e1bd86e00c47d4c9"
+        },
+        "times": [
+          0.45684665299995686,
+          0.42928622599993105,
+          0.41597173900026974,
+          0.5266206609994697
+        ],
+        "end_s": [
+          0.4653623019994484,
+          0.4394025709998459,
+          0.42377350500009925,
+          0.5363268199998856
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 99,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 76.47421848859217,
+            "storage": 15003.71980787965,
+            "residual": -1.8189894035458565e-12
+          },
+          "state_hash": "3f31c6434b46b3b929e6daacf88b1c408a829af1f26922e5671e2381304c8b16"
+        },
+        "median_s": 0.44306643949994395,
+        "end_to_end_median_s": 0.45238243649964716
+      },
+      "base": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 97,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 76.4741589686897,
+            "storage": 15003.719867399552,
+            "residual": 0.0
+          },
+          "state_hash": "fe0d5f2b02166c96ffca5343362e08ea34ac4c2543bd8fd3e1bd86e00c47d4c9"
+        },
+        "times": [
+          0.43912085499960085,
+          0.4243647190005504,
+          0.3554537509999136,
+          0.4331403699998191
+        ],
+        "end_s": [
+          0.44777534100012417,
+          0.43457598499935557,
+          0.3618303109997214,
+          0.4426279560002513
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 99,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 76.47421848859217,
+            "storage": 15003.71980787965,
+            "residual": -1.8189894035458565e-12
+          },
+          "state_hash": "3f31c6434b46b3b929e6daacf88b1c408a829af1f26922e5671e2381304c8b16"
+        },
+        "median_s": 0.42875254450018474,
+        "end_to_end_median_s": 0.43860197049980343
+      },
+      "speedup_vs_original": 0.9676935698043069,
+      "speedup_vs_current": 0.9442801805813807,
+      "final_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_depth_error_m": 0.0
+      },
+      "sampled_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_depth_error_m": 0.0
+      },
+      "duration_s": 2,
+      "shape_yx": [
+        100,
+        100
+      ],
+      "end_to_end_speedup_vs_original": 0.9695380171996256,
+      "end_to_end_speedup_vs_current": 0.9437878243098514
+    },
+    "ritter": {
+      "current": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 552,
+          "rejected": 4,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 25600.0,
+            "residual": -3.637978807091713e-12
+          },
+          "state_hash": "91ffb939abe548bd9168364051cb56ba7f84b4559cc89267c03b87b16bb03f50"
+        },
+        "times": [
+          0.7124569640000118,
+          0.7853791679999631,
+          0.7210563389999152,
+          0.7228195070001675
+        ],
+        "end_s": [
+          0.7172842449999735,
+          0.7908167039995533,
+          0.7273072520001733,
+          0.7288563629999771
+        ],
+        "median_s": 0.7219379230000413,
+        "end_to_end_median_s": 0.7280818075000752
+      },
+      "pressure": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 552,
+          "rejected": 4,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 25600.0,
+            "residual": -3.637978807091713e-12
+          },
+          "state_hash": "91ffb939abe548bd9168364051cb56ba7f84b4559cc89267c03b87b16bb03f50"
+        },
+        "times": [
+          0.8384080099995117,
+          0.8536082719992919,
+          0.819554827000502,
+          0.8879942319999827
+        ],
+        "end_s": [
+          0.8440693649999957,
+          0.859681781999825,
+          0.8293222599995715,
+          0.8931207820005511
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 553,
+          "rejected": 4,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 25599.999999999996,
+            "residual": 0.0
+          },
+          "state_hash": "353ee95476034b9cbd64ccd20a5afa76c29bcbe6374a23c0dae98e4ed0254251"
+        },
+        "median_s": 0.8460081409994018,
+        "end_to_end_median_s": 0.8518755734999104
+      },
+      "base": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 552,
+          "rejected": 4,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 25600.0,
+            "residual": -3.637978807091713e-12
+          },
+          "state_hash": "91ffb939abe548bd9168364051cb56ba7f84b4559cc89267c03b87b16bb03f50"
+        },
+        "times": [
+          0.7545872499995312,
+          0.7484659629999442,
+          0.848445468999671,
+          0.8901976489996741
+        ],
+        "end_s": [
+          0.75974239199968,
+          0.7540041089996521,
+          0.8549647290001303,
+          0.8985700690000158
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 553,
+          "rejected": 4,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 25599.999999999996,
+            "residual": 0.0
+          },
+          "state_hash": "353ee95476034b9cbd64ccd20a5afa76c29bcbe6374a23c0dae98e4ed0254251"
+        },
+        "median_s": 0.8015163594996011,
+        "end_to_end_median_s": 0.8073535604999051
+      },
+      "speedup_vs_original": 0.9474097477983582,
+      "speedup_vs_current": 0.853346307220171,
+      "final_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_depth_error_m": 0.0
+      },
+      "sampled_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_depth_error_m": 0.0
+      },
+      "duration_s": 32,
+      "shape_yx": [
+        16,
+        256
+      ],
+      "end_to_end_speedup_vs_original": 0.9477364836074738,
+      "end_to_end_speedup_vs_current": 0.8546809301137355
+    },
+    "stoker": {
+      "current": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 385,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 30720.0,
+            "residual": 0.0
+          },
+          "state_hash": "ba3fc941e73a26e5c6a09394650b0a48650f583a929875f4f42a6580c3e16885"
+        },
+        "times": [
+          0.5533544010004334,
+          0.5607740390005347,
+          0.717255531999399,
+          0.568088295999587
+        ],
+        "end_s": [
+          0.5588467669995225,
+          0.5668978049998259,
+          0.7290839629995389,
+          0.5795926290002171
+        ],
+        "median_s": 0.5644311675000608,
+        "end_to_end_median_s": 0.5732452170000215
+      },
+      "pressure": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 385,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 30720.0,
+            "residual": 0.0
+          },
+          "state_hash": "ba3fc941e73a26e5c6a09394650b0a48650f583a929875f4f42a6580c3e16885"
+        },
+        "times": [
+          0.6605778289995214,
+          0.6470184220006558,
+          0.6493556450004689,
+          0.6341964540006302
+        ],
+        "end_s": [
+          0.6673700649998864,
+          0.6526683080001021,
+          0.6574779629991099,
+          0.6403722269997161
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 387,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 30720.0,
+            "residual": 0.0
+          },
+          "state_hash": "247c66e106b284d4bb5a073f36be00e7130118300858f3ffce88549b310f4a0d"
+        },
+        "median_s": 0.6481870335005624,
+        "end_to_end_median_s": 0.655073135499606
+      },
+      "base": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 385,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 30720.0,
+            "residual": 0.0
+          },
+          "state_hash": "ba3fc941e73a26e5c6a09394650b0a48650f583a929875f4f42a6580c3e16885"
+        },
+        "times": [
+          0.5666243239993491,
+          0.5778800070002035,
+          0.5639090810000198,
+          0.5709892949998903
+        ],
+        "end_s": [
+          0.571180326999638,
+          0.5858101309995618,
+          0.5726898210004947,
+          0.5804559999996854
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 387,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 30720.0,
+            "residual": 0.0
+          },
+          "state_hash": "247c66e106b284d4bb5a073f36be00e7130118300858f3ffce88549b310f4a0d"
+        },
+        "median_s": 0.5688068094996197,
+        "end_to_end_median_s": 0.5765729105000901
+      },
+      "speedup_vs_original": 0.877535001630245,
+      "speedup_vs_current": 0.8707844161149377,
+      "final_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_depth_error_m": 0.0
+      },
+      "sampled_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_depth_error_m": 0.0
+      },
+      "duration_s": 32,
+      "shape_yx": [
+        16,
+        256
+      ],
+      "end_to_end_speedup_vs_original": 0.8801657086126025,
+      "end_to_end_speedup_vs_current": 0.8750858277264315
+    },
+    "thacker": {
+      "current": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 339,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 9216.000000000002,
+            "residual": 0.0
+          },
+          "state_hash": "a45781f8323d762b1e30373683176280000d930c88eddd31b54102f8f4bc4080"
+        },
+        "times": [
+          0.3662570400001641,
+          0.3940695860001142,
+          0.4310980499994912,
+          0.4246343999993769
+        ],
+        "end_s": [
+          0.37535701699925994,
+          0.4003618650003773,
+          0.43841648400029953,
+          0.4309652229994754
+        ],
+        "median_s": 0.40935199299974556,
+        "end_to_end_median_s": 0.41566354399992633
+      },
+      "pressure": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 339,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 9216.000000000002,
+            "residual": 0.0
+          },
+          "state_hash": "a45781f8323d762b1e30373683176280000d930c88eddd31b54102f8f4bc4080"
+        },
+        "times": [
+          0.3853320350008289,
+          0.4381010180004523,
+          0.431348369999796,
+          0.4637484859995311
+        ],
+        "end_s": [
+          0.3917523629997959,
+          0.4464987410001413,
+          0.4386177120004504,
+          0.47169676999965304
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 340,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 9216.0,
+            "residual": 1.8189894035458565e-12
+          },
+          "state_hash": "854ad1e55d62db951c7c7c41c388998a74d9d696557ec8ffd51228a8e2dea394"
+        },
+        "median_s": 0.43472469400012415,
+        "end_to_end_median_s": 0.44255822650029586
+      },
+      "base": {
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 339,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 9216.000000000002,
+            "residual": 0.0
+          },
+          "state_hash": "a45781f8323d762b1e30373683176280000d930c88eddd31b54102f8f4bc4080"
+        },
+        "times": [
+          0.3404738909994194,
+          0.35860448499988706,
+          0.3946106290004536,
+          0.38304294099998515
+        ],
+        "end_s": [
+          0.3472765739998067,
+          0.3655701980005688,
+          0.4006255179992877,
+          0.3901262589997714
+        ],
+        "samples": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 340,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 0.0,
+            "infiltration": 0.0,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 9216.0,
+            "residual": 1.8189894035458565e-12
+          },
+          "state_hash": "854ad1e55d62db951c7c7c41c388998a74d9d696557ec8ffd51228a8e2dea394"
+        },
+        "median_s": 0.3708237129999361,
+        "end_to_end_median_s": 0.3778482285001701
+      },
+      "speedup_vs_original": 0.8530081638284625,
+      "speedup_vs_current": 0.9416350132611253,
+      "final_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_depth_error_m": 0.0
+      },
+      "sampled_difference_vs_original": {
+        "rmse_h_hu_hv": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_depth_error_m": 0.0
+      },
+      "duration_s": 32,
+      "shape_yx": [
+        16,
+        256
+      ],
+      "end_to_end_speedup_vs_original": 0.8537819565306792,
+      "end_to_end_speedup_vs_current": 0.9392290530603173
+    }
+  },
+  "before_workspace_reuse_times_s": {
+    "rain": {
+      "base": [
+        4.89194723699984,
+        4.886894885999936,
+        4.89861209799983,
+        3.8561627539993424
+      ],
+      "current": [
+        4.4681313139999475,
+        4.2687447210000755,
+        4.453494538999621,
+        4.243493099999796
+      ],
+      "pressure": [
+        2.036333418999675,
+        2.0368815550000363,
+        2.250014213999748,
+        1.751926555000864
+      ]
+    },
+    "strong": {
+      "base": [
+        2.277013750000151,
+        2.1877412329995423,
+        2.234413287999814,
+        2.538727590000235
+      ],
+      "current": [
+        2.15742017499997,
+        2.289077721000467,
+        2.425393924000673,
+        2.6036790010002733
+      ],
+      "pressure": [
+        0.6092313740000463,
+        0.7033185880000019,
+        0.6419898490003106,
+        0.7630186549995415
+      ]
+    },
+    "basin": {
+      "base": [
+        7.161450937000154,
+        7.027435511000476,
+        7.418600684000012,
+        8.073468907999995
+      ],
+      "current": [
+        6.884952499000065,
+        6.82336702900011,
+        8.708749783999338,
+        8.13681242400071
+      ],
+      "pressure": [
+        1.7092810930007545,
+        1.810586499999772,
+        1.983698774000004,
+        1.908264501999838
+      ]
+    },
+    "large": {
+      "base": [
+        27.5048871099998,
+        30.82935293399987,
+        33.36748199700014,
+        30.527806382000563
+      ],
+      "current": [
+        25.972060668000267,
+        29.861068737000096,
+        30.138164044000405,
+        28.26440658499996
+      ],
+      "pressure": [
+        6.331222257999798,
+        8.100007379999624,
+        9.014777316999243,
+        7.347880416000407
+      ]
+    },
+    "outlet": {
+      "base": [
+        0.4216525020001427,
+        0.4715850420006973,
+        0.4790528519997679,
+        0.4205957849999322
+      ],
+      "current": [
+        0.48555321599997114,
+        0.4497559960000217,
+        0.4203140439994968,
+        0.4702279430002818
+      ],
+      "pressure": [
+        0.5038682929998686,
+        0.45616747599979135,
+        0.48952122800073994,
+        0.5026071510001202
+      ]
+    },
+    "ritter": {
+      "base": [
+        0.7852971339998476,
+        0.8605755119997411,
+        0.9281173830004263,
+        0.8282435700002679
+      ],
+      "current": [
+        0.7891850190007972,
+        0.6842592359998889,
+        0.6970113139996101,
+        0.7236629070002891
+      ],
+      "pressure": [
+        0.9931277199993929,
+        0.8372284870001749,
+        0.842439457999717,
+        0.787300798000615
+      ]
+    },
+    "stoker": {
+      "base": [
+        0.5755817760000355,
+        0.6042136180003581,
+        0.5386685570001646,
+        0.5966048329992191
+      ],
+      "current": [
+        0.5747959840000476,
+        0.563633437000135,
+        0.5604395450000084,
+        0.4997293289998197
+      ],
+      "pressure": [
+        0.6885339869995732,
+        0.7111628050006402,
+        0.6297611059999326,
+        0.6180015889995047
+      ]
+    },
+    "thacker": {
+      "base": [
+        0.3303943310002069,
+        0.33985842799938837,
+        0.37425478900058806,
+        0.33127065999997285
+      ],
+      "current": [
+        0.40760393399978057,
+        0.4422474789998887,
+        0.33666595300019253,
+        0.46905233999950724
+      ],
+      "pressure": [
+        0.3700806400001966,
+        0.4387806049999199,
+        0.3707405249997464,
+        0.4057943609996073
+      ]
+    }
+  },
+  "before_workspace_reuse_note": "Eight-case control before workspace reuse. All recorded diagnostics and hashes matched the final version for those cases, including sampled replays.",
+  "before_curvature_guard": {
+    "revision": "f94c09ef0116e5120254375da93996b25d33cf3d",
+    "note": "Independent controls before the extra curvature check. Original eight cases with matching final and sampled field hashes on the guarded version.",
+    "times_s": {
+      "strong": {
+        "base": {
+          "times": [
+            2.717196316999434,
+            2.574688497000352,
+            2.672650880999754,
+            2.7880315980000887
+          ],
+          "end_s": [
+            2.7222562340002696,
+            2.577997795000556,
+            2.676613333000205,
+            2.7921081990007224
+          ]
+        },
+        "current": {
+          "times": [
+            2.7488456840001163,
+            2.7965256349998526,
+            2.784513980999691,
+            2.808951793000233
+          ],
+          "end_s": [
+            2.752166008000131,
+            2.7998944500004654,
+            2.78772225099965,
+            2.812669693999851
+          ]
+        },
+        "pressure": {
+          "times": [
+            0.8253409750004721,
+            0.8769007079999938,
+            0.7948007210006836,
+            0.8904660220005098
+          ],
+          "end_s": [
+            0.8448521320005966,
+            0.8808692390002761,
+            0.8002899390003222,
+            0.8943107109998891
+          ]
+        }
+      },
+      "rain": {
+        "base": {
+          "times": [
+            5.3068203940001695,
+            4.410392202999901,
+            4.3217047289999755,
+            4.454299754000203
+          ],
+          "end_s": [
+            5.313454653000008,
+            4.415403672999673,
+            4.326123169999846,
+            4.458902049000244
+          ]
+        },
+        "current": {
+          "times": [
+            4.819238365000274,
+            4.908116174000497,
+            4.236103469000227,
+            4.336052985000606
+          ],
+          "end_s": [
+            4.824409224000192,
+            4.91284311399977,
+            4.240333447000012,
+            4.339435349999803
+          ]
+        },
+        "pressure": {
+          "times": [
+            2.686883084999863,
+            2.1910189959999116,
+            2.046164176000275,
+            2.17572087499957
+          ],
+          "end_s": [
+            2.694091913000193,
+            2.195134393999979,
+            2.0519827309999528,
+            2.1797397410000485
+          ]
+        }
+      },
+      "basin": {
+        "base": {
+          "times": [
+            7.81436485300037,
+            8.092581136999797,
+            8.056427425000038,
+            9.14710524200018
+          ],
+          "end_s": [
+            7.821363938000104,
+            8.10015254999962,
+            8.063537787000314,
+            9.153175670000564
+          ]
+        },
+        "current": {
+          "times": [
+            7.918290849999721,
+            8.71289881499979,
+            8.186527469999419,
+            8.458223646999613
+          ],
+          "end_s": [
+            7.926900256000408,
+            8.719708661999903,
+            8.192661136000424,
+            8.464945079000245
+          ]
+        },
+        "pressure": {
+          "times": [
+            1.8623729599994476,
+            2.287525397000536,
+            1.917668422999668,
+            2.0510268520001773
+          ],
+          "end_s": [
+            1.8701857839996592,
+            2.2962408289995437,
+            1.9252355620001254,
+            2.0579722610000317
+          ]
+        }
+      },
+      "outlet": {
+        "base": {
+          "times": [
+            0.5156836109999858,
+            0.48194134600089455,
+            0.5077333030003501,
+            0.6361797839999781
+          ],
+          "end_s": [
+            0.5292413460001626,
+            0.4922907350000969,
+            0.5165911499998401,
+            0.6458430709999448
+          ]
+        },
+        "current": {
+          "times": [
+            0.48560377299963875,
+            0.6385554000007687,
+            0.5088623009996809,
+            0.49726047800049855
+          ],
+          "end_s": [
+            0.4939925070002573,
+            0.6484585610005524,
+            0.5166493679998894,
+            0.5060733279997294
+          ]
+        },
+        "pressure": {
+          "times": [
+            0.5362108059998718,
+            0.5115727009997499,
+            0.6319639490002373,
+            0.5137058309992426
+          ],
+          "end_s": [
+            0.5527364729996407,
+            0.5240165330005766,
+            0.6423741779999546,
+            0.5224154159996033
+          ]
+        }
+      },
+      "ritter": {
+        "base": {
+          "times": [
+            1.0055595929998162,
+            1.117938557999878,
+            0.9886655170002996,
+            0.9547800219997953
+          ],
+          "end_s": [
+            1.0167727190000733,
+            1.1306516770000599,
+            0.9979695029996947,
+            0.963880596999843
+          ]
+        },
+        "current": {
+          "times": [
+            0.9583287839996046,
+            1.2250158479992024,
+            0.8903954440002053,
+            1.0302142020000247
+          ],
+          "end_s": [
+            0.9646561550007391,
+            1.2337906529992324,
+            0.899754140999903,
+            1.0379887890003374
+          ]
+        },
+        "pressure": {
+          "times": [
+            1.162094586999956,
+            1.1150426670001252,
+            1.022823887999948,
+            1.0849062079996656
+          ],
+          "end_s": [
+            1.1744925699995292,
+            1.1267999749998125,
+            1.034274932999324,
+            1.0948674810006196
+          ]
+        }
+      },
+      "stoker": {
+        "base": {
+          "times": [
+            0.798950070000501,
+            0.8378755730000194,
+            0.8337940589999562,
+            0.833182685999418
+          ],
+          "end_s": [
+            0.8094435819994032,
+            0.8454662399999506,
+            0.8417943990007188,
+            0.8494244630001049
+          ]
+        },
+        "current": {
+          "times": [
+            0.7790203009999459,
+            0.7463821639994421,
+            0.7986633079999592,
+            0.7944279849998566
+          ],
+          "end_s": [
+            0.7865298659999098,
+            0.7530942429993956,
+            0.8060159530004967,
+            0.8019908389996999
+          ]
+        },
+        "pressure": {
+          "times": [
+            1.0276623789995938,
+            0.9013023659999817,
+            0.8704396059993087,
+            0.8949578699994163
+          ],
+          "end_s": [
+            1.0406612090000635,
+            0.908721728999808,
+            0.8791851260002659,
+            0.9066728839998177
+          ]
+        }
+      },
+      "thacker": {
+        "base": {
+          "times": [
+            0.5468081219996748,
+            0.52739008700064,
+            0.5247011680003197,
+            0.5404945119998956
+          ],
+          "end_s": [
+            0.5570178649995796,
+            0.536657486999502,
+            0.5332928109992281,
+            0.5532312940003976
+          ]
+        },
+        "current": {
+          "times": [
+            0.5265695349999078,
+            0.5212613300000157,
+            0.5367181360006725,
+            0.5158421590003854
+          ],
+          "end_s": [
+            0.5347556910001003,
+            0.5300668889994995,
+            0.5447850350001318,
+            0.5244851979996383
+          ]
+        },
+        "pressure": {
+          "times": [
+            0.6164162900004158,
+            0.606839977999698,
+            0.5878649610003777,
+            0.6133058570003413
+          ],
+          "end_s": [
+            0.6266476950004289,
+            0.6154534939996665,
+            0.5981626430002507,
+            0.6221538580002743
+          ]
+        }
+      },
+      "large": {
+        "base": {
+          "times": [
+            34.42266482100058,
+            32.64210974699927,
+            30.857246004000444,
+            35.145972098999664
+          ],
+          "end_s": [
+            34.4590091809996,
+            32.68094102899977,
+            30.878366148999703,
+            35.17365224900004
+          ]
+        },
+        "current": {
+          "times": [
+            30.008643942000162,
+            30.667990308999833,
+            33.55860188999941,
+            35.07195177199992
+          ],
+          "end_s": [
+            30.023532451999927,
+            30.68935728499946,
+            33.575975693000146,
+            35.102561818999675
+          ]
+        },
+        "pressure": {
+          "times": [
+            8.550328146000538,
+            7.251798315999622,
+            7.168026710999584,
+            7.68011684799967
+          ],
+          "end_s": [
+            8.572819508000066,
+            7.28943401000015,
+            7.208721205000074,
+            7.706156471999748
+          ]
+        }
+      }
+    }
+  },
+  "tile_revisions": {
+    "base": "cc184a676a05cd1ed27eaaa7dd1e086e8076a715",
+    "current": "f94c09ef0116e5120254375da93996b25d33cf3d",
+    "note": "The additional pressure guard only runs under implicit_gravity=True. The explicit tile solver is unchanged."
+  },
+  "weak_dam_checks": {
+    "before": "f94c09ef0116e5120254375da93996b25d33cf3d",
+    "guarded": "7b7c82ff3e4c08b7f6a081f9dd0bcfdbb9f8a8f3",
+    "default": "Factory defaults on the guarded revision",
+    "controls": "20 s on a 256 m strip, 5 rows at each spacing. Zero initial momentum, flat bed, no drag, closed, right depth 1 m. Compare to analytical Stoker depth cell averages at 20 s. Untimed Warp CPU conditional replay. state_hash covers final depth and both momentum components.",
+    "records": [
+      {
+        "jump_m": 0.02,
+        "dx_m": 2.0,
+        "before": {
+          "steps": 17,
+          "pressure_steps": 17,
+          "depth_rmse_m": 0.001217944281529779,
+          "max_depth_error_m": 0.005627278852999851,
+          "state_hash": "22e1dcea9ddcc2195744e893f8909cfa5f92b11f3fc8ae2709974ccac92fdc4c"
+        },
+        "default": {
+          "steps": 168,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0005086065422344057,
+          "max_depth_error_m": 0.002837185776137119,
+          "state_hash": "04db92827f6334ee51291c023b8fba3261a7f5acda23477a0d60ac45e4a30ae2"
+        },
+        "guarded": {
+          "steps": 168,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0005086065422344057,
+          "max_depth_error_m": 0.002837185776137119,
+          "state_hash": "04db92827f6334ee51291c023b8fba3261a7f5acda23477a0d60ac45e4a30ae2"
+        }
+      },
+      {
+        "jump_m": 0.02,
+        "dx_m": 1.0,
+        "before": {
+          "steps": 34,
+          "pressure_steps": 34,
+          "depth_rmse_m": 0.0010403953552150591,
+          "max_depth_error_m": 0.00616831157243003,
+          "state_hash": "3f7ee84e4c941627456405c407c6348d3b07aa53c2c12f6bc9bb014a4c9dfd08"
+        },
+        "default": {
+          "steps": 335,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.000493289845572743,
+          "max_depth_error_m": 0.0036154815042379607,
+          "state_hash": "5202c6def8d8c03878ef4e583cc09660b948d1ceab51a3888d70e8b8e54cb5c7"
+        },
+        "guarded": {
+          "steps": 335,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.000493289845572743,
+          "max_depth_error_m": 0.0036154815042379607,
+          "state_hash": "5202c6def8d8c03878ef4e583cc09660b948d1ceab51a3888d70e8b8e54cb5c7"
+        }
+      },
+      {
+        "jump_m": 0.02,
+        "dx_m": 0.5,
+        "before": {
+          "steps": 67,
+          "pressure_steps": 67,
+          "depth_rmse_m": 0.0008270341345903133,
+          "max_depth_error_m": 0.006232577876955858,
+          "state_hash": "d1e4e3c4d6ad6c6284ea52f3158ea5a60dcbde44917d1805718a07f5703bdea2"
+        },
+        "default": {
+          "steps": 670,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0003603417810543445,
+          "max_depth_error_m": 0.0033507962677532532,
+          "state_hash": "af5e9973b2c2d41c04412811aeb19efa3b5ff1d9270eccbbad92a779d809f01f"
+        },
+        "guarded": {
+          "steps": 670,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0003603417810543445,
+          "max_depth_error_m": 0.0033507962677532532,
+          "state_hash": "af5e9973b2c2d41c04412811aeb19efa3b5ff1d9270eccbbad92a779d809f01f"
+        }
+      },
+      {
+        "jump_m": 0.049,
+        "dx_m": 2.0,
+        "before": {
+          "steps": 17,
+          "pressure_steps": 17,
+          "depth_rmse_m": 0.0030808055465534724,
+          "max_depth_error_m": 0.01339429541260384,
+          "state_hash": "d935188915c0f1baf0ddf953b1cd7f909e5a0823b8d665ddf3235b4b36721e8c"
+        },
+        "default": {
+          "steps": 171,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0014322551412727302,
+          "max_depth_error_m": 0.008690728098331046,
+          "state_hash": "7ffd07fe33390dab20abd2508acf9fa182a7a8477cb974748b9ea25d83ba2e4e"
+        },
+        "guarded": {
+          "steps": 171,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0014322551412727302,
+          "max_depth_error_m": 0.008690728098331046,
+          "state_hash": "7ffd07fe33390dab20abd2508acf9fa182a7a8477cb974748b9ea25d83ba2e4e"
+        }
+      },
+      {
+        "jump_m": 0.049,
+        "dx_m": 1.0,
+        "before": {
+          "steps": 34,
+          "pressure_steps": 34,
+          "depth_rmse_m": 0.0024447543094667096,
+          "max_depth_error_m": 0.013509410616981299,
+          "state_hash": "de8e6ad8cc7d713f6daa749c625d5e0d845a801dc29ccd39ac41e9ad9d21d635"
+        },
+        "default": {
+          "steps": 342,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.001028697026719772,
+          "max_depth_error_m": 0.008699249424968247,
+          "state_hash": "33e1a6a18f1511d1d523c762fe413cf881a4b5ce6fffbbbd8a7545dbe2e15619"
+        },
+        "guarded": {
+          "steps": 342,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.001028697026719772,
+          "max_depth_error_m": 0.008699249424968247,
+          "state_hash": "33e1a6a18f1511d1d523c762fe413cf881a4b5ce6fffbbbd8a7545dbe2e15619"
+        }
+      },
+      {
+        "jump_m": 0.049,
+        "dx_m": 0.5,
+        "before": {
+          "steps": 68,
+          "pressure_steps": 68,
+          "depth_rmse_m": 0.0019187006167899932,
+          "max_depth_error_m": 0.014806571278441982,
+          "state_hash": "24f12c6c418510c8fc26d50e7fdc7e81860424d8ee7995ab71b9196f74f5de9b"
+        },
+        "default": {
+          "steps": 684,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0006876269042503018,
+          "max_depth_error_m": 0.007850195439576213,
+          "state_hash": "8357de85e4612a2327f903bdb1fadd8b36a1c87262fde1834caf3289882a9d17"
+        },
+        "guarded": {
+          "steps": 684,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0006876269042503018,
+          "max_depth_error_m": 0.007850195439576213,
+          "state_hash": "8357de85e4612a2327f903bdb1fadd8b36a1c87262fde1834caf3289882a9d17"
+        }
+      },
+      {
+        "jump_m": 0.055,
+        "dx_m": 2.0,
+        "before": {
+          "steps": 19,
+          "pressure_steps": 18,
+          "depth_rmse_m": 0.003468407532355751,
+          "max_depth_error_m": 0.016006877087251015,
+          "state_hash": "d18d45af02fc4ec15604adbab8b071cac1e9e0ab8fb92bd3ce4aeec99f48c339"
+        },
+        "default": {
+          "steps": 172,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0016769837221230926,
+          "max_depth_error_m": 0.01022873495493748,
+          "state_hash": "819563c01f9b49f70855641f759287ef7f6ecea65779ec03977057314573f14c"
+        },
+        "guarded": {
+          "steps": 172,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0016769837221230926,
+          "max_depth_error_m": 0.01022873495493748,
+          "state_hash": "819563c01f9b49f70855641f759287ef7f6ecea65779ec03977057314573f14c"
+        }
+      },
+      {
+        "jump_m": 0.055,
+        "dx_m": 1.0,
+        "before": {
+          "steps": 36,
+          "pressure_steps": 35,
+          "depth_rmse_m": 0.002762955385423405,
+          "max_depth_error_m": 0.015536672822894504,
+          "state_hash": "85e2ecea826f9da1f2e4d1df884db65f80496abce96f4b931988d1e0e9da9039"
+        },
+        "default": {
+          "steps": 344,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0012222703900984194,
+          "max_depth_error_m": 0.010636505557859444,
+          "state_hash": "842597fd7a656e246bd6a357794cc583e0978f92d24b30f42b05a9e5693a5b47"
+        },
+        "guarded": {
+          "steps": 344,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0012222703900984194,
+          "max_depth_error_m": 0.010636505557859444,
+          "state_hash": "842597fd7a656e246bd6a357794cc583e0978f92d24b30f42b05a9e5693a5b47"
+        }
+      },
+      {
+        "jump_m": 0.055,
+        "dx_m": 0.5,
+        "before": {
+          "steps": 70,
+          "pressure_steps": 69,
+          "depth_rmse_m": 0.0021659970024546843,
+          "max_depth_error_m": 0.015967244137434333,
+          "state_hash": "c2eb8952e879e1d9bc13dc447c464060ba79783ce3506ab0082dac5c20ef370b"
+        },
+        "default": {
+          "steps": 687,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0008253597452276324,
+          "max_depth_error_m": 0.010449122255043797,
+          "state_hash": "f43aee498fa0e1d9b3aa0b0827a2d3e2ec3c8357cd2b1736621beeea639cb30e"
+        },
+        "guarded": {
+          "steps": 687,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0008253597452276324,
+          "max_depth_error_m": 0.010449122255043797,
+          "state_hash": "f43aee498fa0e1d9b3aa0b0827a2d3e2ec3c8357cd2b1736621beeea639cb30e"
+        }
+      },
+      {
+        "jump_m": 0.08,
+        "dx_m": 2.0,
+        "before": {
+          "steps": 21,
+          "pressure_steps": 18,
+          "depth_rmse_m": 0.004769236818387104,
+          "max_depth_error_m": 0.023323908015894013,
+          "state_hash": "a9fc3b8328ee18090facd291c296cbce4a11150c57b2ee396c46163f4589d6cb"
+        },
+        "default": {
+          "steps": 175,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0020487377176928953,
+          "max_depth_error_m": 0.010731259493982792,
+          "state_hash": "7400be89e8566440561541b194ecb51a8a5a0dca7f1f4cfba80a5009a402d824"
+        },
+        "guarded": {
+          "steps": 175,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0020487377176928953,
+          "max_depth_error_m": 0.010731259493982792,
+          "state_hash": "7400be89e8566440561541b194ecb51a8a5a0dca7f1f4cfba80a5009a402d824"
+        }
+      },
+      {
+        "jump_m": 0.08,
+        "dx_m": 1.0,
+        "before": {
+          "steps": 38,
+          "pressure_steps": 35,
+          "depth_rmse_m": 0.0037816777090733927,
+          "max_depth_error_m": 0.023365916019858046,
+          "state_hash": "d51155b49a868631f20869f94a4c78ac9aab9b3404fb5cf9a6f2b1287b7b6be8"
+        },
+        "default": {
+          "steps": 350,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.00137521861889649,
+          "max_depth_error_m": 0.010512028772647453,
+          "state_hash": "79fb481a2d17af5c60886ec97124a4cc744172717557e136d0a33fda21def54f"
+        },
+        "guarded": {
+          "steps": 350,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.00137521861889649,
+          "max_depth_error_m": 0.010512028772647453,
+          "state_hash": "79fb481a2d17af5c60886ec97124a4cc744172717557e136d0a33fda21def54f"
+        }
+      },
+      {
+        "jump_m": 0.08,
+        "dx_m": 0.5,
+        "before": {
+          "steps": 73,
+          "pressure_steps": 70,
+          "depth_rmse_m": 0.003118590119037698,
+          "max_depth_error_m": 0.02643909213511475,
+          "state_hash": "2b7dcbdb2c174062af640ff9a352a6a6d9e16c3c030a4365de970dffa3490968"
+        },
+        "default": {
+          "steps": 699,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0011998496393318975,
+          "max_depth_error_m": 0.016302605749545673,
+          "state_hash": "0a74a6ef7be4130a5a9a40d80f4a85851a69df03538c850d01b563b99cab8be5"
+        },
+        "guarded": {
+          "steps": 699,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0011998496393318975,
+          "max_depth_error_m": 0.016302605749545673,
+          "state_hash": "0a74a6ef7be4130a5a9a40d80f4a85851a69df03538c850d01b563b99cab8be5"
+        }
+      },
+      {
+        "jump_m": 0.12,
+        "dx_m": 2.0,
+        "before": {
+          "steps": 23,
+          "pressure_steps": 18,
+          "depth_rmse_m": 0.006929463006663877,
+          "max_depth_error_m": 0.03101272914287523,
+          "state_hash": "66ad3bf19d90261959f3b25bb2ba4446ac3dea705f04aec023b8cdba0eef69cc"
+        },
+        "default": {
+          "steps": 180,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0027185638025035734,
+          "max_depth_error_m": 0.016426968804050812,
+          "state_hash": "ff822564c10a80a2df628372b1ea786d7a4f6e9f34089c6ad4e010825fe4a598"
+        },
+        "guarded": {
+          "steps": 180,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0027185638025035734,
+          "max_depth_error_m": 0.016426968804050812,
+          "state_hash": "ff822564c10a80a2df628372b1ea786d7a4f6e9f34089c6ad4e010825fe4a598"
+        }
+      },
+      {
+        "jump_m": 0.12,
+        "dx_m": 1.0,
+        "before": {
+          "steps": 41,
+          "pressure_steps": 36,
+          "depth_rmse_m": 0.005500166483794036,
+          "max_depth_error_m": 0.03592120703471302,
+          "state_hash": "0f4ba9495aaccf270560a19b2ab301e624e110824ffd18962a4e96e2e1f693f5"
+        },
+        "default": {
+          "steps": 359,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0018048761733640082,
+          "max_depth_error_m": 0.012843816122893648,
+          "state_hash": "a82fa30261a8ad78e9880985a40f5f166c8bbc0bab81d6eac4600fa206e61519"
+        },
+        "guarded": {
+          "steps": 359,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0018048761733640082,
+          "max_depth_error_m": 0.012843816122893648,
+          "state_hash": "a82fa30261a8ad78e9880985a40f5f166c8bbc0bab81d6eac4600fa206e61519"
+        }
+      },
+      {
+        "jump_m": 0.12,
+        "dx_m": 0.5,
+        "before": {
+          "steps": 76,
+          "pressure_steps": 71,
+          "depth_rmse_m": 0.004459977096389665,
+          "max_depth_error_m": 0.03534602462933423,
+          "state_hash": "b6d802e5f30861e35e50566c3903025afb025a4e6d8ae5ce02f694e44ba03b11"
+        },
+        "default": {
+          "steps": 718,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0013794714482453514,
+          "max_depth_error_m": 0.020617650140541066,
+          "state_hash": "f9bc5f12d35dccace99e54a0de68412d505c462eeba4495a3bc8446144a3f46a"
+        },
+        "guarded": {
+          "steps": 718,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0013794714482453514,
+          "max_depth_error_m": 0.020617650140541066,
+          "state_hash": "f9bc5f12d35dccace99e54a0de68412d505c462eeba4495a3bc8446144a3f46a"
+        }
+      },
+      {
+        "jump_m": 0.25,
+        "dx_m": 2.0,
+        "before": {
+          "steps": 36,
+          "pressure_steps": 19,
+          "depth_rmse_m": 0.01346634691474971,
+          "max_depth_error_m": 0.07545391426186576,
+          "state_hash": "b38aea577117b1f7b70bf560a49051814420a94813a4d199c87960ea075a6e99"
+        },
+        "default": {
+          "steps": 195,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.004955181691853906,
+          "max_depth_error_m": 0.029341113358341664,
+          "state_hash": "5826df28614cd96ac6cd3ccca15b80cc441bda39fc487ece8794e16f0fcf630f"
+        },
+        "guarded": {
+          "steps": 195,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.004955181691853906,
+          "max_depth_error_m": 0.029341113358341664,
+          "state_hash": "5826df28614cd96ac6cd3ccca15b80cc441bda39fc487ece8794e16f0fcf630f"
+        }
+      },
+      {
+        "jump_m": 0.25,
+        "dx_m": 1.0,
+        "before": {
+          "steps": 55,
+          "pressure_steps": 38,
+          "depth_rmse_m": 0.0109054275759121,
+          "max_depth_error_m": 0.07749922372043327,
+          "state_hash": "d1675f519ca16945012e29a1e249c70eab526446f838a0e6810f8a673ab77bfa"
+        },
+        "default": {
+          "steps": 389,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.002839959391430328,
+          "max_depth_error_m": 0.023838563386732403,
+          "state_hash": "bee8469e98caa72558110d68ebc23d43a567b7fee3dd89a892322a9d17d89d1c"
+        },
+        "guarded": {
+          "steps": 389,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.002839959391430328,
+          "max_depth_error_m": 0.023838563386732403,
+          "state_hash": "bee8469e98caa72558110d68ebc23d43a567b7fee3dd89a892322a9d17d89d1c"
+        }
+      },
+      {
+        "jump_m": 0.25,
+        "dx_m": 0.5,
+        "before": {
+          "steps": 91,
+          "pressure_steps": 74,
+          "depth_rmse_m": 0.00916201323112752,
+          "max_depth_error_m": 0.07222712308980994,
+          "state_hash": "c3085b202aa8030aaed6d62454d56ab81b7aeccd147a5aba019842cf8657d1b3"
+        },
+        "default": {
+          "steps": 777,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0017816146308855208,
+          "max_depth_error_m": 0.027809232954271845,
+          "state_hash": "49a68a36847d16a7eb43b3daf6a00946c3aaab7e15e1d105ef39dc5d35ba7dd9"
+        },
+        "guarded": {
+          "steps": 777,
+          "pressure_steps": 0,
+          "depth_rmse_m": 0.0017816146308855208,
+          "max_depth_error_m": 0.027809232954271845,
+          "state_hash": "49a68a36847d16a7eb43b3daf6a00946c3aaab7e15e1d105ef39dc5d35ba7dd9"
+        }
+      }
+    ]
+  },
+  "tile_controls": {
+    "localized": {
+      "check": {
+        "steps": 59,
+        "dt_min_s": 0.04575376861460967,
+        "dt_max_s": 0.7494214886730267,
+        "dt_rms_s": 0.692979405895969,
+        "rejected_cfl_trials": 1,
+        "cuda_graph": false,
+        "checkpoint": "264f446ce08b51e4bcb3a2dddd079b0432020090f2b7ef9711084ce6a5d0e0b3",
+        "residual_m3": -8.731149137020111e-11
+      },
+      "original_default_s": [
+        2.686183962000541,
+        2.795689050999499,
+        2.1915561760006312,
+        2.298374601999967
+      ],
+      "current_tiles_s": [
+        0.2593826550000813,
+        0.2209467760003463,
+        0.19724579299963807,
+        0.2021155929996894
+      ],
+      "speedup": 11.782089188840352
+    },
+    "broad_patch": {
+      "check": {
+        "steps": 59,
+        "dt_min_s": 0.04575376861460967,
+        "dt_max_s": 0.7494214886730267,
+        "dt_rms_s": 0.692979405895969,
+        "rejected_cfl_trials": 1,
+        "cuda_graph": false,
+        "checkpoint": "2c9fee6d9ddc061e512b31554fea9a59a10fede9905e939688d4cd8d80ac3c62",
+        "residual_m3": -5.820766091346741e-11
+      },
+      "original_default_s": [
+        2.4998748670004716,
+        2.7019850529995892,
+        2.647574944000553,
+        2.727775190000102
+      ],
+      "current_tiles_s": [
+        0.6122925910003687,
+        0.5858625889995892,
+        0.6636474639999506,
+        0.6713986450004086
+      ],
+      "speedup": 4.192642104176911
+    },
+    "channel": {
+      "check": {
+        "steps": 17,
+        "dt_min_s": 0.4275304087626406,
+        "dt_max_s": 0.7514981027506848,
+        "dt_rms_s": 0.7094202730888884,
+        "rejected_cfl_trials": 1,
+        "cuda_graph": false,
+        "checkpoint": "8e754750d86c7ccaa393ce087eb4dca8d133b05960e752342884e67287b8256c",
+        "residual_m3": -5.820766091346741e-11
+      },
+      "original_default_s": [
+        1.6092135239996423,
+        1.3655241759997807,
+        1.5025210929998138,
+        1.4931710569999268
+      ],
+      "current_tiles_s": [
+        0.12175233899961313,
+        0.1674633239999821,
+        0.10566941399974894,
+        0.1465766649998841
+      ],
+      "speedup": 11.164250250060011
+    },
+    "rain": {
+      "check": {
+        "steps": 14,
+        "dt_min_s": 0.55519277506143,
+        "dt_max_s": 0.7504789254583275,
+        "dt_rms_s": 0.715746580881241,
+        "rejected_cfl_trials": 1,
+        "cuda_graph": false,
+        "checkpoint": "c356fef97b8204fcbbd4e3ec9f918a55361a0246b6a39f827db39aa8342e0ab1",
+        "residual_m3": -1.4551915228366852e-11
+      },
+      "original_default_s": [
+        0.2462959470003625,
+        0.22671237200029282,
+        0.21127105400046275,
+        0.18348061599954235
+      ],
+      "current_tiles_s": [
+        0.2835889739999402,
+        0.27366245499979414,
+        0.3915617869997732,
+        0.21634474599977693
+      ],
+      "speedup": 0.7859709337792732
+    },
+    "floodplain": {
+      "check": {
+        "steps": 20,
+        "dt_min_s": 0.19905377114195844,
+        "dt_max_s": 0.5340269686206744,
+        "dt_rms_s": 0.5049996236957739,
+        "rejected_cfl_trials": 1,
+        "cuda_graph": false,
+        "checkpoint": "f51693a5f8c26c55c41e09d0fd18eb486735c6729dbf67290ca221f971076df3",
+        "residual_m3": 1.3969838619232178e-09
+      },
+      "original_default_s": [
+        1.4365033249996486,
+        1.2973999050000202,
+        1.4280370639999092,
+        1.1935155789997225
+      ],
+      "current_tiles_s": [
+        1.2406693849998192,
+        1.4492135289992802,
+        1.4738837860004423,
+        1.3414736649992847
+      ],
+      "speedup": 0.9766185815669497
+    }
+  },
+  "rain_repeat": {
+    "order": [
+      [
+        "base",
+        "current",
+        "pressure",
+        "onlymg"
+      ],
+      [
+        "current",
+        "onlymg",
+        "base",
+        "pressure"
+      ],
+      [
+        "onlymg",
+        "pressure",
+        "current",
+        "base"
+      ],
+      [
+        "pressure",
+        "base",
+        "onlymg",
+        "current"
+      ],
+      [
+        "pressure",
+        "base",
+        "onlymg",
+        "current"
+      ],
+      [
+        "onlymg",
+        "pressure",
+        "current",
+        "base"
+      ],
+      [
+        "current",
+        "onlymg",
+        "base",
+        "pressure"
+      ],
+      [
+        "base",
+        "current",
+        "pressure",
+        "onlymg"
+      ]
+    ],
+    "data": {
+      "base": {
+        "loop_s": [
+          4.939393628999824,
+          5.027900957000384,
+          5.144821744000183,
+          5.066753213000084,
+          4.9749851590004255,
+          5.121834902000046,
+          5.093480110999735,
+          5.353522288000022
+        ],
+        "end_to_end_s": [
+          4.94651167200027,
+          5.0363218550000965,
+          5.149858234000021,
+          5.071072945999731,
+          4.982616235999558,
+          5.127371080000557,
+          5.098666701000184,
+          5.358059039000182
+        ],
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 590,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 1919.999999999999,
+            "infiltration": 272.36131703607805,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 59407.378839150035,
+            "residual": 3.637978807091713e-11
+          },
+          "hash": "55cb88480e54ebe74cdf7a05de1b8615d577e5c7338d215912663c1b0f6dc90c"
+        },
+        "median_s": 5.080116661999909,
+        "end_to_end_median_s": 5.084869823499957
+      },
+      "current": {
+        "loop_s": [
+          5.086037330999716,
+          5.0946213069992154,
+          5.043496981999851,
+          4.860237279000103,
+          5.124174382999627,
+          4.9012683089995335,
+          5.1843000759999995,
+          5.428857405000599
+        ],
+        "end_to_end_s": [
+          5.092013709000639,
+          5.100443391999761,
+          5.047633473000133,
+          4.8664029619994835,
+          5.129077330000655,
+          4.906141278000177,
+          5.190020946999539,
+          5.435523799999828
+        ],
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "unsplit_hancock_strang_drag",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 590,
+          "rejected": 1,
+          "pressure_steps": 0,
+          "iterations": 0,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.0,
+          "water": {
+            "rain": 1919.999999999999,
+            "infiltration": 272.36131703607805,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 59407.378839150035,
+            "residual": 3.637978807091713e-11
+          },
+          "hash": "55cb88480e54ebe74cdf7a05de1b8615d577e5c7338d215912663c1b0f6dc90c"
+        },
+        "median_s": 5.090329318999466,
+        "end_to_end_median_s": 5.0962285505002
+      },
+      "onlymg": {
+        "loop_s": [
+          3.091976784000508,
+          2.954463300000498,
+          3.0206707260003895,
+          3.2010505620000913,
+          3.1335267670001485,
+          3.474032933999297,
+          3.0470855349994963,
+          2.941214303000379
+        ],
+        "end_to_end_s": [
+          3.1012134359998527,
+          2.962624851000328,
+          3.0282235149998087,
+          3.208760706999783,
+          3.1414617339996767,
+          3.482329657000264,
+          3.054231209000136,
+          2.948123797000335
+        ],
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 170,
+          "rejected": 2,
+          "pressure_steps": 170,
+          "iterations": 748,
+          "chebyshev_sweeps": 0,
+          "pressure_retries": 0,
+          "residual_fraction": 0.961061780647463,
+          "water": {
+            "rain": 1919.9999999999995,
+            "infiltration": 272.36391030566284,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 59407.37624588051,
+            "residual": -2.1827872842550278e-11
+          },
+          "hash": "85ce010a15b35753a26d194f4eddde2fba9c0087f3b76028c02c750e84f7a148"
+        },
+        "median_s": 3.069531159500002,
+        "end_to_end_median_s": 3.0777223224999943
+      },
+      "pressure": {
+        "loop_s": [
+          2.6784860560001107,
+          2.455536286000097,
+          2.5927529399996274,
+          2.7375147650000144,
+          2.654058282999358,
+          2.641346729000361,
+          2.5902611789997536,
+          2.553995149000002
+        ],
+        "end_to_end_s": [
+          2.6844566739991933,
+          2.462065548999817,
+          2.5986952439998277,
+          2.7432565520002754,
+          2.6592429960001027,
+          2.6487806190007177,
+          2.59621150699968,
+          2.5589392209994912
+        ],
+        "result": {
+          "method": "fv1_hancock",
+          "integration": "semi_implicit_gravity_v1",
+          "mode": "dense",
+          "cuda_graph": false,
+          "gravity": 9.81,
+          "steps": 170,
+          "rejected": 2,
+          "pressure_steps": 170,
+          "iterations": 0,
+          "chebyshev_sweeps": 2366,
+          "pressure_retries": 0,
+          "residual_fraction": 0.07045501202701662,
+          "water": {
+            "rain": 1920.0000000000014,
+            "infiltration": 272.36391030566296,
+            "boundary_inflow": 0.0,
+            "boundary_outflow": 0.0,
+            "storage": 59407.37624588041,
+            "residual": 7.275957614183426e-11
+          },
+          "hash": "267c29dfeb7c40181d3d97f7020f9d8d19e5186bde61536fdf6bab038a2961ea"
+        },
+        "median_s": 2.617049834499994,
+        "end_to_end_median_s": 2.6237379315002727
+      }
+    },
+    "note": "New processes and pinning, one warm-up each. Each of the four configurations occupies each position twice. onlymg is the intermediate full solver with the V-cycle and no Chebyshev acceleration. Same rainfall case as the primary table. No JIT time in any timed group.",
+    "max_abs_depth_change_m_vs_vcycle": 1.868926888248801e-12
+  }
+}

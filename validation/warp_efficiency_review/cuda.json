@@ -4,7 +4,7 @@
   "runtime_gpu": false,
   "compilation": "wp.compile_aot_module with use_ptx=True, then ptxas -arch=sm_XX --verbose for the selected forward entry points. Registers and spill counts are per thread.",
   "sm_80": {
-    "forward_entry_points": 63,
+    "forward_entry_points": 76,
     "max_spill_stores_bytes": 0,
     "max_spill_loads_bytes": 0,
     "registers_by_kernel": {
@@ -28,13 +28,16 @@
         28
       ],
       "_correct": [
-        29
+        32
       ],
       "_diagonal": [
         22
       ],
       "_direction": [
         34
+      ],
+      "_dot": [
+        30
       ],
       "_face_flux": [
         32,
@@ -56,7 +59,7 @@
         20
       ],
       "_product": [
-        32
+        39
       ],
       "_project_dot": [
         32,
@@ -109,9 +112,21 @@
         122,
         122
       ],
+      "assemble_faces": [
+        70
+      ],
+      "assemble_system": [
+        32
+      ],
       "begin_sources": [
         42,
         64
+      ],
+      "chebyshev": [
+        30
+      ],
+      "check_pressure": [
+        26
       ],
       "commit_tiles": [
         28
@@ -123,6 +138,9 @@
         62,
         62,
         62
+      ],
+      "correct_faces": [
+        46
       ],
       "donor_budget": [
         40,
@@ -136,18 +154,37 @@
         40,
         48
       ],
+      "faces": [
+        78,
+        78
+      ],
       "mark_trial": [
         26
       ],
       "mark_trial_blocks": [
         20
       ],
+      "midpoint": [
+        60
+      ],
       "predict": [
         88,
         88
       ],
+      "predict_advection": [
+        118
+      ],
       "predictor": [
         22
+      ],
+      "screen": [
+        38
+      ],
+      "select_chebyshev": [
+        14
+      ],
+      "select_step": [
+        26
       ],
       "slopes_predict": [
         140,
@@ -160,7 +197,7 @@
     }
   },
   "sm_89": {
-    "forward_entry_points": 63,
+    "forward_entry_points": 76,
     "max_spill_stores_bytes": 0,
     "max_spill_loads_bytes": 0,
     "registers_by_kernel": {
@@ -184,13 +221,16 @@
         28
       ],
       "_correct": [
-        31
+        40
       ],
       "_diagonal": [
         22
       ],
       "_direction": [
         34
+      ],
+      "_dot": [
+        36
       ],
       "_face_flux": [
         38,
@@ -212,7 +252,7 @@
         20
       ],
       "_product": [
-        38
+        39
       ],
       "_project_dot": [
         38,
@@ -265,9 +305,21 @@
         122,
         122
       ],
+      "assemble_faces": [
+        70
+      ],
+      "assemble_system": [
+        36
+      ],
       "begin_sources": [
         42,
         64
+      ],
+      "chebyshev": [
+        38
+      ],
+      "check_pressure": [
+        38
       ],
       "commit_tiles": [
         28
@@ -279,6 +331,9 @@
         62,
         62,
         62
+      ],
+      "correct_faces": [
+        40
       ],
       "donor_budget": [
         40,
@@ -292,18 +347,37 @@
         40,
         42
       ],
+      "faces": [
+        78,
+        78
+      ],
       "mark_trial": [
         30
       ],
       "mark_trial_blocks": [
         20
       ],
+      "midpoint": [
+        56
+      ],
       "predict": [
         88,
         88
       ],
+      "predict_advection": [
+        120
+      ],
       "predictor": [
         22
+      ],
+      "screen": [
+        38
+      ],
+      "select_chebyshev": [
+        14
+      ],
+      "select_step": [
+        26
       ],
       "slopes_predict": [
         140,

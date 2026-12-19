@@ -47,6 +47,7 @@ preserved. See [release status](docs/RELEASE_STATUS.md) and
 | Method | Interface | Status and scope |
 |---|---|---|
 | Adaptive MUSCL–Hancock | Local UI and Python factories (also `solver_method="hancock"`) | Development default, FP64 contact-HLL with midpoint prediction |
+| Semi-implicit gravity | Python factories with `implicit_gravity=True` | Experimental full shallow-water update for dense uniform square cells on dev |
 | FV1 | Local UI, Python factories, native class | Fast first-order option, exact sparse scheduling, supports culverts through Python |
 | FV2 and MUSCL–Euler | Local UI and Python factories | SSP-RK2 and spatial-reconstruction controls |
 | LI | Explicit `solver_method="li"`, native class | Reduced-complexity local-inertial alternative; ordinary LI physical profile retained |
@@ -87,9 +88,13 @@ executable is required. See [development guidance](docs/DEVELOPMENT.md).
 
 The opt-in research solver `solver_method='fv2'` uses MUSCL reconstruction and SSP-RK2 with contact-HLL. Its analytical tests, GPU costs and Orton Bradley storm comparisons are documented in the [FV2 investigation](validation/fv2_review/REPORT.md).
 
-For localized rainfall and narrow channels, try Hancock with `execution_mode="tiles"`.
-See the [Warp timing controls](validation/warp_efficiency_review/REPORT.md) for
-the effect of rain coverage and a separate closed-basin gravity-wave experiment.
+On dev, `create_overland_solver` and `create_model` accept `implicit_gravity=True`
+for slow flow in deep water. This keeps both momentum components and their
+advection. The original explicit Hancock step remains the default and takes
+over automatically at fast fronts. For localized rain and narrow channels
+try explicit Hancock with `execution_mode="tiles"` separately. See the
+[full solver comparison](validation/warp_efficiency_review/FULL_SWE.md)
+for the timing, accuracy and GPU validation limits.
 
 ## Native transport on dev
 
