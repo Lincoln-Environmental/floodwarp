@@ -278,6 +278,9 @@ class FV2Solver(FullSWESolver):
         return dict(solver_method=self.method_name, **self._configuration())
 
     def _launch(self, kernel, count, inputs):
+        if self._pressure is not None:
+            self._pressure.launch(kernel, *inputs, dim=count)
+            return
         wp.launch(kernel=kernel, dim=count, inputs=inputs, device=self.device)
 
     def _launch_grid(self, kernel, count, inputs, *, layout):
@@ -711,7 +714,7 @@ class HancockSolver(FV2Solver):
 
     def __init__(self, *, limiter=DEFAULT_HANCOCK_LIMITER, cfl_policy="legacy", structures=(),
                  compact_step=None, timestep_predictor="legacy", routed_contact_infiltration=False,
-                 implicit_gravity=False, local_switching=False, **options):
+                 implicit_gravity=False, local_switching=None, **options):
         """Use compact_step=False to replay the original face-by-face schedule.
 
         timestep_predictor="geometric" damps large changes in proposed step
@@ -719,7 +722,8 @@ class HancockSolver(FV2Solver):
 
         implicit_gravity=True selects the experimental full-SWE pressure
         projection with explicit advection on a uniform square-cell raster.
-        Add local_switching=True to subcycle small wet fronts explicitly.
+        This subcycles small wet fronts explicitly by default. Set
+        local_switching=False to switch only the entire raster.
         The default remains the explicit MUSCL-Hancock integrator.
         """
         if compact_step is None:
@@ -741,6 +745,8 @@ class HancockSolver(FV2Solver):
         super().__init__(limiter=limiter, **options)
         if not isinstance(implicit_gravity, bool):
             raise ValueError("implicit_gravity must be a boolean")
+        if local_switching is None:
+            local_switching = implicit_gravity
         if not isinstance(local_switching, bool):
             raise ValueError("local_switching must be a boolean")
         if local_switching and not implicit_gravity:

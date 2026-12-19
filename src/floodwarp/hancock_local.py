@@ -10,7 +10,7 @@ used by the native update and water ledgers. All substep state is scratch.
 import warp as wp
 
 from floodwarp import fv2_kernels as fv
-from floodwarp.fv1_plus_kernels import predict_cell
+from floodwarp.hancock_pressure import predict_uniform
 
 # The macro gravity Courant limit is two. Leave a buffer beyond the
 # distance travelled in one step and the two-cell reconstruction stencil.
@@ -22,15 +22,19 @@ _CAPACITY_DIVISOR = 4  # at most one quarter of active cells
 
 @wp.struct
 class _Band:
-    mask: wp.array(dtype=wp.int32)
+    mask: wp.array(dtype=wp.uint8)
     cells: wp.array(dtype=wp.int32)
     counts: wp.array(dtype=wp.int32)
     remaining: wp.array(dtype=wp.int32)
     ctrl: wp.array(dtype=wp.float64)
     state: wp.array(dtype=wp.vec3d)
+    initial: wp.array(dtype=wp.vec3d)
     balance: wp.array(dtype=wp.vec3d)
-    flux_sum: wp.array(dtype=wp.vec3d)
-    pressure_sum: wp.array(dtype=wp.vec2d)
+    water: wp.array(dtype=wp.float64)
+    hu: wp.array(dtype=wp.float64)
+    hv: wp.array(dtype=wp.float64)
+    left: wp.array(dtype=wp.float64)
+    right: wp.array(dtype=wp.float64)
     stride: int
 
 
@@ -44,6 +48,24 @@ class _Faces:
     series: wp.array(dtype=wp.float64)
 
 
+@wp.func
+def halo_max(
+    values: wp.array(dtype=wp.float64), i: int, stride: int, pos: int, length: int
+):
+    # The fixed interior stencil can be unrolled on both backends. Only
+    # the margins and grids narrower than the halo need clipped ranges.
+    peak = wp.float64(0.0)
+    if pos >= _HALO and pos + _HALO < length:
+        peak = values[i]
+        for j in range(wp.static(_HALO)):
+            step = (j + 1) * stride
+            peak = wp.max(peak, wp.max(values[i - step], values[i + step]))
+    else:
+        for offset in range(wp.max(-pos, -_HALO), wp.min(length - pos, _HALO + 1)):
+            peak = wp.max(peak, values[i + offset * stride])
+    return peak
+
+
 @wp.kernel(enable_backward=False)
 def mark_rows(
     exposed: wp.array(dtype=wp.float64),
@@ -55,10 +77,7 @@ def mark_rows(
     # A separable dilation bounds work even if the entire grid is rough.
     # The two pressure work vectors are free until the linear solve starts.
     i = wp.tid()
-    row = i - i % nx
-    peak = wp.float64(0.0)
-    for j in range(wp.max(row, i - _HALO), wp.min(row + nx, i + _HALO + 1)):
-        peak = wp.max(peak, exposed[j])
+    peak = halo_max(exposed, i, 1, i % nx, nx)
     rows[i] = wp.float64(int(peak * gain_sq > signals[0]))
 
 
@@ -66,7 +85,6 @@ def mark_rows(
 def pack(
     band: _Band,
     rows: wp.array(dtype=wp.float64),
-    q: wp.array(dtype=wp.vec3d),
     active: wp.array(dtype=wp.int32),
     tx: wp.array(dtype=wp.int32),
     ty: wp.array(dtype=wp.int32),
@@ -75,16 +93,12 @@ def pack(
     dry: wp.float64,
 ):
     i = wp.tid()
-    # Non-local neighbours provide frozen centre values for reconstruction.
-    band.state[i] = q[i]
+    q = band.state
     if active[i] == 0:
         return
-    selected = wp.int32(0)
-    for row in range(wp.max(0, i / nx - _HALO), wp.min(ny, i / nx + _HALO + 1)):
-        selected = wp.max(selected, int(rows[row * nx + i % nx]))
-    if selected == 0:
+    if halo_max(rows, i, nx, i / nx, ny) == wp.float64(0.0):
         return
-    band.mask[i] = 1
+    band.mask[i] = wp.uint8(1)
     w = i + i / nx
     # The first version only subcycles wet bands. A stage series would
     # require re-sampling at every substep and posting separate exchanges.
@@ -98,6 +112,7 @@ def pack(
     slot = wp.atomic_add(band.counts, 0, 1)
     if slot < band.cells.shape[0]:
         band.cells[slot] = i
+        band.initial[slot] = q[i]
 
 
 @wp.kernel(enable_backward=False)
@@ -141,44 +156,39 @@ def predict(
 ):
     for slot in range(wp.tid(), band.counts[0], band.stride):
         i = band.cells[slot]
-        q = band.state
-        sx = fv.slope(
-            i, 0, q, inverse, flags, bed, active, x.types, nx, ny, dry, 2, 1, 0, metrics
-        )
-        sy = fv.slope(
-            i, 1, q, inverse, flags, bed, active, y.types, nx, ny, dry, 2, 1, 0, metrics
-        )
-        predict_cell(
+        predict_uniform(
             i,
-            sx,
-            sy,
-            q,
+            band.state,
             mid,
             inverse,
             inverse_mid,
+            fallback,
+            flags,
+            bed,
+            active,
             x.slope,
             y.slope,
-            active,
-            fallback,
+            x.types,
+            y.types,
+            metrics,
             band.ctrl,
+            nx,
+            ny,
             dx,
-            dx,
-            g,
             dry,
+            g,
             cfl,
-            0,
-            0,
         )
 
 
 @wp.func
 def owned_face(
-    i: int, side: int, axis: int, mask: wp.array(dtype=wp.int32), nx: int, ny: int
+    i: int, side: int, axis: int, mask: wp.array(dtype=wp.uint8), nx: int, ny: int
 ):
     # Each band cell owns west/south plus east/north on its outer edge.
     if side == 1:
         j = fv.neighbor(i, axis, 1, nx, ny)
-        if j >= 0 and mask[j] != 0:
+        if j >= 0 and mask[j] != wp.uint8(0):
             return -1
     return wp.where(axis == 0, i + i / nx + side, i + side * nx)
 
@@ -190,8 +200,8 @@ def faces(
     inverse_mid: wp.array(dtype=wp.float64),
     bed: wp.array(dtype=wp.float64),
     active: wp.array(dtype=wp.int32),
-    f: _Faces,
-    axis: int,
+    x: _Faces,
+    y: _Faces,
     nx: int,
     ny: int,
     dx: wp.float64,
@@ -201,46 +211,78 @@ def faces(
     mode: int,
     metrics: wp.array(dtype=wp.vec3d),
 ):
-    for slot in range(wp.tid(), band.counts[0], band.stride):
+    # Map the two directions to separate groups of threads in one launch.
+    axis = wp.tid() / band.stride
+    f = wp.where(axis == 0, x, y)
+    for slot in range(wp.tid() % band.stride, band.counts[0], band.stride):
+        i = band.cells[slot]
         for side in range(2):
-            k = owned_face(band.cells[slot], side, axis, band.mask, nx, ny)
-            if k < 0:
+            other = fv.neighbor(i, axis, 2 * side - 1, nx, ny)
+            if side == 1 and other >= 0 and band.mask[other] != wp.uint8(0):
                 continue
-            # The exterior state and traces stay at the macro midpoint.
-            fv.solve_face(
-                k,
-                mid,
-                inverse_mid,
-                bed,
-                active,
-                f.slope,
-                f.types,
-                f.stages,
-                f.series,
-                band.ctrl,
-                f.flux,
-                f.pressure,
-                nx,
-                ny,
-                axis,
-                dx,
-                g,
-                dry,
-                cfl,
-                mode,
-                1,
-                1,
-                0,
-                metrics,
-            )
-            j = 4 * slot + 2 * axis + side
-            flux = f.flux[k]
-            pressure = f.pressure[k]
+            k = wp.where(axis == 0, i + i / nx + side, i + side * nx)
+            # Exterior traces stay at the macro midpoint. The fast interior
+            # path already knows both indices and the uniform spacing.
+            flux = wp.vec3d(wp.float64(0.0))
+            pressure = wp.vec2d(wp.float64(0.0))
+            if other >= 0 and active[other] != 0:
+                a = wp.where(side == 0, other, i)
+                b = wp.where(side == 0, i, other)
+                face, pressure = fv.interior_contact(
+                    mid[a],
+                    mid[b],
+                    inverse_mid[a],
+                    inverse_mid[b],
+                    bed[a],
+                    bed[b],
+                    f.slope[a],
+                    f.slope[b],
+                    axis,
+                    g,
+                    dry,
+                )
+                flux = wp.vec3d(face[0], face[axis + 1], face[2 - axis])
+                f.flux[k] = flux
+                f.pressure[k] = pressure
+                fv.face_signal(band.ctrl, face[3], axis, dx, cfl)
+            else:
+                fv.solve_face(
+                    k,
+                    mid,
+                    inverse_mid,
+                    bed,
+                    active,
+                    f.slope,
+                    f.types,
+                    f.stages,
+                    f.series,
+                    band.ctrl,
+                    f.flux,
+                    f.pressure,
+                    nx,
+                    ny,
+                    axis,
+                    dx,
+                    g,
+                    dry,
+                    cfl,
+                    mode,
+                    1,
+                    1,
+                    0,
+                    metrics,
+                )
+                flux = f.flux[k]
+                pressure = f.pressure[k]
+            j = slot + (2 * axis + side) * band.cells.shape[0]
             if band.remaining[0] != SUBSTEPS:
-                flux += band.flux_sum[j]
-                pressure += band.pressure_sum[j]
-            band.flux_sum[j] = flux
-            band.pressure_sum[j] = pressure
+                flux += wp.vec3d(band.water[j], band.hu[j], band.hv[j])
+                pressure += wp.vec2d(band.left[j], band.right[j])
+            band.water[j] = flux[0]
+            band.hu[j] = flux[1]
+            band.hv[j] = flux[2]
+            band.left[j] = pressure[0]
+            band.right[j] = pressure[1]
 
 
 @wp.kernel(enable_backward=False)
@@ -310,10 +352,15 @@ def next_substep(band: _Band, ctrl: wp.array(dtype=wp.float64)):
         band.remaining[0] = 0
 
 
+@wp.func
+def write_mean(band: _Band, f: _Faces, face: int, j: int, weight: wp.float64):
+    f.flux[face] = weight * wp.vec3d(band.water[j], band.hu[j], band.hv[j])
+    f.pressure[face] = weight * wp.vec2d(band.left[j], band.right[j])
+
+
 @wp.kernel(enable_backward=False)
 def average(
     band: _Band,
-    q: wp.array(dtype=wp.vec3d),
     mid: wp.array(dtype=wp.vec3d),
     x: _Faces,
     y: _Faces,
@@ -321,14 +368,18 @@ def average(
     ny: int,
     ctrl: wp.array(dtype=wp.float64),
 ):
-    if ctrl[2] > ctrl[17]:
-        return
     weight = wp.float64(1.0) / wp.float64(_DIVISOR)
     for slot in range(wp.tid(), band.counts[0], band.stride):
         i = band.cells[slot]
+        # Restore the source-split starting state, even on a failed substep.
+        # Only the common conservative update can commit these transfers.
+        start = band.initial[slot]
+        band.state[i] = start
+        if ctrl[2] > ctrl[17]:
+            continue
         # Preserve the mean h_mid * slope_eta in the common Euler kernel.
-        mid[i] = q[i]
-        force = (weight / q[i][0]) * band.balance[slot]
+        mid[i] = start
+        force = (weight / start[0]) * band.balance[slot]
         x.slope[i] = wp.vec4d(
             force[0], wp.float64(0.0), wp.float64(0.0), wp.float64(0.0)
         )
@@ -336,36 +387,40 @@ def average(
             force[1], wp.float64(0.0), wp.float64(0.0), wp.float64(0.0)
         )
         for side in range(2):
-            j = 4 * slot + side
+            j = slot + side * band.cells.shape[0]
             w = owned_face(i, side, 0, band.mask, nx, ny)
             if w >= 0:
-                x.flux[w] = weight * band.flux_sum[j]
-                x.pressure[w] = weight * band.pressure_sum[j]
+                write_mean(band, x, w, j, weight)
             s = owned_face(i, side, 1, band.mask, nx, ny)
             if s >= 0:
-                y.flux[s] = weight * band.flux_sum[j + 2]
-                y.pressure[s] = weight * band.pressure_sum[j + 2]
+                write_mean(band, y, s, j + 2 * band.cells.shape[0], weight)
 
 
 class LocalHancock:
     """Bounded device worklist and reusable explicit substep storage."""
 
-    def __init__(self, solver):
+    def __init__(self, solver, pressure):
         device = solver.device
         n = solver.q.size
         capacity = int(solver._active.sum()) // _CAPACITY_DIVISOR
         self.candidate = wp.zeros(1, dtype=wp.int32, device=device)
         self.enabled = wp.zeros_like(self.candidate)
         b = self.band = _Band()
-        b.mask = wp.zeros(n, dtype=wp.int32, device=device)
+        b.mask = wp.empty(n, dtype=wp.uint8, device=device)
         b.counts = wp.zeros(2, dtype=wp.int32, device=device)
         b.cells = wp.empty(capacity, dtype=wp.int32, device=device)
         b.remaining = wp.zeros_like(self.enabled)
         b.ctrl = wp.zeros(fv.LEGACY_CONTROL_SIZE, dtype=wp.float64, device=device)
-        b.state = wp.empty_like(solver.q)
-        b.balance = wp.empty(capacity, dtype=wp.vec3d, device=device)
-        b.flux_sum = wp.empty(4 * capacity, dtype=wp.vec3d, device=device)
-        b.pressure_sum = wp.empty(4 * capacity, dtype=wp.vec2d, device=device)
+        # The explicit band finishes before pressure assembly. Use seven
+        # idle fine-grid vectors for the two cell records and the five
+        # face components. Each component needs at most 4 * capacity <= n.
+        # Pack only the original band centres. Exterior centres stay frozen.
+        level = pressure.level
+        b.state = solver._start
+        b.initial = level.x[: 3 * capacity].reshape((capacity, 3)).view(wp.vec3d)
+        b.balance = level.rhs[: 3 * capacity].reshape((capacity, 3)).view(wp.vec3d)
+        b.water, b.hu, b.hv = level.east, level.north, level.inverse
+        b.left, b.right = pressure.b, pressure.delta
         b.stride = max(1, min(capacity, 32768)) if device.is_cuda else 1
         self.faces = []
         for axis, name in enumerate(("x", "y")):
@@ -388,10 +443,6 @@ class LocalHancock:
             b.cells,
             b.remaining,
             b.ctrl,
-            b.state,
-            b.balance,
-            b.flux_sum,
-            b.pressure_sum,
         )
         return {
             "local_capacity_cells": b.cells.size,
@@ -400,9 +451,6 @@ class LocalHancock:
 
     def select(self, solver, pressure, gain_sq):
         b = self.band
-        b.mask.zero_()
-        b.counts.zero_()
-        self.enabled.zero_()
 
         def build():
             f = solver._fields
@@ -418,7 +466,6 @@ class LocalHancock:
                 pack,
                 b,
                 pressure.p,
-                solver._start,
                 f["active"],
                 f["types_x"],
                 f["types_y"],
@@ -458,26 +505,24 @@ class LocalHancock:
                 cfl,
                 dim=b.stride,
             )
-            for axis, faces_axis in enumerate(self.faces):
-                pressure.launch(
-                    faces,
-                    b,
-                    mid,
-                    f["theta"],
-                    f["bed"],
-                    f["active"],
-                    faces_axis,
-                    axis,
-                    nx,
-                    ny,
-                    dx,
-                    g,
-                    dry,
-                    cfl,
-                    solver._stage_momentum_mode,
-                    solver._metrics,
-                    dim=b.stride,
-                )
+            pressure.launch(
+                faces,
+                b,
+                mid,
+                f["theta"],
+                f["bed"],
+                f["active"],
+                *self.faces,
+                nx,
+                ny,
+                dx,
+                g,
+                dry,
+                cfl,
+                solver._stage_momentum_mode,
+                solver._metrics,
+                dim=2 * b.stride,
+            )
             pressure.launch(
                 advance,
                 b,
@@ -497,7 +542,6 @@ class LocalHancock:
         pressure.launch(
             average,
             b,
-            solver._start,
             mid,
             *self.faces,
             nx,

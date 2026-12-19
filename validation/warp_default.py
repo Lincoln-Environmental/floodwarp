@@ -73,10 +73,10 @@ def raster(*, depth, bed, dx, rough, device, **options):
 
 
 def setup(case, *, device, implicit=False, refine=1, local_switching=False):
-    """The comparison changes just the gravity option on the same initialized model."""
+    """Keep the historical whole-grid pressure control explicit in comparisons."""
     options = {"implicit_gravity": True} if implicit else {}
-    if local_switching:
-        options["local_switching"] = True
+    if implicit and local_switching is not None:
+        options["local_switching"] = local_switching
     if case == "outlet":
         if refine != 1:
             raise ValueError(

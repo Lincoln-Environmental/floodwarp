@@ -24,8 +24,9 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
     pass implicit_gravity=True for experimental semi-implicit full-SWE steps.
     This requires dense execution. The solver keeps the explicit update
     where high velocities or exposed faces limit the timestep.
-    Add local_switching=True to subcycle small wet fronts with Hancock
-    while the rest of the raster takes a single pressure step.
+    Small wet fronts take explicit Hancock substeps while the rest of
+    the raster takes a single pressure step. Set local_switching=False
+    for the original whole-grid switch.
     """
     solver_method = canonical_solver_method(method=solver_method)
     if explicit_minimum_dt is None:

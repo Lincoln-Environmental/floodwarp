@@ -4,11 +4,11 @@ import numpy as np
 import pytest
 import warp as wp
 
-from floodwarp.hancock_local import SUBSTEPS
+from floodwarp.hancock_local import SUBSTEPS, average
 from floodwarp.solver_factory import create_overland_solver
 from validation.warp_default import raster, weak_dam_depth
 
-LOCAL = {"implicit_gravity": True, "local_switching": True}
+LOCAL = {"implicit_gravity": True}
 
 
 def _loop(model, duration):
@@ -43,10 +43,23 @@ def _same_state(a, b):
         np.testing.assert_array_equal(values, right["arrays"][key], err_msg=key)
 
 
-def test_subcycling_matches_native_momentum_and_conservative_update(device):
+def test_subcycling_matches_native_momentum_and_conservative_update(
+    device, monkeypatch
+):
     model = _pulse(device, hu=0.1)
     reference = _pulse(device, hu=0.1, local=False)
-    result = _loop(model, 1.0)
+    # Read the independent substep result just before the band releases
+    # the shared storage back to the pressure solve and the common update.
+    subcycled = []
+    launch = model._pressure.launch
+
+    def observe(kernel, *args, **kwargs):
+        if kernel is average:
+            subcycled.append(model._start.numpy().copy())
+        launch(kernel, *args, **kwargs)
+
+    monkeypatch.setattr(model._pressure, "launch", observe)
+    result = model.run_device_loop(duration=1.0, use_cuda_graph=False)
     assert result["steps"] == result["pressure_steps"] == result["local_steps"] == 1
     assert result["local_substeps"] == SUBSTEPS
     for _ in range(SUBSTEPS):
@@ -64,7 +77,10 @@ def test_subcycling_matches_native_momentum_and_conservative_update(device):
     mask = band.mask.numpy().astype(bool)
     assert mask.sum() == result["local_peak_cells"] < model.q.size / 4
     np.testing.assert_allclose(
-        actual.reshape(-1, 3)[mask], band.state.numpy()[mask], atol=2e-14, rtol=0
+        actual.reshape(-1, 3)[mask], subcycled[-1][mask], atol=2e-14, rtol=0
+    )
+    assert (
+        model.execution_diagnostics()["local_workspace_bytes"] <= 2 * model.q.size + 256
     )
     _balanced(model)
 
@@ -78,6 +94,24 @@ def test_releases_smoothed_cells_and_rebuilds_on_graph_replay(device):
     assert second["local_steps"] == second["local_peak_cells"] == 0
     assert not model._pressure.local.band.mask.numpy().any()
     _balanced(model)
+
+
+def test_host_launches_use_replaced_forcing_after_restart(device):
+    # Cached host commands must follow new allocation addresses, even if
+    # the new hyetograph has exactly the same length as the original.
+    model, clean = [_pulse(device) for _ in range(2)]
+    model.set_rainfall_spatial_multiplier(multiplier=1.0)
+    model.set_rainfall_hyetograph(times_s=[0, 1, 3], rates_m_s=[0, 0, 0])
+    model.run_device_loop(duration=1.5, use_cuda_graph=False)
+    model.set_rainfall_hyetograph(times_s=[0, 0.5, 3], rates_m_s=[1e-4, 4e-4, 0])
+    clean.set_rainfall_spatial_multiplier(multiplier=1.0)
+    clean.set_rainfall_hyetograph(times_s=[0, 0.5, 3], rates_m_s=[1e-4, 4e-4, 0])
+    model.restore_state(state=clean.capture_state())
+    for solver in (model, clean):
+        stats = solver.run_device_loop(duration=1.5, use_cuda_graph=False)
+        assert stats["local_steps"] > 0
+        assert solver.cumulative_accounting()["rain"] > 0
+    _same_state(model, clean)
 
 
 def test_whole_grid_fallback_can_return_to_a_local_band(device):
@@ -123,6 +157,36 @@ def test_tiny_mask_has_no_local_capacity(device):
     assert model.execution_diagnostics()["local_capacity_cells"] == 0
     result = _loop(model, 0.4)
     assert result["local_steps"] == result["pressure_steps"] == 0
+    _balanced(model)
+
+
+@pytest.mark.parametrize("shape", [(1, 97), (95, 3), (15, 99), (39, 65)])
+def test_band_mask_matches_clipped_dilation_at_edges(device, shape):
+    # A single open boundary face seeds a five-cell halo. This covers
+    # corners, a one-cell axis and both complete and clipped stencils.
+    ny, nx = shape
+    depth = np.ones(shape)
+    model = raster(
+        depth=depth, bed=np.zeros(shape), dx=2.0, rough=0.0, device=device, **LOCAL
+    )
+    y, x = np.indices(shape)
+    if nx > ny:
+        types = np.zeros((ny + 1, nx), int)
+        types[0, 0] = types[-1, nx // 2] = 2
+        model.set_boundary_type_qy(boundary_type=types)
+        seeds = [(0, 0), (ny - 1, nx // 2)]
+    else:
+        types = np.zeros((ny, nx + 1), int)
+        types[-1, -1] = types[ny // 2, 0] = 2
+        model.set_boundary_type_qx(boundary_type=types)
+        seeds = [(ny - 1, nx - 1), (ny // 2, 0)]
+    expected = np.logical_or.reduce(
+        [(abs(y - j) <= 5) & (abs(x - i) <= 5) for j, i in seeds]
+    )
+    report = _loop(model, 0.5)
+    band = model._pressure.local.band
+    assert report["local_peak_cells"] == int(expected.sum())
+    np.testing.assert_array_equal(band.mask.numpy(), expected.ravel())
     _balanced(model)
 
 
@@ -255,7 +319,7 @@ def test_masked_walls_and_free_edge_preserve_still_water(device):
     _balanced(model)
 
 
-def test_local_option_is_opt_in_and_checkpoint_distinct(device):
+def test_local_is_implicit_default_and_checkpoint_distinct(device):
     opts = {"nx": 8, "ny": 3, "dx": 2.0, "dy": 2.0, "device": device}
     opts["active_mask"] = np.ones((3, 8), bool)
     with pytest.raises(ValueError, match="requires implicit_gravity"):
@@ -263,7 +327,10 @@ def test_local_option_is_opt_in_and_checkpoint_distinct(device):
     with pytest.raises(ValueError, match="boolean"):
         create_overland_solver(**opts, implicit_gravity=True, local_switching=1)
     local = create_overland_solver(**opts, **LOCAL)
-    whole = create_overland_solver(**opts, implicit_gravity=True)
+    whole = create_overland_solver(**opts, **LOCAL, local_switching=False)
+    original = create_overland_solver(**opts, **LOCAL, local_switching=True)
+    local.restore_state(state=original.capture_state())
+    assert create_overland_solver(**opts)._pressure is None
     assert local.numerical_configuration()["local_switching"]
     assert "local_switching" not in whole.numerical_configuration()
     with pytest.raises(ValueError, match="configuration"):

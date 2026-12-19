@@ -69,6 +69,7 @@ def test_transverse_momentum_moves_with_the_current(device, transpose, taper_wal
         rough=0.0,
         device=device,
         implicit_gravity=True,
+        local_switching=False,
     )
     model.set_momentum(hu=hu, hv=hv)
     stats = _loop(model, 5.0)
@@ -143,7 +144,7 @@ def _mixed(device):
 def test_pressure_forcing_receipts_and_restart(device, tmp_path):
     model = _mixed(device)
     report = _loop(model, 1.2)
-    assert report["pressure_steps"] > 0 and report["pressure_iterations"] > 0
+    assert report["pressure_steps"] > 0 and report["pressure_chebyshev_sweeps"] > 0
     budget = model.cumulative_accounting()
     assert (
         min(
@@ -197,8 +198,9 @@ def test_true_residual_failure_retries_without_committing(device, monkeypatch):
     _assert_balanced(model)
 
 
-def test_pressure_switch_matches_independent_dense_solve(device):
-    # Force both sides of the spectral bound on the same non-square hierarchy.
+@pytest.mark.parametrize("local", [False, True])
+def test_pressure_switch_matches_independent_dense_solve(device, local):
+    # Exercise both Chebyshev windows and PCG on a non-square hierarchy.
     # Repeat the short solve after PCG has overwritten the work buffers.
     ny, nx = 5, 9
     y, x = np.indices((ny, nx))
@@ -209,13 +211,19 @@ def test_pressure_switch_matches_independent_dense_solve(device):
         dx=2.0,
         device=device,
         implicit_gravity=True,
+        local_switching=local,
     )
-    for duration, polynomial in ((0.5, True), (1.0, False), (0.5, True)):
+    for duration, sweeps in (
+        (1.26, 0),
+        (0.5, 14),
+        (1.0, 32 if local else 0),
+        (0.5, 14),
+    ):
         stats = _loop(model, duration)
         assert stats["steps"] == stats["pressure_steps"] == 1
         assert stats["pressure_retries"] == 0
-        assert stats["pressure_chebyshev_sweeps"] == (14 if polynomial else 0)
-        assert (stats["pressure_iterations"] == 0) == polynomial
+        assert stats["pressure_chebyshev_sweeps"] == sweeps
+        assert (stats["pressure_iterations"] == 0) == bool(sweeps)
         solve = model._pressure
         matrix = np.eye(nx * ny)
         for stride, links in ((1, solve.level.east), (nx, solve.level.north)):
@@ -228,7 +236,7 @@ def test_pressure_switch_matches_independent_dense_solve(device):
                     matrix[j, i] -= weight
         exact = np.linalg.solve(matrix, solve.b.numpy())
         np.testing.assert_allclose(solve.delta.numpy(), exact, atol=1e-11, rtol=1e-9)
-        if not polynomial:
+        if not sweeps:
             # Verify each coarse diagonal against P.T A P on partial blocks.
             for index, level in enumerate(solve.mg.levels[1:], start=1):
                 span = 2**index
