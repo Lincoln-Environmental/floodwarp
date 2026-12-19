@@ -111,7 +111,6 @@ def calc_cfl_dt_x_kernel(
     j, i = wp.tid()
     if metrics.shape[0] != 0:
         dx = WP_FLOAT(metrics[i, 2])
-    ny = water_depth.shape[0]
     nx = water_depth.shape[1]
 
     btype = boundary_type_qx[j, i]
@@ -206,7 +205,6 @@ def calc_cfl_dt_y_kernel(
     if metrics.shape[0] != 0:
         dy = WP_FLOAT(metrics[water_depth.shape[1] + 1 + j, 2])
     ny = water_depth.shape[0]
-    nx = water_depth.shape[1]
 
     btype = boundary_type_qy[j, i]
     if btype == BOUNDARY_CLOSED:
@@ -478,7 +476,6 @@ def _update_qx_face(
     # Shared body of update_qx_kernel and the qx branch of update_momentum_kernel.
     # Math is intentionally identical to the historical single-kernel form so the
     # fused and unfused paths produce bit-equal results.
-    ny = qx_old.shape[0]
     nx = qx_old.shape[1] - 1
 
     btype = boundary_type_qx[j, i]
@@ -486,12 +483,14 @@ def _update_qx_face(
         return WP_FLOAT(0.0)
 
     if btype == BOUNDARY_FREE_OUTFLOW and free_outflow_mode == FREE_OUTFLOW_MODE_LISFLOOD_ACC:
+        # A one-column domain has zero inferred normal slope. A prescribed
+        # slope still applies because it needs no interior neighbour.
         edge_column = nx - 1
-        inward_column = nx - 2
+        inward_column = wp.max(nx - 2, 0)
         direction = WP_FLOAT(1.0)
         if i == 0:
             edge_column = 0
-            inward_column = 1
+            inward_column = wp.min(1, nx - 1)
             direction = WP_FLOAT(-1.0)
         hflow = water_depth[j, edge_column]
         if hflow <= dry_depth:
@@ -500,13 +499,10 @@ def _update_qx_face(
         # legacy zero value is local slope, while NaN is the validation-only
         # marker for an explicitly prescribed zero slope.
         prescribed_slope = boundary_stage_qx[j, i]
-        has_prescribed_slope = 0
         if wp.isnan(prescribed_slope):
             slope_magnitude = WP_FLOAT(0.0)
-            has_prescribed_slope = 1
         elif wp.abs(prescribed_slope) > WP_FLOAT(0.0):
             slope_magnitude = WP_FLOAT(wp.abs(prescribed_slope))
-            has_prescribed_slope = 1
         else:
             surface_drop = (bed_elevation[j, edge_column] + BED_FLOAT(hflow)) - (
                 bed_elevation[j, inward_column] + BED_FLOAT(water_depth[j, inward_column])
@@ -705,19 +701,19 @@ def _update_qy_face(
 ) -> WP_FLOAT:
     # Shared body of update_qy_kernel and the qy branch of update_momentum_kernel.
     ny = qy_old.shape[0] - 1
-    nx = qy_old.shape[1]
 
     btype = boundary_type_qy[j, i]
     if btype == BOUNDARY_CLOSED:
         return WP_FLOAT(0.0)
 
     if btype == BOUNDARY_FREE_OUTFLOW and free_outflow_mode == FREE_OUTFLOW_MODE_LISFLOOD_ACC:
+        # Extend the edge value for a one-row domain (zero local slope).
         edge_row = ny - 1
-        inward_row = ny - 2
+        inward_row = wp.max(ny - 2, 0)
         direction = WP_FLOAT(1.0)
         if j == 0:
             edge_row = 0
-            inward_row = 1
+            inward_row = wp.min(1, ny - 1)
             direction = WP_FLOAT(-1.0)
         hflow = water_depth[edge_row, i]
         if hflow <= dry_depth:
@@ -726,13 +722,10 @@ def _update_qy_face(
         # legacy zero value is local slope, while NaN is the validation-only
         # marker for an explicitly prescribed zero slope.
         prescribed_slope = boundary_stage_qy[j, i]
-        has_prescribed_slope = 0
         if wp.isnan(prescribed_slope):
             slope_magnitude = WP_FLOAT(0.0)
-            has_prescribed_slope = 1
         elif wp.abs(prescribed_slope) > WP_FLOAT(0.0):
             slope_magnitude = WP_FLOAT(wp.abs(prescribed_slope))
-            has_prescribed_slope = 1
         else:
             surface_drop = (bed_elevation[edge_row, i] + BED_FLOAT(hflow)) - (
                 bed_elevation[inward_row, i] + BED_FLOAT(water_depth[inward_row, i])
@@ -984,12 +977,14 @@ def _update_conditioned_qx_face(
         return WP_FLOAT(0.0)
 
     if btype == BOUNDARY_FREE_OUTFLOW and free_outflow_mode == FREE_OUTFLOW_MODE_LISFLOOD_ACC:
+        # A one-column domain has zero inferred normal slope. A prescribed
+        # slope still applies because it needs no interior neighbour.
         edge_column = nx - 1
-        inward_column = nx - 2
+        inward_column = wp.max(nx - 2, 0)
         direction = WP_FLOAT(1.0)
         if i == 0:
             edge_column = 0
-            inward_column = 1
+            inward_column = wp.min(1, nx - 1)
             direction = WP_FLOAT(-1.0)
         hflow = water_depth[j, edge_column]
         if hflow <= dry_depth:
@@ -1125,12 +1120,13 @@ def _update_conditioned_qy_face(
         return WP_FLOAT(0.0)
 
     if btype == BOUNDARY_FREE_OUTFLOW and free_outflow_mode == FREE_OUTFLOW_MODE_LISFLOOD_ACC:
+        # Extend the edge value for a one-row domain (zero local slope).
         edge_row = ny - 1
-        inward_row = ny - 2
+        inward_row = wp.max(ny - 2, 0)
         direction = WP_FLOAT(1.0)
         if j == 0:
             edge_row = 0
-            inward_row = 1
+            inward_row = wp.min(1, ny - 1)
             direction = WP_FLOAT(-1.0)
         hflow = water_depth[edge_row, i]
         if hflow <= dry_depth:
@@ -1706,6 +1702,47 @@ FREE_TRACE_SURFACE_VOLUME = 17
 FREE_TRACE_SIZE = 18
 
 
+@wp.func
+def _trace_free_face(
+    edge_depth: WP_FLOAT, inward_depth: WP_FLOAT, edge_bed: BED_FLOAT, inward_bed: BED_FLOAT,
+    q_old: WP_FLOAT, q_new: WP_FLOAT, prescribed_slope: WP_FLOAT, direction: WP_FLOAT,
+    width: WP_FLOAT, spacing: WP_FLOAT, n_value: WP_FLOAT, dt: WP_FLOAT, gravity: WP_FLOAT,
+    depth_epsilon: WP_FLOAT, stats: wp.array(dtype=wp.float64),
+):
+    dh = WP_FLOAT((edge_bed + BED_FLOAT(edge_depth)) - (inward_bed + BED_FLOAT(inward_depth)))
+    slope = -dh / spacing
+    if wp.isnan(prescribed_slope):
+        slope = WP_FLOAT(0.0)
+    elif wp.abs(prescribed_slope) > WP_FLOAT(0.0):
+        slope = prescribed_slope
+    elif USE_CONDITIONED_MIXED_KERNELS == 1:
+        # Match the mixed hot kernel: retain the FP64 DEM difference before
+        # combining it with FP32 depths, rather than forming absolute WSEs.
+        dh = WP_FLOAT(edge_bed - inward_bed) + edge_depth - inward_depth
+        slope = -dh / spacing
+    gravity_increment = gravity * edge_depth * slope
+    denominator = WP_FLOAT(1.0) + gravity * dt * edge_depth * n_value * n_value * wp.abs(q_old) / wp.pow(
+        wp.max(edge_depth, depth_epsilon), WP_FLOAT(10.0 / 3.0)
+    )
+    wp.atomic_add(stats, FREE_TRACE_COUNT, wp.float64(1.0))
+    wp.atomic_add(stats, FREE_TRACE_QOUT, wp.float64(direction) * wp.float64(q_new) * wp.float64(width))
+    wp.atomic_min(stats, FREE_TRACE_EDGE_MIN, wp.float64(edge_depth))
+    wp.atomic_max(stats, FREE_TRACE_EDGE_MAX, wp.float64(edge_depth))
+    wp.atomic_add(stats, FREE_TRACE_EDGE_SUM, wp.float64(edge_depth))
+    wp.atomic_min(stats, FREE_TRACE_INWARD_MIN, wp.float64(inward_depth))
+    wp.atomic_max(stats, FREE_TRACE_INWARD_MAX, wp.float64(inward_depth))
+    wp.atomic_add(stats, FREE_TRACE_INWARD_SUM, wp.float64(inward_depth))
+    wp.atomic_min(stats, FREE_TRACE_DH_MIN, wp.float64(dh))
+    wp.atomic_max(stats, FREE_TRACE_DH_MAX, wp.float64(dh))
+    wp.atomic_add(stats, FREE_TRACE_DH_SUM, wp.float64(dh))
+    wp.atomic_add(stats, FREE_TRACE_ABS_SLOPE_SUM, wp.float64(wp.abs(slope)))
+    wp.atomic_max(stats, FREE_TRACE_ABS_SLOPE_MAX, wp.float64(wp.abs(slope)))
+    wp.atomic_add(stats, FREE_TRACE_ABS_QOLD_SUM, wp.float64(wp.abs(q_old)))
+    wp.atomic_add(stats, FREE_TRACE_ABS_QNEW_SUM, wp.float64(wp.abs(q_new)))
+    wp.atomic_add(stats, FREE_TRACE_GRAVITY_INCREMENT_SUM, wp.float64(wp.abs(gravity_increment)))
+    wp.atomic_add(stats, FREE_TRACE_FRICTION_DENOMINATOR_SUM, wp.float64(denominator))
+
+
 @wp.kernel
 def accumulate_free_outlet_trace_kernel(
     water_depth: wp.array2d(dtype=WP_FLOAT),
@@ -1743,105 +1780,36 @@ def accumulate_free_outlet_trace_kernel(
         wp.float64(water_depth[j, i]) * wp.float64(dx) * wp.float64(dy),
     )
 
-    # Each possible free face is owned by its adjacent active cell, avoiding
-    # double counting while supporting arbitrary perimeter configurations.
-    is_free = 0
-    edge_depth = WP_FLOAT(0.0)
-    inward_depth = WP_FLOAT(0.0)
-    edge_bed = BED_FLOAT(0.0)
-    inward_bed = BED_FLOAT(0.0)
-    q_old = WP_FLOAT(0.0)
-    q_new = WP_FLOAT(0.0)
-    width = WP_FLOAT(0.0)
-    prescribed_slope = WP_FLOAT(0.0)
-    direction = WP_FLOAT(0.0)
-    spacing = WP_FLOAT(0.0)
-
+    # Storage belongs to the cell. Each open face contributes separately,
+    # including both opposing edges of a single-cell-wide grid.
     if i == nx - 1 and boundary_type_qx[j, nx] == BOUNDARY_FREE_OUTFLOW:
-        is_free = 1
-        edge_depth = water_depth[j, nx - 1]
-        inward_depth = water_depth[j, nx - 2]
-        edge_bed = bed_elevation[j, nx - 1]
-        inward_bed = bed_elevation[j, nx - 2]
-        q_old = qx_old[j, nx]
-        q_new = qx_new[j, nx]
-        width = dy
-        prescribed_slope = WP_FLOAT(boundary_stage_qx[j, nx])
-        direction = WP_FLOAT(1.0)
-        spacing = dx
-    elif i == 0 and boundary_type_qx[j, 0] == BOUNDARY_FREE_OUTFLOW:
-        is_free = 1
-        edge_depth = water_depth[j, 0]
-        inward_depth = water_depth[j, 1]
-        edge_bed = bed_elevation[j, 0]
-        inward_bed = bed_elevation[j, 1]
-        q_old = qx_old[j, 0]
-        q_new = qx_new[j, 0]
-        width = dy
-        prescribed_slope = WP_FLOAT(boundary_stage_qx[j, 0])
-        direction = WP_FLOAT(-1.0)
-        spacing = dx
-    elif j == ny - 1 and boundary_type_qy[ny, i] == BOUNDARY_FREE_OUTFLOW:
-        is_free = 1
-        edge_depth = water_depth[ny - 1, i]
-        inward_depth = water_depth[ny - 2, i]
-        edge_bed = bed_elevation[ny - 1, i]
-        inward_bed = bed_elevation[ny - 2, i]
-        q_old = qy_old[ny, i]
-        q_new = qy_new[ny, i]
-        width = dx
-        prescribed_slope = WP_FLOAT(boundary_stage_qy[ny, i])
-        direction = WP_FLOAT(1.0)
-        spacing = dy
-    elif j == 0 and boundary_type_qy[0, i] == BOUNDARY_FREE_OUTFLOW:
-        is_free = 1
-        edge_depth = water_depth[0, i]
-        inward_depth = water_depth[1, i]
-        edge_bed = bed_elevation[0, i]
-        inward_bed = bed_elevation[1, i]
-        q_old = qy_old[0, i]
-        q_new = qy_new[0, i]
-        width = dx
-        prescribed_slope = WP_FLOAT(boundary_stage_qy[0, i])
-        direction = WP_FLOAT(-1.0)
-        spacing = dy
-
-    if is_free == 0:
-        return
-
-    dh = WP_FLOAT((edge_bed + BED_FLOAT(edge_depth)) - (inward_bed + BED_FLOAT(inward_depth)))
-    slope = -dh / spacing
-    if wp.isnan(prescribed_slope):
-        slope = WP_FLOAT(0.0)
-    elif wp.abs(prescribed_slope) > WP_FLOAT(0.0):
-        slope = prescribed_slope
-    elif USE_CONDITIONED_MIXED_KERNELS == 1:
-        # Match the mixed hot kernel: retain the FP64 DEM difference before
-        # combining it with FP32 depths, rather than forming absolute WSEs.
-        dh = WP_FLOAT(edge_bed - inward_bed) + edge_depth - inward_depth
-        slope = -dh / spacing
-    n_value = manning_n[j, i]
-    gravity_increment = gravity * edge_depth * slope
-    denominator = WP_FLOAT(1.0) + gravity * dt * edge_depth * n_value * n_value * wp.abs(q_old) / wp.pow(
-        wp.max(edge_depth, depth_epsilon), WP_FLOAT(10.0 / 3.0)
-    )
-    wp.atomic_add(stats, FREE_TRACE_COUNT, wp.float64(1.0))
-    wp.atomic_add(stats, FREE_TRACE_QOUT, wp.float64(direction * q_new * width))
-    wp.atomic_min(stats, FREE_TRACE_EDGE_MIN, wp.float64(edge_depth))
-    wp.atomic_max(stats, FREE_TRACE_EDGE_MAX, wp.float64(edge_depth))
-    wp.atomic_add(stats, FREE_TRACE_EDGE_SUM, wp.float64(edge_depth))
-    wp.atomic_min(stats, FREE_TRACE_INWARD_MIN, wp.float64(inward_depth))
-    wp.atomic_max(stats, FREE_TRACE_INWARD_MAX, wp.float64(inward_depth))
-    wp.atomic_add(stats, FREE_TRACE_INWARD_SUM, wp.float64(inward_depth))
-    wp.atomic_min(stats, FREE_TRACE_DH_MIN, wp.float64(dh))
-    wp.atomic_max(stats, FREE_TRACE_DH_MAX, wp.float64(dh))
-    wp.atomic_add(stats, FREE_TRACE_DH_SUM, wp.float64(dh))
-    wp.atomic_add(stats, FREE_TRACE_ABS_SLOPE_SUM, wp.float64(wp.abs(slope)))
-    wp.atomic_max(stats, FREE_TRACE_ABS_SLOPE_MAX, wp.float64(wp.abs(slope)))
-    wp.atomic_add(stats, FREE_TRACE_ABS_QOLD_SUM, wp.float64(wp.abs(q_old)))
-    wp.atomic_add(stats, FREE_TRACE_ABS_QNEW_SUM, wp.float64(wp.abs(q_new)))
-    wp.atomic_add(stats, FREE_TRACE_GRAVITY_INCREMENT_SUM, wp.float64(wp.abs(gravity_increment)))
-    wp.atomic_add(stats, FREE_TRACE_FRICTION_DENOMINATOR_SUM, wp.float64(denominator))
+        west = wp.max(i - 1, 0)
+        _trace_free_face(
+            water_depth[j, i], water_depth[j, west], bed_elevation[j, i], bed_elevation[j, west],
+            qx_old[j, nx], qx_new[j, nx], WP_FLOAT(boundary_stage_qx[j, nx]), WP_FLOAT(1.0),
+            dy, dx, manning_n[j, i], dt, gravity, depth_epsilon, stats,
+        )
+    if i == 0 and boundary_type_qx[j, 0] == BOUNDARY_FREE_OUTFLOW:
+        east = wp.min(1, nx - 1)
+        _trace_free_face(
+            water_depth[j, i], water_depth[j, east], bed_elevation[j, i], bed_elevation[j, east],
+            qx_old[j, 0], qx_new[j, 0], WP_FLOAT(boundary_stage_qx[j, 0]), WP_FLOAT(-1.0),
+            dy, dx, manning_n[j, i], dt, gravity, depth_epsilon, stats,
+        )
+    if j == ny - 1 and boundary_type_qy[ny, i] == BOUNDARY_FREE_OUTFLOW:
+        above = wp.max(j - 1, 0)
+        _trace_free_face(
+            water_depth[j, i], water_depth[above, i], bed_elevation[j, i], bed_elevation[above, i],
+            qy_old[ny, i], qy_new[ny, i], WP_FLOAT(boundary_stage_qy[ny, i]), WP_FLOAT(1.0),
+            dx, dy, manning_n[j, i], dt, gravity, depth_epsilon, stats,
+        )
+    if j == 0 and boundary_type_qy[0, i] == BOUNDARY_FREE_OUTFLOW:
+        below = wp.min(1, ny - 1)
+        _trace_free_face(
+            water_depth[j, i], water_depth[below, i], bed_elevation[j, i], bed_elevation[below, i],
+            qy_old[0, i], qy_new[0, i], WP_FLOAT(boundary_stage_qy[0, i]), WP_FLOAT(-1.0),
+            dx, dy, manning_n[j, i], dt, gravity, depth_epsilon, stats,
+        )
 
 
 @wp.func

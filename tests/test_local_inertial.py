@@ -207,6 +207,46 @@ def test_lts_global_transition_uses_stored_precision():
     assert compute_diagnostics(solver)["lts_storage_remainder_m3"] == 0.0
 
 
+@pytest.mark.parametrize("ny,nx", [(1, 1), (1, 4), (3, 1), (3, 4)])
+def test_free_outlet_trace_counts_each_face_and_storage_once(ny, nx):
+    dx, dy, dt = 2.0, 3.0, 0.02
+    shape = (ny, nx)
+    solver = LocalInertialSolver(
+        ny, nx, dx, dy, np.zeros(shape), np.full(shape, 0.03), np.ones(shape, dtype=np.int32),
+        device="cpu", free_outflow_closure="local_or_prescribed_slope",
+    )
+    solver.set_water_depth(np.full(shape, 0.5))
+    bx = solver.boundary_type_qx.numpy().copy()
+    by = solver.boundary_type_qy.numpy().copy()
+    bx[:, [0, -1]] = BOUNDARY_FREE_OUTFLOW
+    by[[0, -1], :] = BOUNDARY_FREE_OUTFLOW
+    solver.set_boundary_type_qx(bx)
+    solver.set_boundary_type_qy(by)
+
+    # A missing inward neighbour has the same stage as the edge.
+    solver.step(fixed_dt=dt)
+    np.testing.assert_array_equal(solver.get_water_depth(), 0.5)
+    trace = solver.free_outlet_trace_snapshot()
+    assert trace["outlet_face_count"] == 2 * (ny + nx)
+    assert trace["outlet_abs_surface_slope_max"] == 0.0
+    assert trace["overlander_surface_volume_m3"] == 0.5 * nx * ny * dx * dy
+
+    sx, sy = np.zeros(bx.shape), np.zeros(by.shape)
+    sx[:, [0, -1]] = (0.01, 0.02)
+    sy[[0, -1], :] = np.array([[0.03], [0.04]])
+    solver.set_free_outflow_slope_qx(sx)
+    solver.set_free_outflow_slope_qy(sy)
+    solver.step(fixed_dt=dt)
+    # Starting from rest eliminates the Manning term for this step.
+    expected = 9.80665 * dt * 0.5 * (ny * dy * 0.03 + nx * dx * 0.07)
+    tol = 1e-12 if PRECISION_MODE == "fp64" else 5e-7
+    trace = solver.free_outlet_trace_snapshot()
+    assert trace["overlander_boundary_qout_m3_per_s"] == pytest.approx(expected, rel=tol)
+    assert solver.cumulative_accounting()["boundary_outflow"] == pytest.approx(dt * expected, rel=tol)
+    volume = solver.get_water_depth().sum(dtype=np.float64) * dx * dy
+    assert trace["overlander_surface_volume_m3"] == pytest.approx(volume, rel=1e-14)
+
+
 @pytest.mark.skipif(PRECISION_MODE != "mixed", reason="Conditioned face fields require mixed precision")
 def test_high_datum_still_water_remains_still() -> None:
     """The relative formulation is invariant to an otherwise irrelevant datum."""

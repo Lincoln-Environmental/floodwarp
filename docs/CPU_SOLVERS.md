@@ -67,6 +67,21 @@ direct integration on uniform and graded grids and check snapshot ownership.
 The CUDA kernels were compiled offline for SM 89. GPU timings and numerical
 parity still need a CUDA device.
 
+## Local-inertial free outlets
+
+With `free_outflow_closure="local_or_prescribed_slope"`, a single column
+has no inward neighbour for the west and east outlets. A single row has
+the same issue on its north and south faces. FloodWarp extends the edge
+stage in the missing direction so the inferred slope is zero. An explicit
+nonzero slope still drives discharge.
+
+`free_outlet_trace_snapshot()` counts every open exterior FREE face,
+including two faces meeting at a corner and all four faces of a single
+cell. It counts each cell's storage once. The tests check that the
+discharge from rest agrees with gravity times depth, slope, timestep and
+face width, and that the time-integrated discharge agrees with the volume
+ledger.
+
 ## Local water balance at reduced precision
 
 With `FLOODWARP_PRECISION=mixed` or `fp32`, local time stepping (LTS) keeps
