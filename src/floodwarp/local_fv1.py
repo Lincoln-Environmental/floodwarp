@@ -29,8 +29,8 @@ class Faces:
     axis: wp.array(dtype=wp.int32)
     geometry: wp.array(dtype=wp.vec2d)
     kind: wp.array(dtype=wp.int32)
-    stage: wp.array(dtype=wp.float64)
-    inflow: wp.array(dtype=wp.float64)  # unit discharge, exterior faces only
+    # Exterior only. Stage (3), unit inflow (4) or Manning factor (5).
+    boundary_value: wp.array(dtype=wp.float64)
     flux: wp.array(dtype=wp.vec3d)
     pressure: wp.array(dtype=wp.vec2d)
     volume: wp.array(dtype=wp.float64)
@@ -76,13 +76,18 @@ def _rotate(q: wp.vec3d, axis: int):
 
 
 @wp.func
+def _boundary_value(f: Faces, k: int):
+    return f.boundary_value[k - (f.kind.shape[0] - f.boundary_value.shape[0])]
+
+
+@wp.func
 def _inflow_flux(f: Faces, k: int, h: wp.float64, normal: wp.float64,
                  gravity: wp.float64, cfl: wp.float64):
     # Inward unit discharge is prescribed. Match the outgoing shallow
     # water characteristic u - 2c, where u is positive into the domain.
     # On dry or supercritical entry use critical depth as the closure.
     direction = wp.where(f.conn.left[k] < 0, wp.float64(1.), wp.float64(-1.))
-    q = f.inflow[k - (f.kind.shape[0] - f.inflow.shape[0])]
+    q = _boundary_value(f, k)
     wave = wp.sqrt(gravity*h)
     two = wp.float64(2.)
     invariant = direction*normal - two*wave
@@ -104,6 +109,44 @@ def _inflow_flux(f: Faces, k: int, h: wp.float64, normal: wp.float64,
 
 
 @wp.func
+def _normal_depth_flux(f: Faces, k: int, h: wp.float64, normal: wp.float64, tangent: wp.float64,
+                       gravity: wp.float64, cfl: wp.float64):
+    # Outward velocity positive. Match the outgoing invariant u + 2c to
+    # Manning's wide-channel rating u = sqrt(S)/n * (c²/g)^(2/3).
+    zero, two = wp.float64(0.), wp.float64(2.)
+    if h <= zero:
+        f.flux[k] = wp.vec3d(zero)
+        return wp.float64(1.e300)
+    direction = wp.where(f.conn.left[k] < 0, wp.float64(-1.), wp.float64(1.))
+    velocity = direction*normal
+    wave = wp.sqrt(gravity*h)
+    fastest = wave + wp.abs(velocity)
+    depth = h
+    if velocity < wave:
+        invariant = velocity + two*wave
+        if invariant <= zero:
+            velocity = zero
+        else:
+            # The subcritical root lies between critical and still water.
+            # Clip a steeper rating to critical control. Supercritical
+            # outflow above already uses the two outgoing characteristics.
+            factor = _boundary_value(f, k)
+            critical = invariant/wp.float64(3.)
+            c = invariant/two
+            for _ in range(5):
+                speed = factor*wp.pow(c*c/gravity, wp.float64(2./3.))
+                derivative = two + wp.float64(4./3.)*speed/c
+                c = wp.max(critical, c - (speed + two*c - invariant)/derivative)
+            depth = c*c/gravity
+            velocity = wp.max(zero, invariant - two*c)
+            fastest = wp.max(fastest, c + velocity)
+    q = direction*depth*velocity
+    flux = wp.vec3d(q, depth*velocity*velocity + wp.float64(.5)*gravity*depth*depth, q*tangent)
+    f.flux[k] = _rotate(flux, f.axis[k])
+    return wp.float64(.5)*cfl*f.geometry[k][1]/fastest
+
+
+@wp.func
 def _face(c: Cells, f: Faces, k: int, gravity: wp.float64, dry: wp.float64, cfl: wp.float64):
     limit = wp.float64(1.e300)
     zero = wp.float64(0.)
@@ -118,14 +161,18 @@ def _face(c: Cells, f: Faces, k: int, gravity: wp.float64, dry: wp.float64, cfl:
         ghost = inside
         if f.kind[k] == 1:
             ghost = wp.vec3d(inside[0], -inside[1], inside[2])
-        elif f.kind[k] == 4:
+        elif f.kind[k] >= 4:
             f.pressure[k] = wp.vec2d(wp.float64(.5)*gravity*inside[0]*inside[0])
             normal = wp.float64(0.)
+            tangent = wp.float64(0.)
             if inside[0] > dry:
                 normal = inside[1]/inside[0]
+                tangent = inside[2]/inside[0]
+            if f.kind[k] == 5:
+                return _normal_depth_flux(f, k, inside[0], normal, tangent, gravity, cfl)
             return _inflow_flux(f, k, inside[0], normal, gravity, cfl)
         elif f.kind[k] == 3:
-            ghost = swe.stage_ghost(inside, wp.max(zero, f.stage[k]-z), dry, 1)
+            ghost = swe.stage_ghost(inside, wp.max(zero, _boundary_value(f, k)-z), dry, 1)
         l = wp.where(a < 0, ghost, inside)
         r = wp.where(a < 0, inside, ghost)
         zl, zr = z, z
@@ -360,7 +407,7 @@ class LocalFV1Solver:
         left, right, axes = [grid.left], [grid.right], [grid.axis]
         widths = np.minimum(grid.widths[grid.left, grid.axis], grid.widths[grid.right, grid.axis])
         lengths, distances = [grid.span], [widths]
-        kinds, stages = [np.zeros(g.m, int)], [np.zeros(g.m)]
+        kinds, stages = [np.zeros(g.m, int)], []
         for side, axis, positive in (("west", 0, False), ("east", 0, True),
                                      ("south", 1, False), ("north", 1, True)):
             ids, spans = g.boundary(side)
@@ -384,8 +431,7 @@ class LocalFV1Solver:
         f.geometry = wp.array(np.column_stack((np.concatenate(lengths), np.concatenate(distances))),
                               dtype=wp.vec2d, device=device)
         f.kind = wp.array(np.concatenate(kinds), dtype=wp.int32, device=device)
-        f.stage = g.upload(np.concatenate(stages))
-        f.inflow = wp.zeros(offset, dtype=wp.float64, device=device)
+        f.boundary_value = g.upload(np.concatenate(stages))
         f.flux = wp.empty(f.axis.size, dtype=wp.vec3d, device=device)
         f.pressure = wp.empty(f.axis.size, dtype=wp.vec2d, device=device)
         f.volume = g.empty(f.axis.size)
@@ -419,7 +465,7 @@ class LocalFV1Solver:
         if not np.all(np.isfinite(rates)) or np.any(rates < 0.):
             raise ValueError("Inflow must be finite and nonnegative")
         # Preserve the pointers used by captured CUDA graphs.
-        self.faces.inflow[start:stop].assign(rates)
+        self.faces.boundary_value[start:stop].assign(rates)
         interior = self.graph.m
         kinds = np.where(rates > 0., 4, 1).astype(np.int32)
         self.faces.kind[interior+start:interior+stop].assign(kinds)
@@ -428,6 +474,32 @@ class LocalFV1Solver:
         else:
             self._open_sides.discard(side)
         self.closed_boundaries = not self._open_sides
+
+    def set_boundary_normal_depth(self, *, side, friction_slope):
+        """Use a one-way wide-channel Manning rating on an exterior side.
+
+        Supply a positive dimensionless friction slope. The solver uses
+        the Manning roughness of each exposed cell and permits outward
+        supercritical flow to leave without imposing a downstream state.
+        """
+        if side not in self._boundary_ranges:
+            raise ValueError("Expected west, east, south or north")
+        if not np.isscalar(friction_slope) or not math.isfinite(friction_slope) or friction_slope <= 0.:
+            raise ValueError("Expected a finite positive friction slope")
+        start, stop = self._boundary_ranges[side]
+        if stop == start:
+            raise ValueError("No exposed faces on this side")
+        n = self.cells.roughness.numpy()[self.graph.boundary(side)[0]]
+        if np.any(n <= 0.):
+            raise ValueError("Normal depth requires positive Manning roughness")
+        factor = math.sqrt(friction_slope) / n
+        if not np.isfinite(factor).all():
+            raise ValueError("Nonfinite Manning rating")
+        self.faces.boundary_value[start:stop].assign(factor)
+        interior = self.graph.m
+        self.faces.kind[interior+start:interior+stop].fill_(5)
+        self._open_sides.add(side)
+        self.closed_boundaries = False
 
     def set_water_depth(self, depth):
         if self.steps:

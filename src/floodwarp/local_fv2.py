@@ -16,10 +16,12 @@ from .local_fv1 import (
     Faces,
     LocalFV1Solver,
     _begin,
+    _boundary_value,
     _draining,
     _finish,
     _index,
     _inflow_flux,
+    _normal_depth_flux,
     _rotate,
 )
 from .solver_defaults import DEFAULT_SOLVER_METHOD, canonical_solver_method
@@ -326,7 +328,7 @@ def _face(c: Cells, f: Faces, geom: Reconstruction, k: int,
         if f.kind[k] == 1:
             ghost = wp.vec3d(inside[0], -inside[1], inside[2])
         elif f.kind[k] == 3:
-            level = f.stage[k]-c.bed[i]-wp.where(a < 0, dh[1], dl[1])
+            level = _boundary_value(f, k)-c.bed[i]-wp.where(a < 0, dh[1], dl[1])
             state = wp.vec3d(inside[0], inside[1]*inside[0], inside[2]*inside[0])
             ghost = _primitive(swe.stage_ghost(state, wp.max(zero, level), dry, 1), dry)
         if a < 0:
@@ -334,9 +336,11 @@ def _face(c: Cells, f: Faces, geom: Reconstruction, k: int,
         else:
             right = ghost
     p = wp.vec2d(_correction(ql[0], dl, left[0], gravity), _correction(qr[0], dh, right[0], gravity))
-    if f.kind[k] == 4:
+    if f.kind[k] >= 4:
         f.pressure[k] = p
         state = wp.where(a < 0, right, left)
+        if f.kind[k] == 5:
+            return _normal_depth_flux(f, k, state[0], state[1], state[2], gravity, cfl)
         return _inflow_flux(f, k, state[0], state[1], gravity, cfl)
     flux = fv2.primitive_contact(left, right, gravity, dry)
     f.pressure[k] = p

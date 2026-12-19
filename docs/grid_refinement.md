@@ -260,6 +260,17 @@ hydrostatic pressure. Inflow has no tangential momentum. For known
 supercritical inlet states this single prescribed quantity cannot specify
 depth and velocity independently.
 
+### Normal-depth outlet
+
+For a sloping channel, `water.set_boundary_normal_depth(side="east", friction_slope=0.0004)`
+replaces that side with a one-way outlet. Each face uses the positive
+Manning n of its interior cell. With outward velocity positive, the
+solver matches `u + 2√(gh)` to the wide-channel relation
+`u = √S × h^(2/3) / n`. It limits a steep rating to critical control and
+passes outward supercritical states through unchanged. The rating assumes
+a known energy slope and negligible downstream backwater. Use a prescribed
+stage when the receiving water controls the level.
+
 ### Water-only stepping
 
 For a mostly dry mesh use

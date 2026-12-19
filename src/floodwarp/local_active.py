@@ -20,7 +20,7 @@ def _seed(c: Cells, live: wp.array(dtype=wp.int32)):
 @wp.kernel
 def _exterior(f: Faces, interior: int, live: wp.array(dtype=wp.int32)):
     k = interior + wp.tid()
-    if f.kind[k] >= 3:  # Both stage and prescribed discharge can wet a dry cell.
+    if f.kind[k] == 3 or f.kind[k] == 4:  # Stage and discharge can wet a dry cell.
         wp.atomic_max(live, wp.max(f.conn.left[k], f.conn.right[k]), 1)
 
 
