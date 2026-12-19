@@ -89,6 +89,9 @@ The opt-in research solver `solver_method='fv2'` uses MUSCL reconstruction and S
 
 ## Native transport on dev
 
+Implicit CPU transport uses a packed V-cycle by default. See the
+[solver controls and numerical checks](docs/CPU_TRANSPORT.md).
+
 Live Warp transport now keeps accepted water receipts, coefficient assembly,
 solute and particle state, sediment exchange and rollback buffers on the
 hydraulic device. Shared transactions select this path automatically for Warp

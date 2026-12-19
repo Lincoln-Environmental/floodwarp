@@ -171,6 +171,7 @@ class SedimentTransportSolver(TransientTransportSolver):
             )
             backend.reset(concentration.reshape(self.grid.shape))
             backend.initialise_bed(bed, float(np.sum(suspended, dtype=np.float64)))
+        backend.packed_enabled = self.packed_enabled
         self.backend = backend
         self._water = problem.water_volume.copy()
         self.current_time = float(start_time)

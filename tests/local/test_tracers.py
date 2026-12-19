@@ -323,13 +323,32 @@ def test_dry_loading_stays_immobile_until_water_arrives(device):
     assert c.concentration()[0] == pytest.approx(3.0)
 
 
+def test_cpu_counterflow_uses_packed_correction():
+    grid = GridBuilder(extent=(0.0, 0.0, 2.0, 1.0), base_size=1.0).build_local()
+    flow = create_local_solver(grid, solver_method="fv2", device="cpu")
+    flow.set_water_depth(1.0)
+    tracer = flow.create_solute_transport([1.0, 0.0], advection="upwind")
+    reference = flow.create_solute_transport([1.0, 0.0], advection="upwind",
+                                             linear_preconditioner="diagonal")
+    water = flow.step_with_receipt(fixed_dt=0.01)
+    back = wp.clone(water.face_volumes)
+    back.fill_(1.0)
+    receipt = replace(water, counterflow_m3=back)
+    for model in (tracer, reference):
+        report = model.advance(receipt, rtol=1.e-12)
+        assert abs(report["mass_error"]) < 1.e-10
+    assert tracer._cpu_mixture._packed is not None
+    assert reference._cpu_mixture._packed is None
+    np.testing.assert_allclose(tracer.concentration(), reference.concentration(), atol=1.e-10, rtol=0.)
+
+
 def test_iteration_limits_and_replay(device):
     grid = GridBuilder(extent=(0.0, 0.0, 2.0, 1.0), base_size=1.0).build_local()
     flow = create_local_solver(grid, solver_method="fv2", device=device)
     flow.set_water_depth(1.0)
     water = flow.step_with_receipt(fixed_dt=0.01)
-    tracer = flow.create_solute_transport([1.0, 0.0])
-    reference = flow.create_solute_transport([1.0, 0.0])
+    tracer = flow.create_solute_transport([1.0, 0.0], linear_preconditioner="diagonal")
+    reference = flow.create_solute_transport([1.0, 0.0], linear_preconditioner="diagonal")
     # Exercise the same conditional graph via Warp's CPU capture when CUDA
     # is unavailable. Always compare to the host-controlled iteration loop.
     if device == "cpu":

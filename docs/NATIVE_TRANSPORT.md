@@ -88,9 +88,10 @@ backward Euler, with conservative source, sink and dry-event accounting.
 The default is SSP-RK2/MUSCL. NumPy and Warp implementations share the physical
 operator and acceptance tolerances; the implicit Warp path uses native FGMRES.
 
-For stationary backward Euler on one fully active FP64 layer, the Warp CPU
-backend offers `linear_preconditioner="packed"` for diagonal dispersion.
-See [CPU solver measurements](CPU_SOLVERS.md) for scope, costs and accuracy.
+Implicit CPU solute, coupled transport and suspended sediment use
+`linear_preconditioner="auto"` to select a packed V-cycle. Use `"diagonal"`
+for the original scaling. See [CPU transport](CPU_TRANSPORT.md) for the
+supported paths, conservation checks and one-step measurements.
 
 For live surface receipts, scalar dispersion `D` means `diag(D, D, 0)` in m²/s.
 Explicit diagonal coefficients and full symmetric horizontal tensors preserve

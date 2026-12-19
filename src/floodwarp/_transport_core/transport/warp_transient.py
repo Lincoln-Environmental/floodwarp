@@ -816,6 +816,9 @@ class WarpTransientTransportBackend(WarpTransportBackend):
         )
 
     def _apply_preconditioner(self, values: Any, output: Any) -> None:
+        if self._packed is not None:
+            self._packed.apply(values, output)
+            return
         wp.launch(
             _transient_precondition,
             dim=self.size,
@@ -840,6 +843,11 @@ class WarpTransientTransportBackend(WarpTransportBackend):
         restart: int,
     ) -> tuple[bool, int, float]:
         self._bind_stage(self._end_arrays)
+        from .packed_cpu import solute
+
+        # Rebind after every trial, including retries with changed water or flux.
+        if getattr(self, "packed_enabled", False):
+            self._packed = solute(self, float(np.asarray(self.timestep)[0]), transient=True)
         if self._krylov is None or self._krylov.restart != int(restart):
             self._krylov = WarpFGMRESWorkspace(
                 size=self.size,

@@ -88,7 +88,8 @@ class LocalSediment:
 
     def __init__(self, solver, initial_concentration=0., *, bed_inventory=0.,
                  settling_velocity=0., near_bed_factor=1., erosion_coefficient=0.,
-                 critical_shear_stress=1., advection=DEFAULT_LOCAL_ADVECTION):
+                 critical_shear_stress=1., advection=DEFAULT_LOCAL_ADVECTION,
+                 linear_preconditioner="auto"):
         g = self.graph = solver.graph
         self.time_s = solver.time
 
@@ -105,7 +106,8 @@ class LocalSediment:
                                  * parameter(near_bed_factor, "near-bed factor"))
         self.values = g.upload(parameter(initial_concentration, "initial concentration"))
         self._bed = g.upload(area*parameter(bed_inventory, "bed inventory"))
-        self._advect = LeafTransport(g, (g.n,), 0., self.time_s, advection=advection)
+        self._advect = LeafTransport(g, (g.n,), 0., self.time_s, advection=advection,
+                        linear_preconditioner=linear_preconditioner)
         self._mass, self._mobile, self._intermediate, self._candidate = (g.empty() for _ in range(4))
         self._potential, self._sink, self._fraction = (g.empty() for _ in range(3))
         self._eroded, self._deposited, self._next = (g.empty() for _ in range(3))

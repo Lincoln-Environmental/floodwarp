@@ -500,7 +500,6 @@ class WarpTransportBackend:
     :param device: Warp device identifier, including ``"cpu"`` for kernel checks.
     :param use_cuda_graphs: Capture fixed explicit stages on CUDA by default.
         Disable to execute the identical stage kernels without capture.
-    :param linear_preconditioner: Diagonal scaling or a CPU packed V-cycle.
     """
 
     name = "warp"
@@ -510,17 +509,18 @@ class WarpTransportBackend:
         *, linear_preconditioner: str = "diagonal",
     ) -> None:
         self.problem = problem
-        self._device = wp.get_device(device)
-        self.device = str(self._device)
-        if linear_preconditioner not in ("diagonal", "packed"):
-            raise ValueError("linear_preconditioner must be diagonal or packed.")
-        self._packed = None
-        if linear_preconditioner == "packed":
-            if not self._device.is_cpu:
-                raise ValueError("packed requires the Warp CPU backend.")
+        from .packed_cpu import enabled
+
+        self.packed_enabled = enabled(linear_preconditioner, device)
+        self._plane = None
+        if self.packed_enabled:
             from .packed import make_packed_cycle
 
-            self._packed = make_packed_cycle(problem)
+            self._plane = make_packed_cycle(problem)
+        self._packed = self._plane
+        self._packed_dt = None
+        self._device = wp.get_device(device)
+        self.device = str(self._device)
         self.shape = tuple(problem.shape)
         self.size = int(problem.size)
         self.n_faces = int(problem.n_faces)
@@ -976,8 +976,14 @@ class WarpTransportBackend:
         if method == "ssprk2":
             self._explicit_trial(advection)
         else:
-            if self._packed is not None:
-                self._packed.prepare(float(dt))
+            if self._packed_dt != dt:
+                from .packed_cpu import solute
+
+                if self._plane is None:
+                    self._packed = solute(self, dt)
+                else:
+                    self._plane.prepare(float(dt))
+                self._packed_dt = dt
             linear_converged, linear_iterations, linear_residual = self._implicit_trial(
                 relative_tolerance=relative_tolerance,
                 absolute_tolerance=absolute_tolerance,

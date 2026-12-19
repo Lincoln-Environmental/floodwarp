@@ -7,6 +7,7 @@ import warp as wp
 from warp.optim.linear import LinearOperator, bicgstab
 
 from ._leaf_faces import LeafFaces
+from ._transport_core.transport.packed_cpu import enabled, from_links
 
 wp.set_module_options({"enable_backward": False, "fuse_fp": False})
 
@@ -192,7 +193,9 @@ def _jacobi(g: Connections, w: Stencil, diag: wp.array(dtype=wp.float64),
 class FaceOperator:
     """Matrix-free application of accumulation, upwind drift and normal flux."""
 
-    def __init__(self, graph, stencil, *, diag=None, adv=None):
+    def __init__(self, graph, stencil, *, diag=None, adv=None, linear_preconditioner="auto"):
+        self.packed_enabled = enabled(linear_preconditioner, graph.device)
+        self._packed = None
         self.graph, self.stencil = graph, stencil
         self.diag = graph.empty() if diag is None else diag
         self.adv = graph.empty(graph.m) if adv is None else adv
@@ -206,6 +209,35 @@ class FaceOperator:
             offsets = wp.array([0, graph.n], dtype=wp.int32, device=graph.device)
         self.operator = LinearOperator((graph.n, graph.n), wp.float64, graph.device,
                                        self.apply, batch_offsets=offsets)
+
+        if self.packed_enabled:
+            self._cycle_operator = LinearOperator((graph.n, graph.n), wp.float64, graph.device,
+                                                  self._apply_cycle, batch_offsets=offsets)
+
+    def _apply_cycle(self, x, y, z, alpha, beta):
+        # BiCGSTAB uses the direct branch. Honour LinearOperator's general
+        # update convention too, including the y == z alias.
+        if alpha == 1. and beta == 0.:
+            self._packed.apply(x, z)
+        else:
+            values = alpha * self._packed.numpy(np.asarray(x))
+            if beta != 0.:
+                values += beta * np.asarray(y)
+            np.asarray(z)[:] = values
+
+    def _prepare_cycle(self):
+        g = self.graph
+        left, right = np.asarray(g.conn.left), np.asarray(g.conn.right)
+        diffusion = np.asarray(self.scale) * np.asarray(self.stencil.primary)
+        if self.counter.size:
+            diffusion += np.asarray(self.counter)
+        flow = np.asarray(self.adv)
+        self._packed = from_links(
+            1. / np.asarray(self.inverse), np.concatenate((right, left)),
+            np.concatenate((left, right)), np.concatenate((diffusion + np.maximum(flow, 0.),
+                                                            diffusion + np.maximum(-flow, 0.))),
+            previous=self._packed,
+        )
 
     def apply(self, x, y, z, alpha, beta):
         g = self.graph
@@ -222,7 +254,10 @@ class FaceOperator:
         g = self.graph
         wp.launch(_jacobi, dim=g.n, device=g.device, inputs=[
             g.conn, self.stencil, self.diag, self.scale, self.adv, self.counter, self.inverse])
-        it, error, tolerance = bicgstab(self.operator, rhs, result, M=self.inverse, tol=rtol,
+        if self.packed_enabled and g.m:
+            self._prepare_cycle()
+        preconditioner = self._cycle_operator if self._packed is not None else self.inverse
+        it, error, tolerance = bicgstab(self.operator, rhs, result, M=preconditioner, tol=rtol,
                                         atol=atol, maxiter=maxiter, check_every=4,
                                         use_cuda_graph=g.device.is_cuda)
         if not math.isfinite(error) or error > tolerance:
@@ -529,7 +564,10 @@ class LeafTransport:
     with a shared temperature. Dispersion is in m²/s. State stays on the device.
     """
 
-    def __init__(self, graph, shape, initial, time_s, *, capacity_m3=0., signed=False, advection=DEFAULT_LOCAL_ADVECTION):
+    def __init__(self, graph, shape, initial, time_s, *, capacity_m3=0., signed=False,
+                 advection=DEFAULT_LOCAL_ADVECTION, linear_preconditioner="auto"):
+        enabled(linear_preconditioner, graph.device)
+        self.linear_preconditioner = linear_preconditioner
         self.advection = advection
         self._muscl = None
         self._empty_limits = wp.empty(0, dtype=wp.vec2d, device=graph.device)
@@ -707,7 +745,8 @@ class LeafTransport:
         diffuse = bool(dispersion and g.m)
         if diffuse:
             if self.op is None:
-                self.op = FaceOperator(g, g.stencil(), adv=self._adv, diag=self._diag)
+                self.op = FaceOperator(g, g.stencil(), adv=self._adv, diag=self._diag,
+                                       linear_preconditioner=self.linear_preconditioner)
                 self.fraction = g.fraction
             self.op.counter = counter
             wp.launch(_coeff, dim=g.m, device=g.device, inputs=[
@@ -773,9 +812,10 @@ class LeafTransport:
 class LeafHeat(LeafTransport):
     """Passive sensible heat in water-equivalent units, including immobile capacity."""
 
-    def __init__(self, graph, shape, initial, time_s, *, solid_capacity_m3=0., advection=DEFAULT_LOCAL_ADVECTION):
+    def __init__(self, graph, shape, initial, time_s, *, solid_capacity_m3=0.,
+                 advection=DEFAULT_LOCAL_ADVECTION, linear_preconditioner="auto"):
         super().__init__(graph, shape, initial, time_s, capacity_m3=solid_capacity_m3,
-                         signed=True, advection=advection)
+                         signed=True, advection=advection, linear_preconditioner=linear_preconditioner)
 
     def temperature(self):
         return self.concentration()

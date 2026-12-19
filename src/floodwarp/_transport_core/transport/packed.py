@@ -82,12 +82,13 @@ def _coarsen(mass, loss, east, north):
 
 
 def make_packed_cycle(problem):
-    """Use the ordinary diagonal path when there is no interior diffusion."""
+    """Specialise the fully wet diffusion problem. Other systems use packed CSR."""
     if (type(problem.grid) is not StructuredGrid3D or problem.shape[0] != 1
-            or not problem.active.all() or problem.storage_dtype != np.float64):
-        raise ValueError("packed requires one fully active FP64 StructuredGrid3D layer.")
+            or not problem.active.all() or problem.storage_dtype != np.float64
+            or np.any(problem.face_flow)):
+        return None
     if any(np.any(problem.dispersion[..., i, j]) for i, j in ((0, 1), (0, 2), (1, 2))):
-        raise ValueError("packed requires scalar or diagonal dispersion.")
+        return None
     mass = problem.water_volume.reshape(problem.shape[1:])
     east, north = _links(problem, 1), _links(problem, 3)
     if not (east.any() or north.any()):
@@ -129,5 +130,5 @@ class PackedCycle:
 
     def apply(self, values, output):
         # Warp CPU arrays expose zero-copy NumPy views. No transfer or conversion.
-        _cycle(values.numpy(), output.numpy(), self.offsets, self.widths, self.east,
+        _cycle(np.asarray(values), np.asarray(output), self.offsets, self.widths, self.east,
                self.north, self.diagonal, self.dt, self.rhs, self.x)

@@ -1,8 +1,7 @@
 # CPU scheduling, local timesteps and packed transport
 
-FloodWarp advances the surface shallow-water equations explicitly. A packed
-multigrid V-cycle can help the linear system in stationary implicit solute
-transport. For the surface equations the useful changes are in work selection,
+FloodWarp advances the surface shallow-water equations explicitly. Implicit CPU
+solute and suspended-sediment transport use a packed multigrid V-cycle. For the surface equations the useful changes are in work selection,
 memory access and the cost of dispatching steps.
 
 ## Choosing an execution path
@@ -27,32 +26,12 @@ memory access and the cost of dispatching steps.
   schedule extra cells across barriers or during widespread rain. Check
   `buffered_cell_classifications` and compare local depths with a refined
   global timestep. The base CFL is still fixed within each macrostep.
-- For a stationary, fully wet, fully active FP64 `StructuredGrid3D` layer with
-  scalar or axis-aligned dispersion, try the following solver.
-
-```python
-from floodwarp.transport import TransportSolver
-
-solver = TransportSolver(
-    problem, backend="warp", device="cpu",
-    method="backward_euler", advection="upwind",
-    linear_preconditioner="packed",
-)
-```
-
-The default preconditioner remains diagonal. When no interior diffusion links
-exist, both choices take that diagonal path. Explicit transport, live
-hydraulic receipts, changing water storage, inactive masks, terrain meshes,
-multiple layers, full cross tensors and CUDA are outside the packed path.
-
-The preconditioner stores all levels in contiguous CPU buffers. Each 2 × 2
-aggregate sums storage, sinks and parallel face conductances. Coarse matrices
-are the Galerkin projection of the diffusion operator with extraction, boundary
-losses and outgoing advection on the diagonal. A cycle uses forward and
-backward Gauss–Seidel, summed residuals and piecewise constant corrections.
-Numba reads Warp CPU arrays through shared NumPy views. A changed trial
-duration updates every diagonal. FGMRES retains the full upwind operator,
-true residual, positivity checks, mass budget and retry policy.
+- For CPU solute and sediment, select `method="backward_euler"` and
+  `advection="upwind"` to run an implicit step. The default
+  `linear_preconditioner="auto"` selects the packed V-cycle. Explicit
+  SSPRK2 keeps its original stepping scheme and CFL limits.
+  [CPU transport](CPU_TRANSPORT.md) gives the numerical contract, the
+  diagonal override and timings with the current implementation.
 
 ## Raster forcing and diagnostics
 
@@ -148,7 +127,7 @@ final depths. The original unbuffered mixed-precision schedule also triggered
 the negative-depth guard on the 160 × 80 release regression. The buffered
 case completed in FP64, FP32 and mixed precision. The safeguard remains active.
 
-### Implicit solute transport
+### Earlier single-layer implicit solute measurements
 
 The closed 256 × 256 grid uses 1 m cells, a Gaussian and a rectangular pulse
 over a constant background. Each run accepts one 1 s backward Euler step

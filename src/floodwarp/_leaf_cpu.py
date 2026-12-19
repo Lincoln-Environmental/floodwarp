@@ -1,7 +1,10 @@
 """Serial Warp CPU implementation of the conservative upwind iteration."""
+import numpy as np
+from scipy import sparse
 import warp as wp
 
 from .leaf_transport import Connections
+from ._transport_core.transport.packed_cpu import from_links
 
 wp.set_module_options({"enable_backward": False, "fuse_fp": False})
 
@@ -51,20 +54,66 @@ def _solve(g: Connections, q: wp.array(dtype=wp.float64), back: wp.array(dtype=w
 
 
 class CpuMixture:
-    """One CPU launch per solve with reusable scratch space."""
+    """Bounded upwind sweeps with optional packed defect correction."""
 
     def __init__(self, graph):
         self.offsets = wp.empty(graph.n+1, dtype=wp.int32, device="cpu")
         self.donors = wp.empty(2*graph.m, dtype=wp.int32, device="cpu")
         self.weights = graph.empty(2*graph.m)
 
+        self._packed = None
+
+    def _prepare(self, tracer):
+        # Use the exact positive transfers already assembled by the sweeps,
+        # including counterflow and the limiter's normal-dispersion fallback.
+        n = tracer.graph.n
+        ptr = np.asarray(self.offsets)
+        nnz = int(ptr[-1])
+        cols = np.asarray(self.donors)[:nnz]
+        rates = np.asarray(self.weights)[:nnz]
+        self._packed = from_links(
+            np.asarray(tracer._diag), np.repeat(np.arange(n, dtype=np.int32), np.diff(ptr)),
+            cols, rates, previous=self._packed,
+        )
+        return sparse.csr_matrix((rates, cols, ptr), shape=(n, n))
+
+    def _correct(self, tracer, links):
+        if self._packed is None:
+            return False
+        diag, rhs = np.asarray(tracer._diag), np.asarray(tracer.rhs)
+        current = np.asarray(tracer._candidate)
+        residual = rhs + links @ current - diag * current
+        trial = current + self._packed.numpy(residual)
+        if not np.isfinite(trial).all() or (not tracer.signed and np.any(trial < 0.)):
+            return False
+        # The exact fixed-point defect must decrease. A subsequent ordinary
+        # sweep still owns the concentration convergence and positivity check.
+        after = rhs + links @ trial - diag * trial
+        if not np.max(np.abs(after / diag)) < np.max(np.abs(residual / diag)):
+            return False
+        current[:] = trial
+        return True
+
     def solve(self, tracer, normal, rtol, atol, limit):
-        wp.launch(_solve, dim=1, device="cpu", inputs=[
-            tracer.graph.conn, tracer._adv, normal, tracer.rhs, tracer._diag, tracer._candidate,
-            tracer._work, self.offsets, self.donors, self.weights, rtol, atol, limit, tracer._progress])
-        sweeps = int(tracer._progress.numpy()[0])
-        if sweeps < 0:
-            raise ArithmeticError("Local upwind solve failed. Reduce the interval or increase maxiter.")
-        if sweeps % 2:
-            wp.copy(tracer._candidate, tracer._work)
-        return sweeps
+        # Most small-CFL transfers finish within the first four sweeps.
+        # Construct levels only for a system that still needs iteration.
+        accelerate = tracer.linear_preconditioner != "diagonal" and tracer.graph.m > 0
+        links = None
+        done = 0
+        while done < limit:
+            count = min(4, limit-done) if accelerate else limit-done
+            wp.launch(_solve, dim=1, device="cpu", inputs=[
+                tracer.graph.conn, tracer._adv, normal, tracer.rhs, tracer._diag, tracer._candidate,
+                tracer._work, self.offsets, self.donors, self.weights, rtol, atol, count, tracer._progress])
+            sweeps = int(tracer._progress.numpy()[0])
+            if sweeps >= 0:
+                if sweeps % 2:
+                    wp.copy(tracer._candidate, tracer._work)
+                return done + sweeps
+            done += count
+            if accelerate and limit-done >= 2:
+                if links is None:
+                    links = self._prepare(tracer)
+                accelerate = self._correct(tracer, links)
+                done += int(accelerate)
+        raise ArithmeticError("Local upwind solve failed. Reduce the interval or increase maxiter.")

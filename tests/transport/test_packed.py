@@ -52,36 +52,39 @@ def test_nonuniform_flow_sources_and_dispersion_against_numpy():
 
 def test_packed_scope_and_default():
     grid = StructuredGrid3D(3, 2, 1)
-    problem = TransportProblem(grid, 1.0, 0.0, 0.0, 0.0)
-    assert TransportSolver(problem, backend="warp").backend._packed is None
+    problem = TransportProblem(grid, 1., 0., 0., 0.)
+    assert not TransportSolver(problem, backend="warp").backend.packed_enabled
     with pytest.raises(ValueError, match="linear_preconditioner"):
         TransportSolver(problem, linear_preconditioner="typo")
-    for kwargs in (dict(backend="warp"), dict(method="backward_euler", advection="upwind")):
-        with pytest.raises(ValueError, match="Warp CPU"):
-            TransportSolver(problem, linear_preconditioner="packed", **kwargs)
-    bad = [
+    with pytest.raises(ValueError, match="backward_euler"):
+        TransportSolver(problem, backend="warp", linear_preconditioner="packed")
+    options = dict(backend="warp", method="backward_euler", advection="upwind")
+    solver = TransportSolver(problem, **options)
+    solver.run(0.2, stop_time=0.1)
+    assert solver.backend._packed is None  # storage only
+    for domain, kwargs in [
         (StructuredGrid3D(2, 2, 2), {}),
-        (StructuredGrid3D(2, 1, 1, active=np.array([[[True, False]]])), {}),
+        (StructuredGrid3D(3, 1, 1, active=np.array([[[True, True, False]]])), {}),
         (grid, dict(precision_policy=PrecisionPolicy(storage_dtype=np.float32))),
         (grid, dict(dispersion=np.broadcast_to(
             [[1.0, 0.1, 0.0], [0.1, 1.0, 0.0], [0.0, 0.0, 1.0]], grid.shape + (3, 3),
         ))),
-    ]
-    for unsupported, options in bad:
-        with pytest.raises(ValueError, match="packed requires"):
-            _solve(TransportProblem(unsupported, 1., 0., 0., 0., **options), 0.2)
+    ]:
+        kwargs.setdefault("dispersion", 1.0)
+        solver = TransportSolver(TransportProblem(domain, 1., 0., 0., 0., **kwargs), **options)
+        solver.run(0.25, stop_time=0.125)
+        assert solver.backend._packed is not None
 
 
-def test_advection_without_interior_dispersion_uses_diagonal():
+def test_advection_without_interior_dispersion_uses_donor_links():
     grid = StructuredGrid3D(13, 7, 1)
     problem = TransportProblem(grid, 1., 0.1, 0., 0., inflow_concentrations={"xmin": 0.25})
-    options = dict(backend="warp", method="backward_euler", advection="upwind")
-    solver = TransportSolver(problem, linear_preconditioner="packed", **options)
-    assert solver.backend._packed is None
-    baseline = TransportSolver(problem, **options).run(0.5, stop_time=1.)
+    options = dict(backend="warp", method="backward_euler", advection="upwind", linear_relative_tolerance=1.e-11)
+    solver = TransportSolver(problem, **options)
+    baseline = TransportSolver(problem, linear_preconditioner="diagonal", **options).run(0.5, stop_time=1.)
     candidate = solver.run(0.5, stop_time=1.)
-    assert candidate.linear_iterations == baseline.linear_iterations
-    np.testing.assert_array_equal(candidate.final_concentration, baseline.final_concentration)
+    assert solver.backend._packed is not None
+    np.testing.assert_allclose(candidate.final_concentration, baseline.final_concentration, atol=1.e-10, rtol=0)
 
 
 def test_packed_odd_grid_operators_equal_galerkin_projection():
