@@ -6,8 +6,6 @@ uses independent cell updates and gather-only restriction on both devices.
 FGMRES retains the original face operator and true-residual acceptance test.
 """
 
-from itertools import islice
-
 import numpy as np
 import warp as wp
 
@@ -90,7 +88,46 @@ def _smooth(level: _Level, timestep: wp.array(dtype=wp.float64)):
     level.x[i] = (wp.float64(1.0) - _OMEGA) * level.work[i] + _OMEGA * level.inverse[i] * value
 
 
-class WarpDiffusionCycle:
+class PackedWarpCycle:
+    """Packed device arrays shared by dynamic pressure and stationary diffusion."""
+
+    def __init__(self, shapes, timestep, *, links=None):
+        self.device = timestep.device
+        self.timestep = timestep
+        count = sum(ny * nx for ny, nx in shapes)
+        self.inverse = wp.empty(count, dtype=wp.float64, device=self.device)
+        if links is None:
+            # Dynamic operators overwrite every link before applying a cycle.
+            east, north = wp.empty_like(self.inverse), wp.empty_like(self.inverse)
+        else:
+            east, north = links
+        rhs, x, work = (wp.empty_like(self.inverse) for _ in range(3))
+        self.levels = []
+        start = 0
+        for ny, nx in shapes:
+            stop = start + nx * ny
+            level = _Level()
+            level.width = nx
+            level.east = east[start:stop]
+            level.north = north[start:stop]
+            level.inverse = self.inverse[start:stop]
+            level.rhs = rhs[start:stop]
+            level.x = x[start:stop]
+            level.work = work[start:stop]
+            self.levels.append(level)
+            start = stop
+
+    def _enqueue(self):
+        wp.launch(_start, dim=self.levels[0].x.size, device=self.device, inputs=[self.levels[0]])
+        for fine, coarse in zip(self.levels, self.levels[1:]):
+            wp.launch(_restrict, dim=coarse.x.size, device=self.device, inputs=[fine, coarse, self.timestep])
+        for depth in range(len(self.levels) - 2, -1, -1):
+            fine = self.levels[depth]
+            wp.launch(_prolong, dim=fine.x.size, device=self.device, inputs=[fine, self.levels[depth + 1]])
+            wp.launch(_smooth, dim=fine.x.size, device=self.device, inputs=[fine, self.timestep])
+
+
+class WarpDiffusionCycle(PackedWarpCycle):
     """Keep the stationary hierarchy and all iteration buffers on the solver device."""
 
     @classmethod
@@ -103,33 +140,13 @@ class WarpDiffusionCycle:
             )
         return cls(fields, timestep, use_graph=use_graph)
 
-    def __init__(self, fields, timestep, *, use_graph, max_levels=None):
-        self.device = timestep.device
-        self.timestep = timestep
-        # The pressure operator has a bounded Courant number. Its truncated
-        # cycle uses one damped diagonal solve on the last aggregate grid.
-        # Stationary diffusion still coarsens all the way to one unknown.
-        levels = list(islice(plane_levels(*fields), max_levels))
+    def __init__(self, fields, timestep, *, use_graph):
+        levels = list(plane_levels(*fields))
         self.mass, self.rate, east, north = (
-            wp.array(np.concatenate(parts, axis=None), dtype=wp.float64, device=self.device)
+            wp.array(np.concatenate(parts, axis=None), dtype=wp.float64, device=timestep.device)
             for parts in zip(*levels, strict=True)
         )
-        self.inverse = wp.empty_like(self.mass)
-        rhs, x, work = (wp.empty_like(self.mass) for _ in range(3))
-        self.levels = []
-        start = 0
-        for mass, *_ in levels:
-            stop = start + mass.size
-            level = _Level()
-            level.width = mass.shape[1]
-            level.east = east[start:stop]
-            level.north = north[start:stop]
-            level.inverse = self.inverse[start:stop]
-            level.rhs = rhs[start:stop]
-            level.x = x[start:stop]
-            level.work = work[start:stop]
-            self.levels.append(level)
-            start = stop
+        super().__init__([mass.shape for mass, *_ in levels], timestep, links=(east, north))
         self.graph = None
         if use_graph:
             # Addresses stay fixed across columns, restarts and timestep changes.
@@ -151,15 +168,6 @@ class WarpDiffusionCycle:
             inputs=[self.mass, self.rate, dt],
             outputs=[self.inverse],
         )
-
-    def _enqueue(self):
-        wp.launch(_start, dim=self.levels[0].x.size, device=self.device, inputs=[self.levels[0]])
-        for fine, coarse in zip(self.levels, self.levels[1:]):
-            wp.launch(_restrict, dim=coarse.x.size, device=self.device, inputs=[fine, coarse, self.timestep])
-        for depth in range(len(self.levels) - 2, -1, -1):
-            fine = self.levels[depth]
-            wp.launch(_prolong, dim=fine.x.size, device=self.device, inputs=[fine, self.levels[depth + 1]])
-            wp.launch(_smooth, dim=fine.x.size, device=self.device, inputs=[fine, self.timestep])
 
     def apply(self, values, output):
         """Apply one cycle with no host transfer of Krylov vectors or coarse solves."""

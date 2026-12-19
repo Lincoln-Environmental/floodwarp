@@ -211,6 +211,16 @@ def test_pressure_switch_matches_independent_dense_solve(device):
                     matrix[j, i] -= weight
         exact = np.linalg.solve(matrix, solve.b.numpy())
         np.testing.assert_allclose(solve.delta.numpy(), exact, atol=1e-11, rtol=1e-9)
+        if not polynomial:
+            # Verify each coarse diagonal against P.T A P on partial blocks.
+            for index, level in enumerate(solve.mg.levels[1:], start=1):
+                span = 2**index
+                parents = (y // span) * level.width + x // span
+                prolong = np.eye(level.x.size)[parents.ravel()]
+                diagonal = np.diag(prolong.T @ matrix @ prolong)
+                np.testing.assert_allclose(
+                    level.inverse.numpy(), 1.0 / diagonal, rtol=2e-14, atol=0.0
+                )
         _assert_balanced(model)
 
 

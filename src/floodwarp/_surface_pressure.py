@@ -6,8 +6,6 @@ the packed hierarchy on the solver device. The preconditioner is symmetric
 by construction (one damped Jacobi pass on either side of each correction).
 """
 
-import itertools
-
 import numpy as np
 import warp as wp
 
@@ -18,7 +16,7 @@ from floodwarp._transport_core.backend.warp_vector import (
     store_partial,
 )
 from floodwarp._transport_core.transport.warp_multigrid import (
-    WarpDiffusionCycle,
+    PackedWarpCycle,
     _Level,
 )
 
@@ -32,7 +30,7 @@ FAILED = 5
 
 
 @wp.kernel(enable_backward=False)
-def _coarse(fine: _Level, coarse: _Level, mass: wp.array(dtype=wp.float64)):
+def _coarse(fine: _Level, coarse: _Level, nx: int, ny: int, span: int):
     # Gather only links crossing an aggregate boundary. Count each exactly once.
     p = wp.tid()
     x = 2 * (p % coarse.width)
@@ -57,7 +55,12 @@ def _coarse(fine: _Level, coarse: _Level, mass: wp.array(dtype=wp.float64)):
             south += fine.north[i + col - fine.width]
     coarse.east[p] = east
     coarse.north[p] = north
-    coarse.inverse[p] = wp.float64(1.0) / (mass[p] + west + east + south + north)
+    # The fine mass is the identity. Each aggregate has one unit per child,
+    # including the smaller blocks on the last row or column.
+    width = wp.min(span, nx - (p % coarse.width) * span)
+    height = wp.min(span, ny - (p / coarse.width) * span)
+    mass = wp.float64(width) * wp.float64(height)
+    coarse.inverse[p] = wp.float64(1.0) / (mass + west + east + south + north)
 
 
 @wp.func
@@ -198,7 +201,7 @@ class SurfacePressure:
         self.device = wp.get_device(device)
         self.count = int(np.prod(shape))
         self.delta = wp.zeros(self.count, dtype=wp.float64, device=device)
-        self.b, self.p, self.ap = (wp.empty_like(self.delta) for _ in range(3))
+        self.b, self.p = wp.empty_like(self.delta), wp.empty_like(self.delta)
         self.denominator = wp.empty(1, dtype=wp.float64, device=device)
         self.rho = wp.zeros(1, dtype=wp.float64, device=device)
         self.again = wp.zeros(1, dtype=wp.int32, device=device)
@@ -206,18 +209,22 @@ class SurfacePressure:
         self.ops = WarpVectorOps(
             device=device, dtype=np.float64, size=self.count, reduction_dtype=np.float64
         )
-        # Time and gravity are included in the face weights.
-        fields = (np.ones(shape),) + (np.zeros(shape),) * 3
-        self.mg = WarpDiffusionCycle(
-            fields,
-            wp.ones(1, dtype=wp.float64, device=device),
-            use_graph=False,
-            max_levels=max_levels,
+        # The gravity Courant bound limits how far corrections propagate.
+        # A truncated cycle ends with a damped diagonal solve. The uncapped
+        # validation control coarsens down to a single unknown.
+        ny, nx = shape
+        shapes = [(ny, nx)]
+        while (ny, nx) != (1, 1) and (max_levels is None or len(shapes) < max_levels):
+            ny, nx = (ny + 1) // 2, (nx + 1) // 2
+            shapes.append((ny, nx))
+        self.mg = PackedWarpCycle(
+            shapes, wp.ones(1, dtype=wp.float64, device=self.device)
         )
         self.level = self.mg.levels[0]
         self.r = self.level.rhs
-        offsets = np.cumsum([0] + [level.x.size for level in self.mg.levels])
-        self.mass = [self.mg.mass[a:b] for a, b in itertools.pairwise(offsets)]
+        # Prolongation scratch dies before A p is formed. The next cycle
+        # starts after the PCG update has consumed A p.
+        self.ap = self.level.work
 
     def launch(self, kernel, *args, dim=None):
         wp.launch(kernel, dim=dim or self.count, device=self.device, inputs=list(args))
@@ -262,7 +269,7 @@ class SurfacePressure:
     def preload(self):
         for module in (
             __name__,
-            WarpDiffusionCycle.__module__,
+            PackedWarpCycle.__module__,
             WarpVectorOps.__module__,
         ):
             wp.load_module(
@@ -285,7 +292,9 @@ class SurfacePressure:
                     _coarse,
                     self.mg.levels[j],
                     coarse,
-                    self.mass[j + 1],
+                    self.shape[1],
+                    self.shape[0],
+                    1 << (j + 1),
                     dim=coarse.x.size,
                 )
         wp.capture_while(self.again, while_body=self.iteration)
