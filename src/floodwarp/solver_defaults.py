@@ -74,4 +74,8 @@ def saved_solver_options(*, options):
             restored.setdefault("cfl_trace_revision", 1)
     if method == "fv1_hancock":
         restored.setdefault("manning_precision", "fp64")
+        if restored.get("implicit_gravity"):
+            # Saved pressure options predate the local default. Historically
+            # only a local solve recorded this flag in its configuration.
+            restored.setdefault("local_switching", False)
     return restored

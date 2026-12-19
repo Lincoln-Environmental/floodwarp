@@ -32,8 +32,10 @@ saved Python options. A saved configuration without a solver selects
 historical FV1. An explicit historical `fv1_hancock` without a limiter uses MC.
 Omitted bed, CFL and Manning arithmetic options in saved configurations resolve
 to constant-bed FV1, the historical FV1 depth bound and FP64 Hancock.
-Store the resolved method, limiter and arithmetic options when saving a
-fresh configuration. For older LI
+For saved implicit Hancock options, `create_model_from_config` interprets
+an omitted `local_switching` as the historical whole-grid switch. Store the
+resolved method, limiter, arithmetic options and `local_switching` setting
+when saving a fresh configuration. For older LI
 configurations explicitly specify `li`. `initial_depth` or `initial_stage`
 accepts a scalar or spatial field;
 they are mutually exclusive. Stages require `stage_datum` matching terrain.

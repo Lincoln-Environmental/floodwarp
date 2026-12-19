@@ -1,13 +1,50 @@
 import numpy as np
 import pytest
-from floodwarp.inputs import read_aligned_field, read_terrain, terrain_from_array, write_raster
-from floodwarp.model import advance, create_model, diagnostics, load_checkpoint, save_checkpoint
+
+from floodwarp.inputs import (
+    read_aligned_field,
+    read_terrain,
+    terrain_from_array,
+    write_raster,
+)
+from floodwarp.model import (
+    advance,
+    create_model,
+    create_model_from_config,
+    diagnostics,
+    load_checkpoint,
+    save_checkpoint,
+)
 
 
 def terrain():
     return terrain_from_array(
         elevation=np.zeros((4, 5)), dx=2.0, dy=2.0, row_order='south_to_north', vertical_datum='local'
     )
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_saved_pressure_options_replay_historical_switch(tmp_path, local):
+    grid = terrain()
+    options = {
+        "solver_method": "fv1_hancock",
+        "limiter": "adaptive",
+        "manning_precision": "fp32_power",
+        "implicit_gravity": True,
+        "initial_depth": 1.0,
+    }
+    original = create_model(terrain=grid, local_switching=local, **options)
+    advance(model=original, end_time=0.5)
+    path = tmp_path / "pressure.npz"
+    save_checkpoint(model=original, path=path)
+    if local:
+        options["local_switching"] = True
+    restored = create_model_from_config(terrain=grid, options=options)
+    load_checkpoint(model=restored, path=path)
+    assert restored.solver.integration == original.solver.integration
+    assert restored.solver.time == original.solver.time
+    assert ("local_switching" in options) == local
+    assert create_model(terrain=grid, **options).identity["numerical"]["local_switching"]
 
 
 def test_array_rain_mass_and_disk_restart(tmp_path):

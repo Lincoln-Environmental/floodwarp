@@ -150,6 +150,9 @@ in all three modes. To resume an older whole-grid pressure checkpoint,
 set `local_switching=False` alongside `implicit_gravity=True`. Older local
 checkpoints work with the new implicit default. Resuming a local solve can
 produce small differences within the pressure tolerance.
+For saved Python options, `create_model_from_config` keeps the historical
+whole-grid behaviour when the switch is absent. Save `local_switching=True`
+explicitly when recording new local options.
 
 ## Where the work went
 
