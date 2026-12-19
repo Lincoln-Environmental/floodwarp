@@ -229,6 +229,27 @@ operator, source law, precision, CFL or checkpoint serializer is changed.
 
 ### Experimental Hancock scheduling and timestep controls
 
+For deep, slowly moving water, the Python factories accept
+`implicit_gravity=True`. The pressure step requires dense, compact adaptive
+Hancock with uniform square cells, FP64 contact-HLL and predictor, the
+legacy CFL and one-sided free boundaries. Omit both gravity options to run
+the default explicit solver.
+
+Add `local_switching=True` to the pressure option for a small front in
+otherwise smooth, wet water. Every trial rebuilds the explicit band on
+the device. Up to a quarter of the active cells can take ten shorter
+Hancock steps while the rest take one pressure step. The whole grid can
+still switch to explicit at high speeds, wide fronts, or when the band
+touches dry cells or a prescribed stage. The option changes checkpoint
+identity. Both gravity options exclude the derivative solvers.
+
+In the `run_device_loop` result, `local_steps` counts accepted pressure steps
+with subcycling, `local_substeps` counts their short steps and
+`local_peak_cells` gives the largest band. Divide `local_cell_steps` by
+`local_steps` for mean band size when the latter is positive.
+`execution_diagnostics()` includes `local_capacity_cells` and
+`local_workspace_bytes`. See the [full-solver measurements](../validation/warp_efficiency_review/LOCAL_SWITCHING.md).
+
 For mostly dry GPU runs, select `solver_method="hancock", execution_mode="tiles"`.
 The 32 × 4 tile schedule includes active sources, positive depth and
 prescribed-stage faces. A seed on a tile edge also schedules the tile

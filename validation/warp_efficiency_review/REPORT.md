@@ -5,6 +5,10 @@ the new `implicit_gravity=True` option and explicit tile scheduling with
 the original default adaptive MUSCL–Hancock solver. It includes both
 momentum components, wetting, drying, sources and water accounting.
 
+The [local switching experiment](LOCAL_SWITCHING.md) tests whether a
+small wet front can use explicit Hancock substeps while the remainder of
+the same connected grid advances with one pressure solve.
+
 The earlier studies below isolate individual changes. They compare matched
 Hancock schedules, stationary transport preconditioners and a reduced
 gravity-wave experiment. Each section has its own baseline.

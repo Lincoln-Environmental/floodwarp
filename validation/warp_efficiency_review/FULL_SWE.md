@@ -22,6 +22,11 @@ print(stats["pressure_steps"], stats["steps"], stats["pressure_retries"])
 
 Use a fresh model for the explicit comparison and omit `implicit_gravity`.
 
+For a localized wet front in a smooth basin, see the subsequent
+[local switching comparison](LOCAL_SWITCHING.md). It adds
+`local_switching=True` and times both earlier methods alongside it.
+The results below use whole-grid switching.
+
 ## What changed in the comparison
 
 The baseline is the public `create_overland_solver` factory on
