@@ -4435,6 +4435,39 @@ def lts_compact_face_levels_kernel(
         indices[position] = j * levels.shape[1] + i
 
 
+_LTS_FP32 = wp.constant(int(WP_FLOAT is wp.float32))
+
+
+@wp.func
+def _lts_source_volume(
+    current: wp.float64, area: wp.float64, rain: WP_FLOAT, other: WP_FLOAT,
+    infiltration: WP_FLOAT, h: WP_FLOAT, h_new: WP_FLOAT,
+):
+    # Differencing rounded FP32 depths can erase a source entirely. Use
+    # the same increments for continuity and accounting, limiting the
+    # withdrawal to the actual storage (including the pending volume).
+    loss = wp.float64(infiltration)
+    delta = wp.float64(h_new - h) * area
+    if _LTS_FP32 == 1:
+        addition = wp.float64(rain) + wp.float64(other)
+        loss = wp.min(loss, current / area + addition)
+        delta = (addition - loss) * area
+        h_new = WP_FLOAT((current + delta) / area)
+    return delta, loss, h_new
+
+
+@wp.func
+def _lts_outflow_factor(requested: wp.float64, available: wp.float64, epsilon: WP_FLOAT):
+    alpha = wp.float64(1.0)
+    if requested > wp.float64(0.0):
+        alpha = wp.min(alpha, available / (requested + wp.float64(epsilon)))
+        if _LTS_FP32 == 1 and alpha < wp.float64(1.0):
+            # Allow two FP32 roundings, in alpha and in q * alpha, so a
+            # draining cell cannot export more than its FP64 volume.
+            alpha = alpha * (wp.float64(1.0) - wp.float64(1.1920928955078125e-7))
+    return WP_FLOAT(alpha)
+
+
 @wp.kernel
 def lts_apply_sources_indexed_kernel(
     indices: wp.array(dtype=wp.int32),
@@ -4575,16 +4608,18 @@ def lts_apply_sources_indexed_kernel(
         i_depth = wp.min(i_cap * dt, h_after_sources)
         h_new = h_after_sources - i_depth
 
-    delta_volume = wp.float64(h_new - h) * cell_area
+    delta_volume, metered, h_after = _lts_source_volume(
+        current_volume, cell_area, r_depth, o_depth, i_depth, h, h_new,
+    )
     pending_flux_volume[j, i] = pending_flux_volume[j, i] + delta_volume
-    effective_depth[j, i] = wp.max(WP_FLOAT(0.0), h_new)
+    effective_depth[j, i] = wp.max(WP_FLOAT(0.0), h_after)
 
     if infiltration_method == 1 or infiltration_method == 3:
-        cumulative_infiltration[j, i] = cumulative + i_depth
+        cumulative_infiltration[j, i] = cumulative + WP_FLOAT(metered)
 
     applied_rain[j, i] = applied_rain[j, i] + wp.float64(r_depth)
     applied_other[j, i] = applied_other[j, i] + wp.float64(o_depth)
-    applied_infil[j, i] = applied_infil[j, i] + wp.float64(i_depth)
+    applied_infil[j, i] = applied_infil[j, i] + metered
 
 
 @wp.kernel
@@ -4785,9 +4820,7 @@ def lts_limit_outflow_indexed_kernel(
     available = wp.float64(water_depth[j, i]) * cell_area + pending_flux_volume[j, i]
     available = wp.max(wp.float64(0.0), available)
 
-    alpha = WP_FLOAT(1.0)
-    if requested_out > wp.float64(0.0):
-        alpha = WP_FLOAT(wp.min(wp.float64(1.0), available / (requested_out + wp.float64(epsilon))))
+    alpha = _lts_outflow_factor(requested_out, available, epsilon)
 
     if alpha < WP_FLOAT(1.0):
         if _lts_face_is_scheduled(east_level, tick) == 1 and qx_east > WP_FLOAT(0.0):
@@ -4914,6 +4947,32 @@ def lts_commit_qy_volume_indexed_kernel(
     qy[j, i] = q
 
 
+@wp.func
+def _lts_commit_depth(
+    water_depth: wp.array2d(dtype=WP_FLOAT), pending: wp.array2d(dtype=wp.float64),
+    j: int, i: int, dx: WP_FLOAT, dy: WP_FLOAT, tolerance: WP_FLOAT,
+    error_flag: wp.array(dtype=wp.int32),
+):
+    area = wp.float64(dx) * wp.float64(dy)
+    volume = pending[j, i]
+    old = water_depth[j, i]
+    new = old + WP_FLOAT(volume / area)
+    remainder = wp.float64(0.0)
+    if _LTS_FP32 == 1:
+        # The unused fraction of an FP32 depth increment stays in the
+        # existing FP64 volume register for the next source or face flux.
+        new = WP_FLOAT(wp.float64(old) + volume / area)
+        remainder = volume - (wp.float64(new) - wp.float64(old)) * area
+    if new < WP_FLOAT(0.0):
+        if new >= -tolerance:
+            new = WP_FLOAT(0.0)
+            remainder = wp.float64(0.0)
+        else:
+            wp.atomic_add(error_flag, 0, 1)
+    water_depth[j, i] = new
+    pending[j, i] = remainder
+
+
 @wp.kernel
 def lts_continuity_indexed_kernel(
     indices: wp.array(dtype=wp.int32),
@@ -4935,17 +4994,9 @@ def lts_continuity_indexed_kernel(
         pending_flux_volume[j, i] = wp.float64(0.0)
         water_depth[j, i] = WP_FLOAT(0.0)
         return
-    volume = pending_flux_volume[j, i]
-    h_new = water_depth[j, i] + WP_FLOAT(
-        volume / (wp.float64(dx) * wp.float64(dy))
+    _lts_commit_depth(
+        water_depth, pending_flux_volume, j, i, dx, dy, negative_depth_tolerance, error_flag,
     )
-    if h_new < WP_FLOAT(0.0):
-        if h_new >= -negative_depth_tolerance:
-            h_new = WP_FLOAT(0.0)
-        else:
-            wp.atomic_add(error_flag, 0, 1)
-    water_depth[j, i] = h_new
-    pending_flux_volume[j, i] = wp.float64(0.0)
 
 # ---------------------------------------------------------------------------
 # Device-graph LTS subcycling
@@ -5110,16 +5161,18 @@ def lts_graph_apply_sources_indexed_kernel(
         i_depth = wp.min(i_cap * dt, h_after_sources)
         h_new = h_after_sources - i_depth
 
-    delta_volume = wp.float64(h_new - h) * cell_area
+    delta_volume, metered, h_after = _lts_source_volume(
+        current_volume, cell_area, r_depth, o_depth, i_depth, h, h_new,
+    )
     pending_flux_volume[j, i] = pending_flux_volume[j, i] + delta_volume
-    effective_depth[j, i] = wp.max(WP_FLOAT(0.0), h_new)
+    effective_depth[j, i] = wp.max(WP_FLOAT(0.0), h_after)
 
     if infiltration_method == 1 or infiltration_method == 3:
-        cumulative_infiltration[j, i] = cumulative + i_depth
+        cumulative_infiltration[j, i] = cumulative + WP_FLOAT(metered)
 
     applied_rain[j, i] = applied_rain[j, i] + wp.float64(r_depth)
     applied_other[j, i] = applied_other[j, i] + wp.float64(o_depth)
-    applied_infil[j, i] = applied_infil[j, i] + wp.float64(i_depth)
+    applied_infil[j, i] = applied_infil[j, i] + metered
 
 
 @wp.kernel
@@ -5356,11 +5409,7 @@ def lts_limit_held_outflow_indexed_kernel(
     available = wp.float64(water_depth[j, i]) * cell_area + pending_flux_volume[j, i]
     available = wp.max(wp.float64(0.0), available)
 
-    alpha = WP_FLOAT(1.0)
-    if requested_out > wp.float64(0.0):
-        alpha = WP_FLOAT(
-            wp.min(wp.float64(1.0), available / (requested_out + wp.float64(epsilon)))
-        )
+    alpha = _lts_outflow_factor(requested_out, available, epsilon)
 
     if alpha < WP_FLOAT(1.0):
         if qx_east > WP_FLOAT(0.0):
@@ -5510,17 +5559,9 @@ def lts_graph_continuity_indexed_kernel(
     if end_tick % period != 0:
         return
 
-    volume = pending_flux_volume[j, i]
-    h_new = water_depth[j, i] + WP_FLOAT(
-        volume / (wp.float64(dx) * wp.float64(dy))
+    _lts_commit_depth(
+        water_depth, pending_flux_volume, j, i, dx, dy, negative_depth_tolerance, error_flag,
     )
-    if h_new < WP_FLOAT(0.0):
-        if h_new >= -negative_depth_tolerance:
-            h_new = WP_FLOAT(0.0)
-        else:
-            wp.atomic_add(error_flag, 0, 1)
-    water_depth[j, i] = h_new
-    pending_flux_volume[j, i] = wp.float64(0.0)
 
 
 @wp.kernel

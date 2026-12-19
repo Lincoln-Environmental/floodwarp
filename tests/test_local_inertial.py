@@ -168,6 +168,45 @@ def build_solver(bed: np.ndarray) -> LocalInertialSolver:
     )
 
 
+@pytest.mark.parametrize("source", ["rain", "other", "infil"])
+def test_lts_accumulates_small_sources_across_calls(source):
+    # Each second adds or removes 1/8 of the upward FP32 spacing at 1 m.
+    initial = np.ones((3, 4))
+    solver = build_solver(np.zeros_like(initial))
+    solver.set_water_depth(initial)
+    rate = 2.0 ** -26
+    solver.set_source_rates(**{source: np.full_like(initial, rate)})
+    signed = -rate if source == "infil" else rate
+    for n in range(1, 9):
+        # Grow the schedule buffer while a fractional volume is pending.
+        run_lts(solver, 1.0, max_levels=2 if n == 1 else 3)
+        diag = compute_diagnostics(solver)
+        expected = (1.0 + n * signed) * initial.size * 100.0
+        rounded = solver.get_water_depth().sum(dtype=np.float64) * 100.0
+        assert diag["total_surface_water_volume"] == pytest.approx(expected, rel=1e-14)
+        assert rounded + diag["lts_storage_remainder_m3"] == pytest.approx(expected, rel=1e-14)
+        assert abs(diag["mass_balance_residual"]) < 1e-11
+    np.testing.assert_array_equal(solver.get_water_depth(), initial + 8 * signed)
+
+    run_lts(solver, 1.0)
+    solver.set_water_depth(initial)
+    assert compute_diagnostics(solver)["lts_storage_remainder_m3"] == 0.0
+    run_lts(solver, 1.0)
+    assert abs(compute_diagnostics(solver)["mass_balance_residual"]) < 1e-11
+
+
+def test_lts_global_transition_uses_stored_precision():
+    initial = np.ones((3, 4))
+    solver = build_solver(np.zeros_like(initial))
+    solver.set_water_depth(initial)
+    solver.set_source_rates(rain=initial * 2.0 ** -26)
+    run_lts(solver, 1.0)
+    solver.set_source_rates(rain=np.zeros_like(initial))
+    solver.step(fixed_dt=0.1)
+    run_lts(solver, 1.0)
+    assert compute_diagnostics(solver)["lts_storage_remainder_m3"] == 0.0
+
+
 @pytest.mark.skipif(PRECISION_MODE != "mixed", reason="Conditioned face fields require mixed precision")
 def test_high_datum_still_water_remains_still() -> None:
     """The relative formulation is invariant to an otherwise irrelevant datum."""

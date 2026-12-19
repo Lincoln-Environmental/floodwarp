@@ -701,6 +701,7 @@ class LocalInertialSolver:
         self._lts_qy_levels = None
         self._lts_limiter_levels = None
         self._lts_pending_flux_volume = None
+        self._lts_carry_active = False
         self._lts_counts = None
         self._lts_cell_indices = None
         self._lts_limiter_indices = None
@@ -1011,6 +1012,7 @@ class LocalInertialSolver:
             self.max_water_depth_m.zero_()
         if self._lts_pending_flux_volume is not None:
             self._lts_pending_flux_volume.zero_()
+        self._lts_carry_active = False
         if self._lts_prev_cell_levels is not None:
             # A depth reset invalidates the LTS accuracy-control history so no
             # stale level or effective-depth sample can survive into a new run.
@@ -2717,6 +2719,8 @@ class LocalInertialSolver:
             else:
                 raise RuntimeError(f"Calculated stable time step ({dt}) is below minimum_dt ({self.minimum_dt}).")
 
+        # Global stepping starts from the stored hydraulic precision.
+        self._lts_carry_active = False
         self.current_dt = dt
         # Precomputing a stable dt and passing it back must retain the same
         # controller history as ordinary adaptive stepping. Boundary-clipped
@@ -3286,6 +3290,7 @@ class LocalInertialSolver:
             checkpoint_volume_out=wp.zeros(1,dtype=wp.float64,device=self.device)
             checkpoint_depth_out=wp.zeros((1,1,1),dtype=WP_FLOAT,device=self.device)
 
+        self._lts_carry_active = False
         control_host = np.zeros(DL_SIZE, dtype=np.float64)
         control_host[DL_TIME] = self.simulation_time
         control_host[DL_DT] = self.current_dt
@@ -3882,9 +3887,12 @@ class LocalInertialSolver:
         self._lts_limiter_levels = wp.zeros(
             (self.ny, self.nx), dtype=wp.int32, device=self.device
         )
-        self._lts_pending_flux_volume = wp.zeros(
-            (self.ny, self.nx), dtype=wp.float64, device=self.device
-        )
+        # This register carries FP32 rounding remainders across calls,
+        # including a change of schedule capacity.
+        if self._lts_pending_flux_volume is None:
+            self._lts_pending_flux_volume = wp.zeros(
+                (self.ny, self.nx), dtype=wp.float64, device=self.device
+            )
 
         # One compact index array per entity type. Each array is partitioned by
         # level using host-computed offsets from a tiny device count vector.
@@ -5374,6 +5382,11 @@ class LocalInertialSolver:
         future water at the interval start while preserving equal-and-opposite
         internal face volumes exactly.
 
+        With FP32 or mixed hydraulic fields, each cell retains the rounding
+        remainder in the register across consecutive LTS runs. Diagnostics
+        include it in storage. A depth reset or a switch to global stepping
+        starts from the hydraulic field alone.
+
         ``use_device_graph`` selects the experimental conditional-CUDA-graph
         subcycle replay.  It was measured slower than the default
         device-assisted compact loop (500x500: ~24.2 s vs ~22.3 s; 1000x1000:
@@ -5442,7 +5455,8 @@ class LocalInertialSolver:
             )
 
         self._ensure_lts_buffers(max_levels=max_levels)
-        self._lts_pending_flux_volume.zero_()
+        if not self._lts_carry_active:
+            self._lts_pending_flux_volume.zero_()
         self.error_flag.zero_()
         end_time = float(self.simulation_time) + float(duration)
 
@@ -5590,6 +5604,9 @@ class LocalInertialSolver:
             # One source-volume reduction per macrostep, regardless of the
             # number of local cell updates.
             self._finish_lts_source_accounting()
+            self._lts_carry_active = (
+                WP_FLOAT is wp.float32 and self.hydraulic_geometry_mode != "enhanced"
+            )
 
             for level in range(macro_level + 1):
                 updates = macro_ticks // (1 << level)

@@ -72,6 +72,12 @@ def compute_diagnostics(solver) -> dict:
     )
 
     current_volume = float(vol_out.numpy()[0])
+    # At macro synchronisation the only uncommitted LTS volume is the
+    # sub-ULP storage that will participate in the next physical update.
+    remainder = 0.0
+    if getattr(solver, "_lts_carry_active", False):
+        remainder = float(wp.utils.array_sum(solver._lts_pending_flux_volume))
+        current_volume += remainder
     min_d = float(min_depth.numpy()[0])
     if min_d > 1e8:
         min_d = 0.0
@@ -112,6 +118,7 @@ def compute_diagnostics(solver) -> dict:
         "max_estimated_velocity": max_v_val,
         "number_of_wet_cells": wet_c,
         "total_surface_water_volume": current_volume,
+        "lts_storage_remainder_m3": remainder,
         "cumulative_rainfall_volume": accounting["rain"],
         "cumulative_infiltration_volume": accounting["infiltration"],
         "cumulative_boundary_inflow": accounting["boundary_inflow"],
