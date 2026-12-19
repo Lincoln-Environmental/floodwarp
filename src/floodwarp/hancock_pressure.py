@@ -28,6 +28,10 @@ LINEAR_RETRIES = 20
 PRESSURE_STEPS = 21
 CHEBYSHEV_SWEEPS = 22
 CONTROL_SIZE = 23
+LOCAL_STEPS = 23
+LOCAL_CELLS = 24
+LOCAL_PEAK = 25
+LOCAL_CONTROL_SIZE = 26
 
 # For D = diag(A), the absolute row sums of I - inv(D) A are 1 - 1/D.
 # If max(D) <= 5/3 these are <= 0.4. Fourteen Chebyshev steps bound
@@ -40,6 +44,13 @@ _DEGREE = 14
 # change in depth. Limit this indicator to 0.1% of peak depth.
 _GAIN_SQ = 16.0
 _MAX_CURVATURE = 5.0e-4
+
+
+@wp.func
+def in_band(i: int, mask: wp.array(dtype=wp.int32)):
+    if mask.shape[0] != 0 and i >= 0:
+        return mask[i] != 0
+    return False
 
 
 @wp.kernel(enable_backward=False)
@@ -64,9 +75,17 @@ def predict_advection(
     dry: wp.float64,
     gravity: wp.float64,
     cfl: wp.float64,
+    mask: wp.array(dtype=wp.int32),
 ):
     i = wp.tid()
     h = q[i][0]
+    if active[i] != 0 and h > dry:
+        speed = (wp.abs(q[i][1]) + wp.abs(q[i][2])) * inverse[i]
+        rate = wp.max(speed / cfl, wp.sqrt(gravity * h) / wp.float64(2.0))
+        fv.cfl_atomic_min(ctrl, 17, dx / rate)
+    if in_band(i, mask):
+        # Each substep has its own reconstruction and explicit CFL test.
+        return
     zero = wp.float64(0.0)
     x = fv.slope(
         i, 0, q, inverse, flags, bed, active, tx, nx, ny, dry, 2, 1, 0, metrics
@@ -96,10 +115,6 @@ def predict_advection(
         0,
         0,
     )
-    if active[i] != 0 and h > dry:
-        speed = (wp.abs(q[i][1]) + wp.abs(q[i][2])) * inverse[i]
-        rate = wp.max(speed / cfl, wp.sqrt(gravity * h) / wp.float64(2.0))
-        fv.cfl_atomic_min(ctrl, 17, dx / rate)
 
 
 @wp.func
@@ -163,12 +178,15 @@ def screen(
     dry: wp.float64,
     g: wp.float64,
     signals: wp.array(dtype=wp.float64),
+    exposure: wp.array(dtype=wp.float64),
 ):
     # Estimate whether removing the gravity restriction can amortize PCG.
     # These estimates select the method only. Both paths still evaluate
     # their own trial fluxes and enforce their actual stability bounds.
     i = wp.tid()
     if active[i] == 0:
+        if exposure.shape[0] != 0:
+            exposure[i] = wp.float64(0.0)
         return
     h = q[i][0]
     w = i + i / nx
@@ -180,6 +198,8 @@ def screen(
         exposed = wp.max(exposed, screen_depth(i, i + 1, west, q, bed, active, dry))
     if i + nx < q.shape[0] and active[i + nx] != 0:
         exposed = wp.max(exposed, screen_depth(i, i + nx, i - nx, q, bed, active, dry))
+    if exposure.shape[0] != 0:
+        exposure[i] = exposed
     speed = (wp.abs(q[i][1]) + wp.abs(q[i][2])) * inverse[i]
     if speed * speed > wp.float64(0.25) * g * h:
         # Keep the explicit shock-capturing step at high local Froude number.
@@ -197,6 +217,7 @@ def select_step(
     dx: wp.float64,
     cfl: wp.float64,
     dry: wp.float64,
+    candidate: wp.array(dtype=wp.int32),
 ):
     # Require a potential fourfold timestep increase over the gravity CFL.
     # A short reporting interval alone does not change the integrator.
@@ -206,6 +227,13 @@ def select_step(
         and signals[0] > dry
         and g * signals[0] >= wp.float64(_GAIN_SQ) * wp.max(cap * cap, signals[1])
     )
+    if candidate.shape[0] != 0:
+        candidate[0] = int(
+            condition[0] == 0
+            and signals[2] == wp.float64(0.0)
+            and signals[0] > dry
+            and g * signals[0] >= wp.float64(_GAIN_SQ) * cap * cap
+        )
 
 
 @wp.kernel(enable_backward=False)
@@ -232,6 +260,7 @@ def assemble_faces(
     cfl: wp.float64,
     mode: int,
     metrics: wp.array(dtype=wp.vec3d),
+    mask: wp.array(dtype=wp.int32),
 ):
     face = wp.tid()
     pair = fv.indices(face, axis, nx, ny)
@@ -243,6 +272,9 @@ def assemble_faces(
     half = wp.float64(0.5)
     if a >= 0:
         links[a] = zero
+    if in_band(a, mask) or in_band(b, mask):
+        # The band owns this integral, including its pressure references.
+        return
     if left and right:
         jump = surface_jump(a, b, q, bed)
         # Resolve fronts, large surface jumps and exposed bed steps with
@@ -310,6 +342,7 @@ def assemble_system(
     dx: wp.float64,
     valid: wp.array(dtype=wp.int32),
     signals: wp.array(dtype=wp.float64),
+    mask: wp.array(dtype=wp.int32),
 ):
     i = wp.tid()
     nx = level.width
@@ -324,7 +357,7 @@ def assemble_system(
     accept = ctrl[2] <= ctrl[17] and ctrl[7] == wp.float64(0.0)
     if i == 0:
         valid[0] = int(accept)
-    if active[i] != 0 and accept:
+    if active[i] != 0 and accept and not in_band(i, mask):
         w = i + i / nx
         value = (ctrl[2] / dx) * (
             (fx[w][0] - fx[w + 1][0]) + (fy[i][0] - fy[i + nx][0])
@@ -392,6 +425,7 @@ def midpoint(
     sx: wp.array(dtype=wp.vec4d),
     sy: wp.array(dtype=wp.vec4d),
     valid: wp.array(dtype=wp.int32),
+    mask: wp.array(dtype=wp.int32),
 ):
     # The predictor can be far outside its CFL on the initial attempt.
     # It must not tighten the retry bound using a rejected midpoint.
@@ -399,6 +433,8 @@ def midpoint(
         return
     i = wp.tid()
     level.rhs[i] = b[i] - _action(i, level, delta)
+    if in_band(i, mask):
+        return
     nx = level.width
     # An isolated row (including every dry cell) has the exact solution
     # b[i]. Do not interpret iterative roundoff there as a negative film.
@@ -430,6 +466,7 @@ def check_pressure(
     ctrl: wp.array(dtype=wp.float64),
     stats: wp.array(dtype=wp.float64),
     polynomial: wp.array(dtype=wp.int32),
+    counts: wp.array(dtype=wp.int32),
 ):
     ctrl[ITERATIONS] += stats[TOTAL_ITERS]
     ctrl[CHEBYSHEV_SWEEPS] += wp.float64(_DEGREE * polynomial[0])
@@ -439,6 +476,10 @@ def check_pressure(
     elif ctrl[2] <= ctrl[17] and ctrl[7] == wp.float64(0.0):
         ctrl[PRESSURE_STEPS] += wp.float64(1.0)
         ctrl[MAX_RESIDUAL_SQ] = wp.max(ctrl[MAX_RESIDUAL_SQ], stats[WORST_RATIO_SQ])
+        if counts.shape[0] != 0 and counts[0] > 0:
+            ctrl[LOCAL_STEPS] += wp.float64(1.0)
+            ctrl[LOCAL_CELLS] += wp.float64(counts[0])
+            ctrl[LOCAL_PEAK] = wp.max(ctrl[LOCAL_PEAK], wp.float64(counts[0]))
 
 
 @wp.kernel(enable_backward=False)
@@ -459,6 +500,7 @@ def correct_faces(
     axis: int,
     dx: wp.float64,
     g: wp.float64,
+    mask: wp.array(dtype=wp.int32),
 ):
     face = wp.tid()
     if ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0):
@@ -468,6 +510,8 @@ def correct_faces(
     b = pair[1]
     half = wp.float64(0.5)
     if a < 0 or links[wp.max(0, a)] == wp.float64(0.0):
+        if in_band(a, mask) or in_band(b, mask):
+            return
         left_active = a >= 0 and active[wp.max(0, a)] != 0
         right_active = b >= 0 and active[wp.max(0, b)] != 0
         if left_active != right_active and types[face] <= 1:
@@ -509,15 +553,26 @@ def correct_faces(
 class HancockPressure(SurfacePressure):
     """Pressure hierarchy with stable addresses across retries and graph launches."""
 
-    def __init__(self, solver):
+    def __init__(self, solver, *, local_switching=False):
         super().__init__(solver._shape, solver.device, max_levels=4)
         self.signals = wp.zeros(4, dtype=wp.float64, device=self.device)
         self.selected = wp.zeros(1, dtype=wp.int32, device=self.device)
         self.valid = wp.empty_like(self.selected)
         self.polynomial = wp.empty_like(self.selected)
+        self.local = None
+        if local_switching:
+            from floodwarp.hancock_local import LocalHancock
+
+            self.local = LocalHancock(solver)
 
     def preload(self):
         super().preload()
+        if self.local is not None:
+            wp.load_module(
+                module=type(self.local).__module__,
+                device=self.device,
+                block_dim=1 if self.device.is_cpu else None,
+            )
         wp.load_module(
             module=__name__,
             device=self.device,
@@ -556,6 +611,7 @@ class HancockPressure(SurfacePressure):
             solver.dry_depth,
             solver.gravity,
             self.signals,
+            self.ap if self.local is not None else None,
         )
         self.launch(
             select_step,
@@ -566,8 +622,11 @@ class HancockPressure(SurfacePressure):
             solver._dx,
             solver.cfl,
             solver.dry_depth,
+            self.local.candidate if self.local is not None else None,
             dim=1,
         )
+        if self.local is not None:
+            self.local.select(solver, self, _GAIN_SQ)
         wp.capture_if(
             self.selected,
             on_true=lambda: self._project(solver),
@@ -582,6 +641,9 @@ class HancockPressure(SurfacePressure):
         nx, ny, dx = solver.nx, solver.ny, solver._dx
         g, dry, cfl = solver.gravity, solver.dry_depth, solver.cfl
         self.stats.zero_()
+        mask = counts = None
+        if self.local is not None:
+            mask, counts = self.local.band.mask, self.local.band.counts
         self.launch(
             predict_advection,
             q,
@@ -603,8 +665,13 @@ class HancockPressure(SurfacePressure):
             dry,
             g,
             cfl,
+            mask,
         )
         directions = (("x", self.level.east), ("y", self.level.north))
+        if self.local is not None:
+            wp.capture_if(
+                self.local.enabled, on_true=lambda: self.local.enqueue(solver, self)
+            )
         for axis, (name, links) in enumerate(directions):
             flux = solver._flux[0][axis]
             self.launch(
@@ -631,6 +698,7 @@ class HancockPressure(SurfacePressure):
                 cfl,
                 solver._stage_momentum_mode,
                 solver._metrics,
+                mask,
                 dim=flux.size,
             )
         self.launch(
@@ -644,6 +712,7 @@ class HancockPressure(SurfacePressure):
             dx,
             self.valid,
             self.signals,
+            mask,
         )
         self.solve()
         self.launch(
@@ -661,9 +730,10 @@ class HancockPressure(SurfacePressure):
             g,
             *solver._slopes,
             self.valid,
+            mask,
         )
         self.check(3)
-        self.launch(check_pressure, ctrl, self.stats, self.polynomial, dim=1)
+        self.launch(check_pressure, ctrl, self.stats, self.polynomial, counts, dim=1)
         for axis, (name, links) in enumerate(directions):
             self.launch(
                 correct_faces,
@@ -683,15 +753,25 @@ class HancockPressure(SurfacePressure):
                 axis,
                 dx,
                 g,
+                mask,
                 dim=solver._flux[0][axis].size,
             )
 
-    @staticmethod
-    def report(ctrl):
-        return {
+    def report(self, ctrl):
+        report = {
             "pressure_steps": int(ctrl[PRESSURE_STEPS]),
             "pressure_iterations": int(ctrl[ITERATIONS]),
             "pressure_chebyshev_sweeps": int(ctrl[CHEBYSHEV_SWEEPS]),
             "pressure_residual_fraction": float(ctrl[MAX_RESIDUAL_SQ]) ** 0.5,
             "pressure_retries": int(ctrl[LINEAR_RETRIES]),
         }
+        if self.local is not None:
+            from floodwarp.hancock_local import SUBSTEPS
+
+            report.update(
+                local_steps=int(ctrl[LOCAL_STEPS]),
+                local_substeps=SUBSTEPS * int(ctrl[LOCAL_STEPS]),
+                local_cell_steps=int(ctrl[LOCAL_CELLS]),
+                local_peak_cells=int(ctrl[LOCAL_PEAK]),
+            )
+        return report

@@ -711,7 +711,7 @@ class HancockSolver(FV2Solver):
 
     def __init__(self, *, limiter=DEFAULT_HANCOCK_LIMITER, cfl_policy="legacy", structures=(),
                  compact_step=None, timestep_predictor="legacy", routed_contact_infiltration=False,
-                 implicit_gravity=False, **options):
+                 implicit_gravity=False, local_switching=False, **options):
         """Use compact_step=False to replay the original face-by-face schedule.
 
         timestep_predictor="geometric" damps large changes in proposed step
@@ -719,6 +719,7 @@ class HancockSolver(FV2Solver):
 
         implicit_gravity=True selects the experimental full-SWE pressure
         projection with explicit advection on a uniform square-cell raster.
+        Add local_switching=True to subcycle small wet fronts explicitly.
         The default remains the explicit MUSCL-Hancock integrator.
         """
         if compact_step is None:
@@ -740,6 +741,10 @@ class HancockSolver(FV2Solver):
         super().__init__(limiter=limiter, **options)
         if not isinstance(implicit_gravity, bool):
             raise ValueError("implicit_gravity must be a boolean")
+        if not isinstance(local_switching, bool):
+            raise ValueError("local_switching must be a boolean")
+        if local_switching and not implicit_gravity:
+            raise ValueError("local_switching requires implicit_gravity=True")
         if implicit_gravity:
             if (not compact_step or self.execution_mode != "dense" or self._metrics.size
                     or self._dx != self._dy or limiter != "adaptive" or self._flux_mode != 1
@@ -750,11 +755,12 @@ class HancockSolver(FV2Solver):
                     "Semi-implicit gravity requires dense compact adaptive Hancock on uniform square "
                     "cells with FP64 contact-HLL, legacy CFL and standard stage forcing"
                 )
-            from floodwarp.hancock_pressure import CONTROL_SIZE, HancockPressure
+            from floodwarp.hancock_pressure import CONTROL_SIZE, LOCAL_CONTROL_SIZE, HancockPressure
 
-            self._pressure = HancockPressure(self)
-            self.ctrl = wp.zeros(CONTROL_SIZE, dtype=wp.float64, device=self.device)
-            self.integration = "semi_implicit_gravity_v1"
+            self._pressure = HancockPressure(self, local_switching=local_switching)
+            size = LOCAL_CONTROL_SIZE if local_switching else CONTROL_SIZE
+            self.ctrl = wp.zeros(size, dtype=wp.float64, device=self.device)
+            self.integration = "local_semi_implicit_gravity_v1" if local_switching else "semi_implicit_gravity_v1"
         if structures:
             from floodwarp.full_swe_pumps import split_structures
             structures, self._pumps = split_structures(self, structures)
@@ -776,6 +782,8 @@ class HancockSolver(FV2Solver):
         if self._boundary_faces is not None:
             report["boundary_indices"] = sum(a.size for a in self._boundary_faces)
             report["scheduling_bytes"] += sum(a.capacity for a in self._boundary_faces)
+        if self._pressure is not None and self._pressure.local is not None:
+            report.update(self._pressure.local.diagnostics())
         return report
 
     def _configuration(self):
@@ -784,6 +792,8 @@ class HancockSolver(FV2Solver):
             configuration["structures"] = dict(version="hancock_post_surface_links_v1", sha256=self._structures.identity)
         if self._pressure is not None:
             configuration["implicit_gravity"] = True
+            if self._pressure.local is not None:
+                configuration["local_switching"] = True
         if self.cfl_policy == "directional":
             configuration["cfl_policy"] = self.cfl_policy
         if self._routed_contact_infiltration:

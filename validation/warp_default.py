@@ -72,9 +72,11 @@ def raster(*, depth, bed, dx, rough, device, **options):
     return model
 
 
-def setup(case, *, device, implicit=False, refine=1):
+def setup(case, *, device, implicit=False, refine=1, local_switching=False):
     """The comparison changes just the gravity option on the same initialized model."""
     options = {"implicit_gravity": True} if implicit else {}
+    if local_switching:
+        options["local_switching"] = True
     if case == "outlet":
         if refine != 1:
             raise ValueError(
