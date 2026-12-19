@@ -108,6 +108,11 @@ class FV2Solver(FullSWESolver):
         self.set_stage_series(axis="y", series=None)
         self._diagnostics = None
         self._structures = None
+        if compact and self._tiles is not None and self._hybrid is None:
+            # The first trial scans every seed. A fresh model has no
+            # previously occupied tiles to clear (zero fluxes, unit theta).
+            # Reconfiguration and restore still force a full first sweep.
+            self._tiles.previous.zero_()
 
     def configure_execution(self, *, mode, tile_size=8, dense_fraction=0.65):
         if mode == "tiles" and self.method_name != "fv1_hancock":
@@ -549,30 +554,35 @@ class FV2Solver(FullSWESolver):
             self._launch_grid(k.end_sources, n, [
                 self.q, self._end, *fields, f["rain_sum"], f["maximum"], *params, carry,
             ], layout=0)
+            self._launch_grid(k.accept_hancock, n, [
+                *self._flux[0], f["flux_x"], f["flux_y"], f["volume_x"], f["volume_y"],
+                f["active"], f["inflow"], f["outflow"], ctrl, self.nx, self.ny,
+                self._dx, self._dy, self._metrics,
+            ], layout=0)
         else:
             self._launch_grid(k.split_sources, n, [*source_args, 1 if self.method_name == "fv2" else 2], layout=0)
-        for axis, name, width in ((0, "x", self._dy), (1, "y", self._dx)):
-            flux = f["flux_" + name]
-            self._launch_grid(
-                k.accept_faces,
-                flux.size,
-                [
-                    self._flux[0][axis],
-                    self._flux[-1][axis],
-                    flux,
-                    f["volume_" + name],
-                    f["active"],
-                    f["inflow"],
-                    f["outflow"],
-                    ctrl,
-                    self.nx,
-                    self.ny,
-                    axis,
-                    width,
-                    int(compact), self._metrics,
-                ],
-                layout=axis + 1,
-            )
+            for axis, name, width in ((0, "x", self._dy), (1, "y", self._dx)):
+                flux = f["flux_" + name]
+                self._launch_grid(
+                    k.accept_faces,
+                    flux.size,
+                    [
+                        self._flux[0][axis],
+                        self._flux[-1][axis],
+                        flux,
+                        f["volume_" + name],
+                        f["active"],
+                        f["inflow"],
+                        f["outflow"],
+                        ctrl,
+                        self.nx,
+                        self.ny,
+                        axis,
+                        width,
+                        0, self._metrics,
+                    ],
+                    layout=axis + 1,
+                )
         if self._structures is not None:
             self._structures.enqueue(solver=self)
         if self._pumps is not None:
@@ -580,7 +590,7 @@ class FV2Solver(FullSWESolver):
         if self._tiles is not None:
             self._launch(
                 kernel=hancock_tiles.commit_tiles, count=self._tiles.size,
-                inputs=[self._tiles.current, self._tiles.previous, ctrl],
+                inputs=[self._tiles.current, self._tiles.previous, self._tiles.previous_rain, ctrl],
             )
         self._launch(k.finish, 1, [
             ctrl, f["fv2_cfl_predictor"], self.condition, f["dt_histogram"], self._geometric_timestep,

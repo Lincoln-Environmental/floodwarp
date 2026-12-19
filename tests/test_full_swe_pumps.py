@@ -30,6 +30,24 @@ def screw(**changes):
                            volumetric_efficiency=.8, full_depth_m=1.), **changes))
 
 
+def test_tiled_hancock_remote_pump_wakes_receiver_on_next_step(device):
+    mask = np.zeros((1, 132), dtype=bool)
+    mask[0, 0] = True
+    mask[0, -4:] = True
+    depths = []
+    for mode in ("dense", "tiles"):
+        model = create_overland_solver(
+            solver_method="fv1_hancock", nx=132, ny=1, dx=1., dy=1., active_mask=mask,
+            bed_elevation=np.zeros(mask.shape), explicit_maximum_dt=.1, device=device,
+            execution_mode=mode, structures=[pump(outlet_col=128)],
+        )
+        model.set_water_depth(depth=np.where(np.arange(132)[None, :] == 0, 1., 0.))
+        model.run_device_loop(duration=1.)
+        depths.append(model.get_water_depth().copy())
+    np.testing.assert_array_equal(*depths)
+    assert depths[1][0, 129] > 0.
+
+
 def solver(record, method="fv1", *, cap=.1, source=1., tail=2., dx=1., device="cpu"):
     model = create_overland_solver(solver_method=method, nx=3, ny=1, dx=dx, dy=1.,
         active_mask=np.array([[1, 0, 1]], bool), bed_elevation=[[0., 0., tail]],

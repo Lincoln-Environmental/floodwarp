@@ -13,9 +13,16 @@ from floodwarp.fv2_kernels import (
 
 @wp.func
 def predictor_cfl(h: wp.float64, u: wp.float64, v: wp.float64, dx: wp.float64, dy: wp.float64,
-                  g: wp.float64, cfl: wp.float64, ctrl: wp.array(dtype=wp.float64)):
+                  g: wp.float64, cfl: wp.float64, ctrl: wp.array(dtype=wp.float64), metric_count: int):
     c = wp.sqrt(g * h)
-    # Restrict each lane using its own widths before the warp shuffle.
+    # On a uniform square grid all lanes divide by the same positive width.
+    # Reduce first and keep the two original FP64 divisions in the winning lane.
+    if metric_count == 0 and dx == dy and ctrl.shape[0] != DIRECTIONAL_CONTROL_SIZE:
+        speed = warp_cfl_extremum(wp.max(wp.abs(u) + c, wp.abs(v) + c), True)
+        if speed >= wp.float64(0.0):
+            wp.atomic_min(ctrl, 17, wp.float64(0.5) * cfl / (speed / dx))
+        return
+    # Graded widths must be applied before the warp shuffle.
     if ctrl.shape[0] == DIRECTIONAL_CONTROL_SIZE:
         x = warp_cfl_extremum((wp.abs(u) + c) / dx, True)
         y = warp_cfl_extremum((wp.abs(v) + c) / dy, True)
@@ -49,16 +56,17 @@ def predict_cell(
     dry: wp.float64,
     cfl: wp.float64,
     mixed_predictor: int,
+    metric_count: int,
 ):
     base = q[k]
     h = base[0]
     zero = wp.float64(0.0)
-    out[k] = base
-    inverse_mid[k] = inverse[k]
     sx[k] = x
     sy[k] = y
     fallback[k] = wp.uint8(0)
     if h <= dry or active[k] == 0:
+        out[k] = base
+        inverse_mid[k] = inverse[k]
         return
     u = base[1] * inverse[k]
     v = base[2] * inverse[k]
@@ -88,16 +96,22 @@ def predict_cell(
     # Nonconservative midpoint is a trace predictor only. All accepted
     # transport is the single, shared conservative face flux.
     excursion = wp.float64(0.5) * wp.max(wp.abs(x[0] - x[1]), wp.abs(y[0] - y[1]))
-    if not wp.isfinite(candidate):
-        wp.atomic_min(ctrl, 7, wp.float64(-1.0))
-    elif candidate[0] <= dry + excursion:
-        fallback[k] = wp.uint8(1)
-        sx[k] = wp.vec4d(zero)
-        sy[k] = wp.vec4d(zero)
+    # Store a single midpoint and reciprocal for each cell. In the
+    # fallback branch the unchanged centre replaces the rejected trace.
+    valid = wp.isfinite(candidate)
+    if not valid or candidate[0] <= dry + excursion:
+        out[k] = base
+        inverse_mid[k] = inverse[k]
+        if not valid:
+            wp.atomic_min(ctrl, 7, wp.float64(-1.0))
+        else:
+            fallback[k] = wp.uint8(1)
+            sx[k] = wp.vec4d(zero)
+            sy[k] = wp.vec4d(zero)
     else:
         out[k] = candidate
         inverse_mid[k] = wet_inverse(candidate[0], dry)
-    predictor_cfl(h, u, v, dx, dy, g, cfl, ctrl)
+    predictor_cfl(h, u, v, dx, dy, g, cfl, ctrl, metric_count)
 
 
 @scheduled_kernel
@@ -124,7 +138,8 @@ def predict(
         return
     size = cell_size(metrics, k, nx, dx, dy)
     predict_cell(
-        k, sx[k], sy[k], q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, size[0], size[1], g, dry, cfl, mixed_predictor
+        k, sx[k], sy[k], q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl,
+        size[0], size[1], g, dry, cfl, mixed_predictor, metrics.shape[0],
     )
 
 
@@ -161,7 +176,8 @@ def slopes_predict(
     size = cell_size(metrics, k, nx, dx, dy)
     x = slope(k, 0, q, inverse, flags, bed, active, types_x, nx, ny, dry, mc, free_slope, mixed_predictor, metrics)
     y = slope(k, 1, q, inverse, flags, bed, active, types_y, nx, ny, dry, mc, free_slope, mixed_predictor, metrics)
-    predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, size[0], size[1], g, dry, cfl, mixed_predictor)
+    predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl,
+                 size[0], size[1], g, dry, cfl, mixed_predictor, metrics.shape[0])
 
 
 @channel_kernel
@@ -216,6 +232,7 @@ def adaptive_predict(
             sx[k] = x
             sy[k] = y
             fallback[k] = wp.uint8(0)
-            predictor_cfl(v[0], v[1] * inv, v[2] * inv, size[0], size[1], g, cfl, ctrl)
+            predictor_cfl(v[0], v[1] * inv, v[2] * inv, size[0], size[1], g, cfl, ctrl, metrics.shape[0])
             continue
-        predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl, size[0], size[1], g, dry, cfl, 0)
+        predict_cell(k, x, y, q, out, inverse, inverse_mid, sx, sy, active, fallback, ctrl,
+                     size[0], size[1], g, dry, cfl, 0, metrics.shape[0])

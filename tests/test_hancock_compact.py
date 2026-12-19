@@ -10,6 +10,59 @@ from floodwarp.solver_factory import create_overland_solver
 from validation.hancock_channel import channel, fingerprint
 
 
+@pytest.mark.parametrize("nx,ny", [(1, 1), (32, 8), (131, 17)])
+def test_corner_and_hole_ledgers_match_separate_face_passes(device, nx, ny):
+    y, x = np.indices((ny, nx))
+    mask = ((x + y) % 11 != 4) & ((x != 1) | (y != 0))
+    options = dict(
+        nx=nx, ny=ny, dx=np.linspace(1.2, 1.5, nx), dy=np.linspace(2.3, 2.1, ny),
+        bed_elevation=0.01 * x, active_mask=mask, manning_n=0.03, maximum_dt=0.025, device=device,
+    )
+    original = HancockSolver(**options, compact_step=False, execution_mode="dense")
+    compact = HancockSolver(**options, execution_mode="tiles")
+    for solver in (original, compact):
+        solver.set_water_depth(depth=np.where(mask, 0.3, 0.))
+        bx = 3 * np.diff(mask, axis=1, prepend=False, append=False)
+        by = 3 * np.diff(mask, axis=0, prepend=False, append=False)
+        solver.set_boundary_type_qx(boundary_type=bx)
+        solver.set_boundary_type_qy(boundary_type=by)
+        solver.set_boundary_stage_qx(stage=np.full(bx.shape, 0.6))
+        solver.set_boundary_stage_qy(stage=np.full(by.shape, 0.05))
+        solver.run_device_loop(duration=0.15)
+    before, after = original.capture_state(), compact.capture_state()
+    for name, values in before["arrays"].items():
+        # The old GPU face passes race in atomic addition order at corners.
+        if name in ("inflow", "outflow"):
+            np.testing.assert_allclose(after["arrays"][name], values, atol=0., rtol=2.e-15)
+        else:
+            np.testing.assert_array_equal(after["arrays"][name], values, err_msg=name)
+    water = compact.cumulative_accounting()
+    assert water["boundary_inflow"] > 0 and water["boundary_outflow"] > 0
+    assert abs(water["residual"]) < 1.e-9
+
+
+def test_tiled_rain_resumes_after_dry_segment_and_multiplier_change(device):
+    options = dict(
+        nx=257, ny=13, dx=2., dy=2., bed_elevation=np.zeros((13, 257)), manning_n=0.03,
+        active_mask=np.ones((13, 257), dtype=bool), maximum_dt=0.2, device=device,
+    )
+    solvers = [HancockSolver(**options, execution_mode=mode) for mode in ("dense", "tiles")]
+    for solver in solvers:
+        solver.set_rainfall_hyetograph(
+            times_s=[0., 1., 2., 3., 4., 5., 7.], rates_m_s=[0., 0., 1.e-4, 0., 0., 1.e-4, 1.e-4]
+        )
+        solver.set_exponential_infiltration(f0=3.e-5, fd=0.01, conductivity=1.e-6)
+    for col, duration in [(32, 3.4), (192, 1.9), (112, 0.7)]:
+        multiplier = np.zeros((13, 257))
+        multiplier[4, col] = 1.
+        for solver in solvers:
+            solver.set_rainfall_spatial_multiplier(multiplier=multiplier)
+            solver.run_device_loop(duration=duration)
+        assert fingerprint(solvers[0]) == fingerprint(solvers[1])
+        assert solvers[1].capture_state()["arrays"]["rain_sum"].reshape(multiplier.shape)[4, col] > 0.
+        assert solvers[1].execution_diagnostics()["evaluated_cells"] < multiplier.size
+
+
 def test_compact_step_matches_two_stage_knots_rain_retries_and_restart(device):
     mode, policy = ('tiles', 'directional')
     y, x = np.indices((13, 99))

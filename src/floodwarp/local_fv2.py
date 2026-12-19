@@ -115,7 +115,7 @@ def _source(q: wp.vec3d, rain: wp.float64, infil: wp.float64, n: wp.float64,
     duration = wp.float64(.5)*dt
     # Symmetric Manning and constant-rate mass exchange, with finite supply.
     before = fv2.drag(q, n, wp.float64(.5)*duration, gravity, dry)
-    change = fv2.water_exchange(before, zero, rain, duration, infil, zero, zero, zero)
+    change = fv2.water_exchange(before, zero, rain, duration, infil, zero, zero, zero, dry)
     wet = wp.vec3d(change[0], before[1]*change[1], before[2]*change[1])
     after = fv2.drag(wet, n, wp.float64(.5)*duration, gravity, dry)
     return wp.vec4d(after[0], after[1], after[2], change[3])

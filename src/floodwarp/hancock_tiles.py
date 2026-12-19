@@ -132,6 +132,11 @@ def scheduled_index(thread: int, work: wp.array(dtype=wp.int32)):  # noqa: F811 
 
 
 @wp.func
+def rain_potential(ctrl: wp.array(dtype=wp.float64)):
+    return ctrl[9] != wp.float64(0.0) or ctrl[11] != wp.float64(0.0)
+
+
+@wp.func
 def trial_seed(
     k: int,
     nx: int,
@@ -147,7 +152,7 @@ def trial_seed(
         return False
     if not (q[k] == wp.vec3d(wp.float64(0.0))) or rain[k] != wp.float64(0.0):
         return True
-    if (ctrl[9] != wp.float64(0.0) or ctrl[11] != wp.float64(0.0)) and multiplier[k] != wp.float64(0.0):
+    if rain_potential(ctrl) and multiplier[k] != wp.float64(0.0):
         return True
     west = k + k / nx
     return bx[west] == 3 or bx[west + 1] == 3 or by[k] == 3 or by[k + nx] == 3
@@ -179,15 +184,17 @@ def block_edges(selected: bool) -> int:
 def skip_dry_tile(
     tile: int,
     previous: wp.array(dtype=wp.int32),
+    previous_rain: wp.array(dtype=wp.int32),
     ctrl: wp.array(dtype=wp.float64),
     reuse: int,
 ):
     # The largest accepted dt resets to zero on each public call. After the
     # first acceptance, previous covers static rain, stage faces and every
-    # possible receiver of water. A new rain segment can seed any multiplier.
+    # possible receiver of water. The multiplier is fixed within a public
+    # call, so only a transition from no rain potential can seed new tiles.
     return (
         reuse != 0 and ctrl[5] > wp.float64(0.0) and previous[tile] == 0
-        and ctrl[9] == wp.float64(0.0) and ctrl[11] == wp.float64(0.0)
+        and (not rain_potential(ctrl) or previous_rain[0] != 0)
     )
 
 
@@ -204,13 +211,14 @@ def mark_trial_blocks(
     ny: int,
     columns: int,
     previous: wp.array(dtype=wp.int32),
+    previous_rain: wp.array(dtype=wp.int32),
     reuse: int,
     seed: wp.array(dtype=wp.int32),
 ):
     thread = wp.tid()
     tile = thread / TILE_AREA
     # The entire block makes the same decision before the ballot and barrier.
-    if skip_dry_tile(tile, previous, ctrl, reuse):
+    if skip_dry_tile(tile, previous, previous_rain, ctrl, reuse):
         if thread % TILE_AREA == 0:
             seed[tile] = 0
         return
@@ -236,12 +244,13 @@ def mark_trial(
     nx: int,
     columns: int,
     previous: wp.array(dtype=wp.int32),
+    previous_rain: wp.array(dtype=wp.int32),
     reuse: int,
     seed: wp.array(dtype=wp.int32),
 ):
     # On CPU collect the same five bits in one serial pass.
     tile = wp.tid()
-    if skip_dry_tile(tile, previous, ctrl, reuse):
+    if skip_dry_tile(tile, previous, previous_rain, ctrl, reuse):
         seed[tile] = 0
         return
     x = tile % columns * TILE_WIDTH
@@ -304,6 +313,23 @@ def compact_cpu(
     work.count[0] = wp.where(count >= raster_limit, -1, count)
 
 
+@wp.func_native("""
+#ifdef __CUDA_ARCH__
+    const unsigned int peers = __activemask();
+    const int first = __ffs(peers) - 1;
+    const int lane = threadIdx.x & 31;
+    int base = 0;
+    if (lane == first)
+        base = wp::atomic_add(count.data, __popc(peers));
+    return __shfl_sync(peers, base, first) + __popc(peers & ((1u << lane) - 1u));
+#else
+    return wp::atomic_add(count.data, 1);
+#endif
+""")
+def reserve_tile(count: wp.array(dtype=wp.int32)) -> int:
+    """Keep adjacent selected tiles together with one reservation per active warp."""
+
+
 @wp.kernel
 def compact_trial(
     seed: wp.array(dtype=wp.int32),
@@ -317,7 +343,7 @@ def compact_trial(
     current[tile] = needed
     # Re-evaluate released tiles once, including faces, fallback flags and theta.
     if needed != 0 or previous[tile] != 0:
-        slot = wp.atomic_add(work.count, 0, 1)
+        slot = reserve_tile(work.count)
         work.tiles[slot] = tile
 
 
@@ -325,10 +351,13 @@ def compact_trial(
 def commit_tiles(
     current: wp.array(dtype=wp.int32),
     previous: wp.array(dtype=wp.int32),
+    previous_rain: wp.array(dtype=wp.int32),
     ctrl: wp.array(dtype=wp.float64),
 ):
     if ctrl[2] <= ctrl[17] and ctrl[7] == wp.float64(0.0):
         previous[wp.tid()] = current[wp.tid()]
+        if wp.tid() == 0:
+            previous_rain[0] = int(rain_potential(ctrl))
 
 
 class HancockTiles:
@@ -344,6 +373,7 @@ class HancockTiles:
         self.threads = self.size * TILE_AREA
         self.seed = wp.zeros(self.size, dtype=wp.int32, device=device)
         self.previous = wp.ones_like(self.seed)
+        self.previous_rain = wp.zeros(1, dtype=wp.int32, device=device)
         self.current = wp.zeros_like(self.seed)
         self.tiles = wp.empty_like(self.seed)
         self.count = wp.zeros(1, dtype=wp.int32, device=device)
@@ -370,9 +400,9 @@ class HancockTiles:
                 solver.q, f["active"], f["rain"], f["multiplier"], f["types_x"],
                 f["types_y"], solver.ctrl, solver.nx,
             ]
-            # Hydraulic structures can discharge into a distant, dry tile.
-            reuse = int(solver.compact_step and solver._structures is None)
-            schedule = [grid.columns, self.previous, reuse, self.seed]
+            # Structures and pumps can discharge into a distant, dry tile.
+            reuse = int(solver.compact_step and solver._structures is None and solver._pumps is None)
+            schedule = [grid.columns, self.previous, self.previous_rain, reuse, self.seed]
             if solver.device.is_cuda:
                 # One whole hydraulic tile per block, including padding.
                 wp.launch(
@@ -428,6 +458,7 @@ class HancockTiles:
                     self.seed,
                     self.current,
                     self.previous,
+                    self.previous_rain,
                     self.tiles,
                     self.count,
                 )

@@ -196,6 +196,7 @@ def water_exchange(
     f0: wp.float64,
     fd: wp.float64,
     cond: wp.float64,
+    dry: wp.float64,
 ):
     # Explicit midpoint for cumulative infiltration, with a finite supply.
     added = rain * dt
@@ -210,7 +211,9 @@ def water_exchange(
         removed = wp.min(q[0] + added, dt * (base + initial * decay(mid / fd)))
     h = (q[0] + added) - removed
     factor = wp.float64(0.0)
-    if h > wp.float64(0.0) and q[0] > wp.float64(0.0):
+    # The following drag or final source update zeros both momentum
+    # components at and below dry. Water and soil still change there.
+    if h > dry and q[0] > wp.float64(0.0):
         # Integrate dm/dt=-I*m/h for constant interval-mean rain and loss.
         delta = added - removed
         inverse = wp.float64(2.0) / (q[0] + h)
@@ -302,7 +305,7 @@ def split_sources(
     sink = infil[k]
     if stage == 2:
         sink = routed_sink_rate(sink, dt, amounts[k][1], f0[k], cond[k], carry_contact_sink)
-    change = water_exchange(state, history, rate, dt, sink, f0[k], depth_scale, cond[k])
+    change = water_exchange(state, history, rate, dt, sink, f0[k], depth_scale, cond[k], dry)
     state = wp.vec3d(change[0], state[1] * change[1], state[2] * change[1])
     if stage == 0:
         start[k] = drag(state, n[k], dt, g, dry, mixed_manning)
@@ -365,7 +368,7 @@ def begin_sources(
             if f0[k] != cond[k]:
                 history = soil[k]
                 depth_scale = fd[k]
-            change = water_exchange(v, history, rate, dt, infil[k], f0[k], depth_scale, cond[k])
+            change = water_exchange(v, history, rate, dt, infil[k], f0[k], depth_scale, cond[k], dry)
         v = wp.vec3d(change[0], v[1] * change[1], v[2] * change[1])
         start[k] = drag(v, n[k], dt, g, dry, mixed_manning)
         inverse[k] = wet_inverse(v[0], dry)
@@ -416,7 +419,7 @@ def end_sources(
                 history = soil[k] + first[1]
                 depth_scale = fd[k]
             sink = routed_sink_rate(infil[k], dt, first[1], f0[k], cond[k], carry_contact_sink)
-            change = water_exchange(v, history, rate, dt, sink, f0[k], depth_scale, cond[k])
+            change = water_exchange(v, history, rate, dt, sink, f0[k], depth_scale, cond[k], dry)
         if change[0] <= dry:
             q[k] = wp.vec3d(change[0], wp.float64(0.0), wp.float64(0.0))
         else:
@@ -424,9 +427,9 @@ def end_sources(
         removed = first[1] + change[3]
         added = first[0] + change[2]
         if removed != wp.float64(0.0):
-            soil[k] += removed
+            soil[k] = soil[k] + removed
         if added != wp.float64(0.0):
-            rain_sum[k] += added
+            rain_sum[k] = rain_sum[k] + added
         if amounts.shape[0] > q.shape[0]:
             amounts[k + q.shape[0]] = wp.vec2d(change[2], change[3])
         maximum[k] = wp.max(maximum[k], change[0])
@@ -1233,6 +1236,101 @@ def euler(
         dest[k] = v
         if prepare_next:
             inverse[k] = wet_inverse(v[0], dry)
+
+
+@wp.func_native("""
+#ifdef __CUDA_ARCH__
+    return __dadd_rn(total, increment);
+#else
+    return total + increment;
+#endif
+""", adj_snippet="""
+    adj_total += adj_ret;
+    adj_increment += adj_ret;
+""")
+def ledger_add(total: wp.float64, increment: wp.float64) -> wp.float64:
+    """Keep the former atomic add's rounding separate from the flux product."""
+
+
+@wp.func
+def post_face(
+    face: int,
+    trial: wp.array(dtype=wp.vec3d),
+    accepted: wp.array(dtype=wp.vec3d),
+    volume: wp.array(dtype=wp.float64),
+    dt: wp.float64,
+    width: wp.float64,
+):
+    value = trial[face]
+    mean = wp.float64(0.5) * (value + value)
+    accepted[face] = mean
+    if value[0] != wp.float64(0.0):
+        volume[face] = ledger_add(volume[face], dt * width * mean[0])
+    return value[0]
+
+
+@wp.func
+def post_boundary(
+    cell: int,
+    rate: wp.float64,
+    dt: wp.float64,
+    width: wp.float64,
+    inflow: wp.array(dtype=wp.float64),
+    outflow: wp.array(dtype=wp.float64),
+):
+    # Preserve the two equal quadrature contributions of accept_faces.
+    scale = wp.float64(0.5) * dt * width
+    if rate > wp.float64(0.0):
+        outflow[cell] = ledger_add(outflow[cell], scale * (rate + rate))
+    elif rate < wp.float64(0.0):
+        inflow[cell] = ledger_add(inflow[cell], -scale * (rate + rate))
+
+
+@ranged_kernel
+def accept_hancock(
+    trial_x: wp.array(dtype=wp.vec3d),
+    trial_y: wp.array(dtype=wp.vec3d),
+    flux_x: wp.array(dtype=wp.vec3d),
+    flux_y: wp.array(dtype=wp.vec3d),
+    volume_x: wp.array(dtype=wp.float64),
+    volume_y: wp.array(dtype=wp.float64),
+    active: wp.array(dtype=wp.int32),
+    inflow: wp.array(dtype=wp.float64),
+    outflow: wp.array(dtype=wp.float64),
+    ctrl: wp.array(dtype=wp.float64),
+    nx: int,
+    ny: int,
+    dx: wp.float64,
+    dy: wp.float64,
+    metrics: wp.array(dtype=wp.vec3d),
+    work: Any,
+):
+    # One writer per cell, including every exposed face at a corner or
+    # mask hole. Internal faces belong to the east or north cell. Boundary
+    # terms accumulate in west, east, south, north order without atomics.
+    dt = ctrl[2]
+    if not (dt <= ctrl[17] and ctrl[7] == wp.float64(0.0)):
+        return
+    span = scheduled_span(wp.tid(), active.shape[0], work)
+    for thread in range(span[0], span[1], span[2]):
+        k = scheduled_index(thread, work)
+        if k < 0 or active[k] == 0:
+            continue
+        size = cell_size(metrics, k, nx, dx, dy)
+        west = k + k / nx
+        i = k % nx
+        qx = post_face(west, trial_x, flux_x, volume_x, dt, size[1])
+        if i == 0 or active[k - 1] == 0:
+            post_boundary(k, -qx, dt, size[1], inflow, outflow)
+        if i == nx - 1 or active[k + 1] == 0:
+            east = post_face(west + 1, trial_x, flux_x, volume_x, dt, size[1])
+            post_boundary(k, east, dt, size[1], inflow, outflow)
+        qy = post_face(k, trial_y, flux_y, volume_y, dt, size[0])
+        if k < nx or active[k - nx] == 0:
+            post_boundary(k, -qy, dt, size[0], inflow, outflow)
+        if k >= nx * (ny - 1) or active[k + nx] == 0:
+            north = post_face(k + nx, trial_y, flux_y, volume_y, dt, size[0])
+            post_boundary(k, north, dt, size[0], inflow, outflow)
 
 
 @ranged_kernel
