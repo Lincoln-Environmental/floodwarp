@@ -32,6 +32,60 @@ def build_solver(*, bed, depth, hu=None, hv=None, roughness=0.0, device="cpu", s
     return solver
 
 
+def test_rejected_inputs_leave_raster_unchanged(device):
+    depth = np.array([[0., 1.], [0.5, 0.]])
+    solver = build_solver(bed=np.zeros_like(depth), depth=depth, device=device)
+    solver.set_source_rates(rain=0.3, infil=0.1)
+    solver.set_momentum(hu=depth, hv=-depth)
+    saved = solver.capture_state()
+    with pytest.raises(ValueError, match="dry cell"):
+        solver.set_momentum(hu=1., hv=0.)
+    with pytest.raises(ValueError, match="finite"):
+        solver.set_momentum(hu=0., hv=np.nan)
+    with pytest.raises(ValueError, match="nonnegative"):
+        solver.set_source_rates(rain=0.8, infil=-1.)
+    with pytest.raises(ValueError, match="control"):
+        solver.restore_state(state=dict(saved, control=np.zeros(1)))
+    for name, value in solver.capture_state()["arrays"].items():
+        np.testing.assert_array_equal(value, saved["arrays"][name])
+    for array in (solver.get_water_depth(), *solver.get_momentum(), solver.get_conservative_state()):
+        array.fill(99.)
+    np.testing.assert_array_equal(solver.get_water_depth(), depth)
+    np.testing.assert_array_equal(solver.get_momentum(), (depth, -depth))
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_compact_raster_totals_match_direct_integration(device, graded):
+    from floodwarp._swe_readback import raster_totals
+
+    shape = (37, 41)
+    rng = np.random.default_rng(43)
+    active = rng.random(shape) > .2
+    dx = rng.uniform(.2, 3., shape[1]) if graded else 1.8
+    dy = rng.uniform(.7, 2., shape[0]) if graded else 2.3
+    area = np.asarray(dy).reshape(-1, 1)*dx
+    solver = FullSWESolver(ny=shape[0], nx=shape[1], dx=dx, dy=dy, bed_elevation=0.,
+                           manning_n=.03, active_mask=active, device=device, surface_evaporation=graded)
+    solver.set_source_rates(rain=.03, infil=np.where(active, .01, np.nan))
+    values = [np.where(active, rng.random(shape), 0.) for _ in range(6)]
+    solver.set_water_depth(depth=values[2])
+    for i, name in enumerate(("rain_sum", "soil", "q", "inflow", "outflow", "evaporation_sum")):
+        if name != "q" and name in solver._fields:
+            solver._fields[name].assign(values[i].ravel())
+    expected = [np.sum(values[i] * (1. if i in (3, 4) else area)) for i in range(6)]
+    if not graded:
+        expected[-1] = 0.
+    np.testing.assert_allclose(raster_totals(solver), expected, rtol=2e-14)
+    saved = solver.capture_state()
+    for name, value in (("rain", .03), ("infil", .01)):
+        np.testing.assert_array_equal(saved["arrays"][name], (active*value).ravel())
+    solver.set_source_rates(rain=0., infil=0.)
+    solver.restore_state(state=saved)
+    account = solver.cumulative_accounting()
+    names = ("rain", "infiltration", "storage", "boundary_inflow", "boundary_outflow", "evaporation")
+    np.testing.assert_allclose([account.get(key, 0.) for key in names], expected, rtol=2e-14)
+
+
 def test_numpy_warp_step_parity_and_budget():
     boundary = 3
     rng = np.random.default_rng(seed=235)

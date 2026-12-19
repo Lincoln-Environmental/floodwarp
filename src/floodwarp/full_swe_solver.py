@@ -18,6 +18,7 @@ from floodwarp.grid_metrics import upload
 from floodwarp.refinement import spacing, cell_area
 
 from floodwarp import full_swe_kernels as kernels
+from floodwarp import _swe_readback as readback
 from floodwarp._transport_api import NativeTransportAPI
 from floodwarp.solver_defaults import (
     DEFAULT_FULL_SWE_FLUX, FV1_ENDPOINT_FLUXES, THIN_FILM_FLUX_REVISION,
@@ -142,6 +143,7 @@ class FullSWESolver(NativeTransportAPI):
         if mask.shape != shape or not mask.any():
             raise ValueError("A nonempty active mask matching the grid is required")
         self._active = mask.copy()
+        self._all_active = bool(mask.all())
         self._allocate(name="active", values=mask.astype(np.int32), dtype=wp.int32)
         self._allocate(name="bed", values=self._field(values=bed_elevation, nonnegative=False))
         self._allocate(name="manning", values=self._field(values=manning_n))
@@ -189,10 +191,12 @@ class FullSWESolver(NativeTransportAPI):
             self._culverts = FV1Culverts(solver=self, structures=structures)
 
     def _field(self, *, values, nonnegative=True):
-        array = np.broadcast_to(np.asarray(values, dtype=np.float64), self._shape).copy()
-        if not np.isfinite(array[self._active]).all() or (nonnegative and np.any(array[self._active] < 0)):
+        array = np.broadcast_to(np.asarray(values, dtype=np.float64), self._shape)
+        # Inactive cells may contain nodata. Mask once before validation.
+        array = array.copy() if self._all_active else np.where(self._active, array, 0.)
+        if not np.isfinite(array).all() or (nonnegative and np.any(array < 0)):
             raise ValueError("Fields must be finite, and rates/depth/roughness nonnegative")
-        return np.where(self._active, array, 0.)
+        return array
 
     def _allocate(self, *, name, values, dtype=wp.float64):
         self._fields[name] = wp.array(np.asarray(values).ravel(), dtype=dtype, device=self.device)
@@ -218,17 +222,33 @@ class FullSWESolver(NativeTransportAPI):
     def set_momentum(self, *, hu, hv):
         if self.steps:
             raise ValueError("Initial momentum can only be set before stepping")
+        # On CPU q.numpy() aliases the live hydraulic state.
+        x = self._field(values=hu, nonnegative=False).ravel()
+        y = self._field(values=hv, nonnegative=False).ravel()
         q = self.q.numpy()
-        q[:, 1] = self._field(values=hu, nonnegative=False).ravel()
-        q[:, 2] = self._field(values=hv, nonnegative=False).ravel()
-        if np.any((q[:, 0] <= self.dry_depth) & np.any(q[:, 1:] != 0., axis=1)):
+        if np.any((q[:, 0] <= self.dry_depth) & ((x != 0.) | (y != 0.))):
             raise ValueError("Nonzero initial momentum in a dry cell")
+        q[:, 1], q[:, 2] = x, y
         self.q.assign(q)
 
     def set_source_rates(self, *, rain=None, infil=None):
+        prepared = {}
         for name, values in (("rain", rain), ("infil", infil)):
-            if values is not None:
-                self._assign(name=name, values=self._field(values=values))
+            if values is None:
+                continue
+            if np.isscalar(values):
+                rate = float(values)
+                if not np.isfinite(rate) or rate < 0.:
+                    raise ValueError("Fields must be finite, and rates/depth/roughness nonnegative")
+                if self._all_active or rate == 0.:
+                    prepared[name] = rate
+                    continue
+            prepared[name] = self._field(values=values)
+        for name, field in prepared.items():
+            if np.isscalar(field):
+                self._fields[name].fill_(field)
+            else:
+                self._assign(name=name, values=field)
 
     @property
     def intake_cells(self):
@@ -620,7 +640,7 @@ class FullSWESolver(NativeTransportAPI):
         return float(ctrl[2])
 
     def get_conservative_state(self):
-        return self.q.numpy().reshape(self.ny, self.nx, 3).copy()
+        return readback.snapshot(self.q).reshape(self.ny, self.nx, 3)
 
     def transport_geometry(self):
         """Return the public coarse-grid geometry needed by a receipt consumer.
@@ -807,17 +827,17 @@ class FullSWESolver(NativeTransportAPI):
             self._graph = None
 
     def get_water_depth(self):
-        return self.get_conservative_state()[..., 0]
+        return readback.first_component(self.q).reshape(self._shape)
 
     def get_momentum(self):
-        state = self.get_conservative_state()
-        return state[..., 1], state[..., 2]
+        state = readback.momentum(self.q).reshape(self.ny, self.nx, 2)
+        return state[..., 0], state[..., 1]
 
     def get_qx(self):
-        return self._fields["flux_x"].numpy()[:, 0].reshape(self.ny, self.nx + 1).copy()
+        return readback.first_component(self._fields["flux_x"]).reshape(self.ny, self.nx + 1)
 
     def get_qy(self):
-        return self._fields["flux_y"].numpy()[:, 0].reshape(self.ny + 1, self.nx).copy()
+        return readback.first_component(self._fields["flux_y"]).reshape(self.ny + 1, self.nx)
 
     def get_max_water_depth(self):
         return self._fields["maximum"].numpy().reshape(self._shape).copy()
@@ -832,14 +852,21 @@ class FullSWESolver(NativeTransportAPI):
         return dict(edges_s=edges, counts=self._fields["dt_histogram"].numpy().tolist())
 
     def cumulative_accounting(self):
-        result = dict(rain=self._integrate(self._fields["rain_sum"].numpy()),
-                      infiltration=self._integrate(self._fields["soil"].numpy()),
-                      boundary_inflow=float(self._fields["inflow"].numpy().sum()),
-                      boundary_outflow=float(self._fields["outflow"].numpy().sum()),
-                      storage=self._integrate(self.get_water_depth()))
+        if self.device.is_cuda:
+            rain, soil, storage, incoming, outgoing, evaporation = readback.raster_totals(self)
+        else:
+            rain = self._integrate(self._fields["rain_sum"].numpy())
+            soil = self._integrate(self._fields["soil"].numpy())
+            incoming = float(self._fields["inflow"].numpy().sum())
+            outgoing = float(self._fields["outflow"].numpy().sum())
+            storage = self._integrate(self.q.numpy()[:, 0])
+            if self.surface_evaporation:
+                evaporation = self._integrate(self._fields["evaporation_sum"].numpy())
+        result = dict(rain=rain, infiltration=soil, boundary_inflow=incoming,
+                      boundary_outflow=outgoing, storage=storage)
         result["residual"] = self.initial_volume + result["rain"] + result["boundary_inflow"] - result["infiltration"] - result["boundary_outflow"] - result["storage"]
         if self.surface_evaporation:
-            result["evaporation"] = self._integrate(self.cumulative_evaporation_m())
+            result["evaporation"] = evaporation
             result["residual"] -= result["evaporation"]
         if self._intakes is not None:
             result["abstraction"] = float(self._fields["abstraction_m3"].numpy().sum())
@@ -908,8 +935,8 @@ class FullSWESolver(NativeTransportAPI):
 
     def capture_state(self):
         state = dict(configuration=self._configuration(), time=self.time, steps=self.steps,
-                    initial_volume=self.initial_volume, arrays={key: value.numpy().copy() for key, value in self._fields.items()},
-                    rain_times=self._times.copy(), rain_rates=self._rates.copy(), control=self.ctrl.numpy().copy())
+                    initial_volume=self.initial_volume, arrays={key: readback.snapshot(value) for key, value in self._fields.items()},
+                    rain_times=self._times.copy(), rain_rates=self._rates.copy(), control=readback.snapshot(self.ctrl))
         if self.flux_scheme == 'hllc':
             state['hllc_revision'] = 2
         return state
@@ -928,8 +955,13 @@ class FullSWESolver(NativeTransportAPI):
             raise ValueError('Checkpoint configuration uses the superseded experimental HLLC flux')
         if recorded != self._configuration() or set(state["arrays"]) != set(self._fields):
             raise ValueError("Checkpoint configuration/field set mismatch")
+        if np.shape(state["control"]) != self.ctrl.shape:
+            raise ValueError("Checkpoint control shape mismatch")
         for name, array in state["arrays"].items():
-            if array.shape != self._fields[name].numpy().shape or not np.isfinite(array).all():
+            target = self._fields[name]
+            # A Warp vector adds its component dimensions to the host shape.
+            shape = target.shape + getattr(target.dtype, "_shape_", ())
+            if array.shape != shape or not np.isfinite(array).all():
                 raise ValueError("Checkpoint shape/nonfinite field: " + name)
         if self.surface_evaporation and any(np.any(state["arrays"][name] < 0.)
                                             for name in ("evaporation", "evaporation_sum")):

@@ -54,6 +54,40 @@ Numba reads Warp CPU arrays through shared NumPy views. A changed trial
 duration updates every diagonal. FGMRES retains the full upwind operator,
 true residual, positivity checks, mass budget and retry policy.
 
+## Raster forcing and diagnostics
+
+For uniform source rates, pass scalars to `set_source_rates`. On a fully
+active raster the solver fills the Warp buffers directly. Masked rasters
+keep zero rates outside the domain. Both inputs are checked before either
+rate is replaced. Rejected momentum also leaves the accepted state intact.
+
+Depth and momentum getters return independent snapshots of the requested
+components. On CUDA the raster solver packs the requested components before
+transfer. Its cumulative water report reduces rain, soil, depth, inflow,
+outflow and evaporation to at most 1,024 rows of six FP64 numbers (48 KiB).
+Graded widths weight the four depth fields. Inflow and outflow are already
+volumes. Pumps and intakes retain their own ledgers. CUDA summation order
+can differ from the host calculation.
+
+On a fully active 1,024 × 1,024 raster, one Intel Xeon Platinum 8573C hardware
+thread gave the following timings with Python 3.14.10 and Warp 1.17.0. Each
+entry averages two process medians of 25 calls after three warmups, running
+the revisions in reverse order on the second pair. These measure individual
+operations and exclude the hydraulic solve.
+
+| Operation | `7be0c83` (ms) | Updated (ms) |
+| --- | ---: | ---: |
+| Set two scalar rates | 24.69 | 1.05 |
+| Set two spatially varying rates | 26.08 | 8.57 |
+| Read depth | 2.26 | 1.55 |
+| Read both momentum components | 2.29 | 1.90 |
+| Read water accounting | 6.17 | 3.50 |
+
+The tests in `tests/test_full_swe.py` compare the reduced totals with
+direct integration on uniform and graded grids and check snapshot ownership.
+The CUDA kernels were compiled offline for SM 89. GPU timings and numerical
+parity still need a CUDA device.
+
 ## CPU measurements
 
 These are synthetic tests pinned to one AMD EPYC 9V74 hardware thread per

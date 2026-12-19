@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 import warp as wp
 
+from . import _swe_readback as readback
 from . import full_swe_kernels as swe
 from .local_refinement import as_local_grid
 from .leaf_transport import (
@@ -369,10 +370,10 @@ class LocalFV1Solver:
         self.has_prescribed_infiltration = bool(np.any(rates[1]))
 
     def get_conservative_state(self):
-        return self.cells.q.numpy().copy()
+        return readback.snapshot(self.cells.q)
 
     def get_water_depth(self):
-        return self.get_conservative_state()[:, 0]
+        return readback.first_component(self.cells.q)
 
     def _enqueue(self):
         c, f, ctrl = self.cells, self.faces, self.ctrl
