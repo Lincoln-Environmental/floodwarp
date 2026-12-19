@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Direct comparisons with the full shallow-water solver returned by the public factory."""
+
+import json
+from statistics import median
+
+import numpy as np
+import warp as wp
+
+from floodwarp.solver_factory import create_overland_solver
+from validation.fv1_riemann_cases import analytical_domain
+
+# (width, height, multiplier of the initial surface displacement)
+BASINS = {"basin": (256, 128, 1.0), "large": (512, 256, 1.0), "strong": (128, 64, 5.0)}
+
+
+def basin(nx, ny, *, refine=1, amplitude=1.0, device="cpu"):
+    """Same physical domain across refinements, still water plus two surface modes."""
+    j, i = np.indices((ny * refine, nx * refine))
+    x = np.pi * (i + 0.5) / (nx * refine)
+    y = np.pi * (j + 0.5) / (ny * refine)
+    bed = 0.2 * np.cos(2 * x) * np.cos(y)
+    depth = 1.0 + amplitude * (0.04 * np.cos(x) + 0.02 * np.cos(y)) - bed
+    return {
+        "depth": depth,
+        "bed": bed,
+        "dx": 2.0 / refine,
+        "rough": 0.03,
+        "device": device,
+    }
+
+
+def raster(*, depth, bed, dx, rough, device, **options):
+    """Omit solver_method to exercise the production default on each revision."""
+    ny, nx = depth.shape
+    model = create_overland_solver(
+        nx=nx,
+        ny=ny,
+        dx=dx,
+        dy=dx,
+        bed_elevation=bed,
+        manning_n=rough,
+        active_mask=np.ones_like(depth, dtype=bool),
+        device=device,
+        **options,
+    )
+    model.set_water_depth(depth=depth)
+    return model
+
+
+def setup(case, *, device, implicit=False, refine=1):
+    """The comparison changes just the gravity option on the same initialized model."""
+    options = {"implicit_gravity": True} if implicit else {}
+    if case in BASINS:
+        nx, ny, amplitude = BASINS[case]
+        initial = basin(nx, ny, refine=refine, amplitude=amplitude, device=device)
+        return raster(**initial, **options), 64.0
+    if case == "rain":
+        ny, nx = 96 * refine, 160 * refine
+        j, i = np.indices((ny, nx))
+        x, y = (2.0 * i + 1.0) / nx - 1.0, (2.0 * j + 1.0) / ny - 1.0
+        bed = 0.68 * (x**2 + 1.35 * y**2) + 0.045 * np.sin(4 * x) * np.sin(5 * y)
+        model = raster(
+            depth=np.maximum(0.55 - bed, 0.0),
+            bed=bed,
+            dx=5.0 / refine,
+            rough=0.04 + 0.015 * x,
+            device=device,
+            **options,
+        )
+        model.set_rainfall_hyetograph(
+            times_s=[0, 60, 150, 210, 240],
+            rates_m_s=np.array([0, 160, 80, 0, 0]) / 3.6e6,
+        )
+        model.set_rainfall_spatial_multiplier(multiplier=1.0 + 0.5 * x)
+        model.set_exponential_infiltration(
+            f0=12.0 / 3.6e6, fd=0.002, conductivity=4.0 / 3.6e6
+        )
+        return model, 240.0
+    if case not in ("ritter", "stoker", "thacker"):
+        raise ValueError(f"Unknown test case {case}")
+    domain = analytical_domain(
+        name=case, dx=2.5 / refine, length=640.0, width=40.0, gravity=9.81
+    )
+    model = raster(
+        depth=domain.initial[..., 0],
+        bed=domain.bed,
+        dx=domain.dx,
+        rough=domain.manning,
+        device=device,
+        **options,
+    )
+    model.set_momentum(hu=domain.initial[..., 1], hv=domain.initial[..., 2])
+    return model, domain.duration
+
+
+def simulate(case, *, device, implicit=False, refine=1, samples=1):
+    """Only the synchronized hydraulic loop is timed. Sampled replays are separate."""
+    model, duration = setup(case, device=device, implicit=implicit, refine=refine)
+    steps = trials = iterations = projected = failures = 0
+    seconds = residual_fraction = 0.0
+    fields = []
+    for _ in range(samples):
+        report = model.run_device_loop(duration=duration / samples)
+        steps += report["steps"]
+        trials += report["rejected_cfl_trials"]
+        projected += report.get("pressure_steps", 0)
+        iterations += report.get("pressure_iterations", 0)
+        failures += report.get("pressure_retries", 0)
+        residual_fraction = max(
+            residual_fraction, report.get("pressure_residual_fraction", 0.0)
+        )
+        seconds += report["loop_seconds"]
+        fields.append(np.stack((model.get_water_depth(), *model.get_momentum())))
+    fields = np.stack(fields)
+    water = model.cumulative_accounting()
+    if (
+        not np.isfinite(fields).all()
+        or fields[:, 0].min() < 0
+        or abs(water["residual"]) > 1e-9 * max(1.0, model.initial_volume)
+    ):
+        raise ArithmeticError(f"Invalid state or water balance for {case}")
+    return fields, {
+        "method": model.method_name,
+        "integration": model.integration,
+        "mode": model.execution_mode,
+        "cuda_graph": report["cuda_graph"],
+        "gravity": model.gravity,
+        "steps": steps,
+        "rejected": trials,
+        "pressure_steps": projected,
+        "iterations": iterations,
+        "pressure_retries": failures,
+        "residual_fraction": residual_fraction,
+        "wall_s": seconds,
+        "water": water,
+    }
+
+
+def errors(state, reference):
+    """Depth and both conserved momentum components, compared at common cell averages."""
+    count, _, ny, nx = state.shape
+    factor = reference.shape[-1] // nx
+    target = reference.reshape(count, 3, ny, factor, nx, factor).mean(axis=(3, 5))
+    delta = state - target
+    return {
+        "rmse_h_hu_hv": np.sqrt(np.mean(delta**2, axis=(0, 2, 3))).tolist(),
+        "max_depth_error_m": float(np.max(np.abs(delta[:, 0]))),
+    }
+
+
+def compare(case, *, device, repeats=3, refine=1):
+    """Alternate the two integrators after warmup and check four common sample times."""
+    if repeats < 1 or refine < 1:
+        raise ValueError("Use positive repeat and refinement counts")
+    times = {False: [], True: []}
+    results = {}
+    for trial in range(repeats + 1):
+        for implicit in (False, True) if trial % 2 else (True, False):
+            _, record = simulate(case, device=device, implicit=implicit)
+            seconds = record.pop("wall_s")
+            if trial:
+                times[implicit].append(seconds)
+                if results[implicit] != record:
+                    raise ArithmeticError("Non-reproducible solve diagnostics")
+            results[implicit] = record
+    reference, _ = simulate(case, device=device, refine=refine, samples=4)
+    rows = {}
+    for implicit, label in ((False, "default"), (True, "semi_implicit")):
+        samples, _ = simulate(case, device=device, implicit=implicit, samples=4)
+        rows[label] = dict(
+            **results[implicit],
+            times_s=times[implicit],
+            median_s=median(times[implicit]),
+            sampled_error=errors(samples, reference),
+        )
+    return dict(
+        case=case,
+        reference_refinement=refine,
+        **rows,
+        speedup=median(times[False]) / median(times[True]),
+    )
+
+
+if __name__ == "__main__":
+    wp.init()
+    device = "cuda:0" if wp.is_cuda_available() else "cpu"
+    for case in ("basin", "strong", "large", "rain", "ritter", "stoker", "thacker"):
+        print(json.dumps(compare(case, device=device), indent=2), flush=True)

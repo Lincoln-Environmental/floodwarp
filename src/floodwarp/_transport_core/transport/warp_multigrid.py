@@ -6,6 +6,8 @@ uses independent cell updates and gather-only restriction on both devices.
 FGMRES retains the original face operator and true-residual acceptance test.
 """
 
+from itertools import islice
+
 import numpy as np
 import warp as wp
 
@@ -101,10 +103,13 @@ class WarpDiffusionCycle:
             )
         return cls(fields, timestep, use_graph=use_graph)
 
-    def __init__(self, fields, timestep, *, use_graph):
+    def __init__(self, fields, timestep, *, use_graph, max_levels=None):
         self.device = timestep.device
         self.timestep = timestep
-        levels = list(plane_levels(*fields))
+        # The pressure operator has a bounded Courant number. Its truncated
+        # cycle uses one damped diagonal solve on the last aggregate grid.
+        # Stationary diffusion still coarsens all the way to one unknown.
+        levels = list(islice(plane_levels(*fields), max_levels))
         self.mass, self.rate, east, north = (
             wp.array(np.concatenate(parts, axis=None), dtype=wp.float64, device=self.device)
             for parts in zip(*levels, strict=True)

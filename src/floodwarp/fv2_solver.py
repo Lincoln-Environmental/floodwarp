@@ -15,6 +15,7 @@ class FV2Solver(FullSWESolver):
     integration = "ssprk2_strang_drag"
     _geometric_timestep = 0
     _routed_contact_infiltration = False
+    _pressure = None
 
     def __init__(
         self, *, limiter="mc", execution_mode="dense", structures=(), flux_scheme=DEFAULT_FULL_SWE_FLUX,
@@ -115,6 +116,8 @@ class FV2Solver(FullSWESolver):
             self._tiles.previous.zero_()
 
     def configure_execution(self, *, mode, tile_size=8, dense_fraction=0.65):
+        if self._pressure is not None and mode != "dense":
+            raise ValueError("Semi-implicit gravity requires dense execution")
         if mode == "tiles" and self.method_name != "fv1_hancock":
             raise ValueError("Tile scheduling requires Hancock")
         if mode not in ("dense", "sparse", "dynamic", "tiles", "hybrid"):
@@ -298,6 +301,144 @@ class FV2Solver(FullSWESolver):
     def _stage_forcing(self, *, dest, stage):
         """Validation subclasses can add a prescribed manufactured residual here."""
 
+    def _explicit_faces(self, q, stage, compact):
+        f, ctrl, n = self._fields, self.ctrl, self.q.size
+        if self.method_name != "fv1_hancock" or not self._fuse_prediction:
+            self._launch_grid(
+                k.slopes,
+                n,
+                [
+                    q,
+                    self._inverse,
+                    self._shock_flags,
+                    f["bed"],
+                    f["active"],
+                    *self._slopes,
+                    self.nx,
+                    self.ny,
+                    self.dry_depth,
+                    self._limiter_code,
+                    f["types_x"], f["types_y"], int(self.free_boundary_reconstruction == "one_sided"),
+                    self._mixed_predictor,
+                ],
+                layout=0,
+            )
+        face_inverse = self._inverse
+        face_q = q
+        forcing_stage = stage
+        if self.method_name == "fv1_hancock":
+            from floodwarp.fv1_plus_kernels import adaptive_predict, predict, slopes_predict
+
+            face_q = self._predicted
+            forcing_stage = 2
+            # The donor budget is overwritten only after every midpoint face is read.
+            face_inverse = f["theta"]
+            arguments = [
+                q,
+                face_q,
+                self._inverse,
+                face_inverse,
+                *self._slopes,
+                f["active"],
+                self._predictor_fallback,
+                ctrl,
+                self._dx,
+                self._dy,
+                self.gravity,
+                self.dry_depth,
+                self.cfl,
+            ]
+            one_sided = self.free_boundary_reconstruction == "one_sided"
+            if not self._fuse_prediction:
+                self._launch_grid(predict, n, [*arguments, self._mixed_predictor, self.nx, self._metrics], layout=0)
+            elif compact and self.limiter == "adaptive" and one_sided and not self._mixed_predictor:
+                arguments.extend([self._shock_flags, f["bed"], self.nx, self.ny, f["types_x"], f["types_y"]])
+                self._launch_grid(adaptive_predict, n, [*arguments, self._metrics], layout=0)
+            else:
+                arguments.extend([self._mixed_predictor, self._shock_flags, f["bed"], self.nx, self.ny])
+                arguments.extend([self._limiter_code, f["types_x"], f["types_y"], int(one_sided)])
+                self._launch_grid(slopes_predict, n, [*arguments, self._metrics], layout=0)
+            if type(self)._stage_forcing is not FV2Solver._stage_forcing:
+                self._stage_forcing(dest=face_q, stage=-1)
+                self._launch_grid(k.inverse_depth, n, [face_q, face_inverse, self.dry_depth], layout=0)
+        if self._boundary_faces is not None:
+            self._launch_grid(k.contact_faces, n, [
+                face_q, face_inverse, f["bed"], f["active"], *self._slopes, ctrl,
+                *self._flux[stage], f["pressure_x"], f["pressure_y"], self.nx,
+                self._dx, self._dy, self.gravity, self.dry_depth, self.cfl, self._metrics,
+            ], layout=0)
+        if self._dynamic:
+            self._launch(k.reset_tiles, 1, self._face_tiles)
+        for axis, name, spacing in ((0, "x", self._dx), (1, "y", self._dy)):
+            if not compact and forcing_stage and self._stage_identity[name] is not None:
+                self._launch(
+                    k.forcing_time,
+                    1,
+                    [*self._stage_series[name], self._samples[axis], ctrl, forcing_stage],
+                )
+            flux = self._flux[stage][axis]
+            tiles = self._face_tiles[axis]
+            indices = self._work_indices[axis + 1]
+            threads = indices.size or flux.size
+            if self._tiles is not None:
+                indices = self._tiles.grids[axis + 1]
+                threads = self._tiles.threads
+            if self._dynamic:
+                self._launch(
+                    k.schedule_faces,
+                    tiles.size - 1,
+                    [
+                        face_q,
+                        f["active"],
+                        f["types_" + name],
+                        flux,
+                        f["pressure_" + name],
+                        tiles,
+                        self.nx,
+                        self.ny,
+                        axis,
+                    ],
+                )
+                threads = (tiles.size - 1) * k.TILE_FACES
+            face_kernel = k.faces.tile_kernel if self._tiles is not None else k.faces
+            if self._boundary_faces is not None:
+                face_kernel = k.faces
+                indices = self._boundary_faces[axis]
+                threads = indices.size
+            self._launch(
+                face_kernel,
+                threads,
+                [
+                    face_q,
+                    face_inverse,
+                    f["bed"],
+                    f["active"],
+                    self._slopes[axis],
+                    f["types_" + name],
+                    f["stages_" + name],
+                    self._samples[axis],
+                    ctrl,
+                    flux,
+                    f["pressure_" + name],
+                    self.nx,
+                    self.ny,
+                    axis,
+                    spacing,
+                    self.gravity,
+                    self.dry_depth,
+                    self.cfl,
+                    self._stage_momentum_mode,
+                    self._flux_mode,
+                    # Zero-depth native Hancock centres have zero
+                    # slopes. The exact dry shortcut excludes stages.
+                    1 if compact else self._omit_dry,
+                    self._mixed_flux,
+                    tiles, self._metrics,
+                    indices,
+                ],
+            )
+        return face_q, forcing_stage
+
     def _enqueue_step(self):
         f = self._fields
         ctrl = self.ctrl
@@ -361,140 +502,11 @@ class FV2Solver(FullSWESolver):
                     [q, f["active"], self._shock_flags, self.nx, self.ny, self.dry_depth, self.gravity],
                     layout=0,
                 )
-            if self.method_name != "fv1_hancock" or not self._fuse_prediction:
-                self._launch_grid(
-                    k.slopes,
-                    n,
-                    [
-                        q,
-                        self._inverse,
-                        self._shock_flags,
-                        f["bed"],
-                        f["active"],
-                        *self._slopes,
-                        self.nx,
-                        self.ny,
-                        self.dry_depth,
-                        self._limiter_code,
-                        f["types_x"], f["types_y"], int(self.free_boundary_reconstruction == "one_sided"),
-                        self._mixed_predictor,
-                    ],
-                    layout=0,
-                )
-            face_inverse = self._inverse
-            face_q = q
-            forcing_stage = stage
-            if self.method_name == "fv1_hancock":
-                from floodwarp.fv1_plus_kernels import adaptive_predict, predict, slopes_predict
-
-                face_q = self._predicted
-                forcing_stage = 2
-                # The donor budget is overwritten only after every midpoint face is read.
-                face_inverse = f["theta"]
-                arguments = [
-                    q,
-                    face_q,
-                    self._inverse,
-                    face_inverse,
-                    *self._slopes,
-                    f["active"],
-                    self._predictor_fallback,
-                    ctrl,
-                    self._dx,
-                    self._dy,
-                    self.gravity,
-                    self.dry_depth,
-                    self.cfl,
-                ]
-                one_sided = self.free_boundary_reconstruction == "one_sided"
-                if not self._fuse_prediction:
-                    self._launch_grid(predict, n, [*arguments, self._mixed_predictor, self.nx, self._metrics], layout=0)
-                elif compact and self.limiter == "adaptive" and one_sided and not self._mixed_predictor:
-                    arguments.extend([self._shock_flags, f["bed"], self.nx, self.ny, f["types_x"], f["types_y"]])
-                    self._launch_grid(adaptive_predict, n, [*arguments, self._metrics], layout=0)
-                else:
-                    arguments.extend([self._mixed_predictor, self._shock_flags, f["bed"], self.nx, self.ny])
-                    arguments.extend([self._limiter_code, f["types_x"], f["types_y"], int(one_sided)])
-                    self._launch_grid(slopes_predict, n, [*arguments, self._metrics], layout=0)
-                if type(self)._stage_forcing is not FV2Solver._stage_forcing:
-                    self._stage_forcing(dest=face_q, stage=-1)
-                    self._launch_grid(k.inverse_depth, n, [face_q, face_inverse, self.dry_depth], layout=0)
-            if self._boundary_faces is not None:
-                self._launch_grid(k.contact_faces, n, [
-                    face_q, face_inverse, f["bed"], f["active"], *self._slopes, ctrl,
-                    *self._flux[stage], f["pressure_x"], f["pressure_y"], self.nx,
-                    self._dx, self._dy, self.gravity, self.dry_depth, self.cfl, self._metrics,
-                ], layout=0)
-            if self._dynamic:
-                self._launch(k.reset_tiles, 1, self._face_tiles)
-            for axis, name, spacing in ((0, "x", self._dx), (1, "y", self._dy)):
-                if not compact and forcing_stage and self._stage_identity[name] is not None:
-                    self._launch(
-                        k.forcing_time,
-                        1,
-                        [*self._stage_series[name], self._samples[axis], ctrl, forcing_stage],
-                    )
-                flux = self._flux[stage][axis]
-                tiles = self._face_tiles[axis]
-                indices = self._work_indices[axis + 1]
-                threads = indices.size or flux.size
-                if self._tiles is not None:
-                    indices = self._tiles.grids[axis + 1]
-                    threads = self._tiles.threads
-                if self._dynamic:
-                    self._launch(
-                        k.schedule_faces,
-                        tiles.size - 1,
-                        [
-                            face_q,
-                            f["active"],
-                            f["types_" + name],
-                            flux,
-                            f["pressure_" + name],
-                            tiles,
-                            self.nx,
-                            self.ny,
-                            axis,
-                        ],
-                    )
-                    threads = (tiles.size - 1) * k.TILE_FACES
-                face_kernel = k.faces.tile_kernel if self._tiles is not None else k.faces
-                if self._boundary_faces is not None:
-                    face_kernel = k.faces
-                    indices = self._boundary_faces[axis]
-                    threads = indices.size
-                self._launch(
-                    face_kernel,
-                    threads,
-                    [
-                        face_q,
-                        face_inverse,
-                        f["bed"],
-                        f["active"],
-                        self._slopes[axis],
-                        f["types_" + name],
-                        f["stages_" + name],
-                        self._samples[axis],
-                        ctrl,
-                        flux,
-                        f["pressure_" + name],
-                        self.nx,
-                        self.ny,
-                        axis,
-                        spacing,
-                        self.gravity,
-                        self.dry_depth,
-                        self.cfl,
-                        self._stage_momentum_mode,
-                        self._flux_mode,
-                        # Zero-depth native Hancock centres have zero
-                        # slopes. The exact dry shortcut excludes stages.
-                        1 if compact else self._omit_dry,
-                        self._mixed_flux,
-                        tiles, self._metrics,
-                        indices,
-                    ],
-                )
+            if self._pressure is None:
+                face_q, forcing_stage = self._explicit_faces(q, stage, compact)
+            else:
+                self._pressure.enqueue(self)
+                face_q, forcing_stage = self._predicted, 2
             if self.ctrl.size == k.DIRECTIONAL_CONTROL_SIZE:
                 self._launch(k.directional_bound, 1, [ctrl, self.cfl])
             self._launch_grid(
@@ -612,6 +624,8 @@ class FV2Solver(FullSWESolver):
             from floodwarp import hancock_structures
 
             self._load_step_module(hancock_structures)
+        if self._pressure is not None:
+            self._pressure.preload()
         if self.method_name == "fv1_hancock":
             from floodwarp import fv1_plus_kernels
 
@@ -622,7 +636,10 @@ class FV2Solver(FullSWESolver):
             self._load_step_module(fv2_diagnostics)
 
     def _extra_loop_statistics(self, *, control):
-        return dict(rejected_cfl_trials=int(control[16]))
+        report = dict(rejected_cfl_trials=int(control[16]))
+        if self._pressure is not None:
+            report.update(self._pressure.report(control))
+        return report
 
     def _validate_transport_receipts(self):
         super()._validate_transport_receipts()
@@ -691,11 +708,16 @@ class HancockSolver(FV2Solver):
     integration = "unsplit_hancock_strang_drag"
 
     def __init__(self, *, limiter=DEFAULT_HANCOCK_LIMITER, cfl_policy="legacy", structures=(),
-                 compact_step=None, timestep_predictor="legacy", routed_contact_infiltration=False, **options):
+                 compact_step=None, timestep_predictor="legacy", routed_contact_infiltration=False,
+                 implicit_gravity=False, **options):
         """Use compact_step=False to replay the original face-by-face schedule.
 
         timestep_predictor="geometric" damps large changes in proposed step
         duration. Both predictors use the same midpoint CFL acceptance test.
+
+        implicit_gravity=True selects the experimental full-SWE pressure
+        projection with explicit advection on a uniform square-cell raster.
+        The default remains the explicit MUSCL-Hancock integrator.
         """
         if compact_step is None:
             # Some validation runs replace the module's HancockSolver name
@@ -714,6 +736,23 @@ class HancockSolver(FV2Solver):
             raise ValueError("Hancock timestep_predictor must be legacy or geometric")
         self._geometric_timestep = int(timestep_predictor == "geometric")
         super().__init__(limiter=limiter, **options)
+        if not isinstance(implicit_gravity, bool):
+            raise ValueError("implicit_gravity must be a boolean")
+        if implicit_gravity:
+            if (not compact_step or self.execution_mode != "dense" or self._metrics.size
+                    or self._dx != self._dy or limiter != "adaptive" or self._flux_mode != 1
+                    or self._mixed_flux or self._mixed_predictor or self.cfl_policy != "legacy"
+                    or self.free_boundary_reconstruction != "one_sided"
+                    or type(self)._stage_forcing is not FV2Solver._stage_forcing):
+                raise ValueError(
+                    "Semi-implicit gravity requires dense compact adaptive Hancock on uniform square "
+                    "cells with FP64 contact-HLL, legacy CFL and standard stage forcing"
+                )
+            from floodwarp.hancock_pressure import CONTROL_SIZE, HancockPressure
+
+            self._pressure = HancockPressure(self)
+            self.ctrl = wp.zeros(CONTROL_SIZE, dtype=wp.float64, device=self.device)
+            self.integration = "semi_implicit_gravity_v1"
         if structures:
             from floodwarp.full_swe_pumps import split_structures
             structures, self._pumps = split_structures(self, structures)
@@ -741,6 +780,8 @@ class HancockSolver(FV2Solver):
         configuration = super()._configuration()
         if self._structures is not None:
             configuration["structures"] = dict(version="hancock_post_surface_links_v1", sha256=self._structures.identity)
+        if self._pressure is not None:
+            configuration["implicit_gravity"] = True
         if self.cfl_policy == "directional":
             configuration["cfl_policy"] = self.cfl_policy
         if self._routed_contact_infiltration:

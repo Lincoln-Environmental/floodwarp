@@ -387,7 +387,7 @@ class _Direction:
                 else:
                     result.append(stmt)
             elif isinstance(stmt, ast.Expr):
-                if isinstance(stmt.value, ast.Call) and ast.unparse(stmt.value.func) in ("predict_cell", "sample_stage"):
+                if isinstance(stmt.value, ast.Call) and ast.unparse(stmt.value.func) in ("predict_cell", "sample_stage", "solve_face"):
                     result.extend(ast.parse(self.diff(stmt.value)).body)
                 elif isinstance(stmt.value, ast.Call) and ast.unparse(stmt.value.func) not in {
                         "wp.atomic_add", "wp.atomic_min", "wp.atomic_max", "predictor_cfl",

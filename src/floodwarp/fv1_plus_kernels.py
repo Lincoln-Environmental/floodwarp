@@ -111,7 +111,9 @@ def predict_cell(
     else:
         out[k] = candidate
         inverse_mid[k] = wet_inverse(candidate[0], dry)
-    predictor_cfl(h, u, v, dx, dy, g, cfl, ctrl, metric_count)
+    # A pressure trial supplies its own advective and acoustic bounds.
+    if cfl > zero:
+        predictor_cfl(h, u, v, dx, dy, g, cfl, ctrl, metric_count)
 
 
 @scheduled_kernel

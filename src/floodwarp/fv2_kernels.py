@@ -864,8 +864,9 @@ def schedule_faces(
             pressure[k] = wp.vec2d(wp.float64(0.0))
 
 
-@scheduled_kernel
-def faces(
+@wp.func
+def solve_face(
+    k: int,
     q: wp.array(dtype=wp.vec3d),
     inverse: wp.array(dtype=wp.float64),
     bed: wp.array(dtype=wp.float64),
@@ -888,22 +889,8 @@ def faces(
     flux_mode: int,
     sparse: int,
     mixed_flux: int,
-    tiles: wp.array(dtype=wp.int32),
-    metrics: wp.array(dtype=wp.vec3d), work: Any,
+    metrics: wp.array(dtype=wp.vec3d),
 ):
-    thread = wp.tid()
-    k = thread
-    if tiles.shape[0] > 0:
-        slot = thread / TILE_FACES
-        if slot >= tiles[0]:
-            return
-        k = tiles[slot + 1] * TILE_FACES + thread % TILE_FACES
-        if k >= flux.shape[0]:
-            return
-    else:
-        k = scheduled_index(thread, work)
-        if k < 0:
-            return
     pair = indices(k, axis, nx, ny)
     a = pair[0]
     b = pair[1]
@@ -979,6 +966,50 @@ def faces(
         f = wp.vec3d(f[0], f[2], f[1])
     flux[k] = f
     pressure[k] = wp.float64(0.5) * g * wp.vec2d(l[0] * l[0], r[0] * r[0])
+
+
+@scheduled_kernel
+def faces(
+    q: wp.array(dtype=wp.vec3d),
+    inverse: wp.array(dtype=wp.float64),
+    bed: wp.array(dtype=wp.float64),
+    active: wp.array(dtype=wp.int32),
+    s: wp.array(dtype=wp.vec4d),
+    types: wp.array(dtype=wp.int32),
+    stages: wp.array(dtype=wp.float64),
+    stage_series: wp.array(dtype=wp.float64),
+    ctrl: wp.array(dtype=wp.float64),
+    flux: wp.array(dtype=wp.vec3d),
+    pressure: wp.array(dtype=wp.vec2d),
+    nx: int,
+    ny: int,
+    axis: int,
+    spacing: wp.float64,
+    g: wp.float64,
+    dry: wp.float64,
+    cfl: wp.float64,
+    mode: int,
+    flux_mode: int,
+    sparse: int,
+    mixed_flux: int,
+    tiles: wp.array(dtype=wp.int32),
+    metrics: wp.array(dtype=wp.vec3d), work: Any,
+):
+    thread = wp.tid()
+    k = thread
+    if tiles.shape[0] > 0:
+        slot = thread / TILE_FACES
+        if slot >= tiles[0]:
+            return
+        k = tiles[slot + 1] * TILE_FACES + thread % TILE_FACES
+        if k >= flux.shape[0]:
+            return
+    else:
+        k = scheduled_index(thread, work)
+        if k < 0:
+            return
+    solve_face(k, q, inverse, bed, active, s, types, stages, stage_series, ctrl, flux, pressure,
+               nx, ny, axis, spacing, g, dry, cfl, mode, flux_mode, sparse, mixed_flux, metrics)
 
 
 @wp.func

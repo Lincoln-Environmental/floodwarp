@@ -7,7 +7,6 @@ import warp as wp
 
 from floodwarp.solver_factory import create_overland_solver
 
-
 # Each pulse has a five-second rise, a 20-second plateau and a five-second fall.
 PEAKS_MM_H = (48.0, 90.0, 48.0)
 LOSS_MM_H = 36.0
@@ -37,10 +36,17 @@ def channel(*, nx, ny, mode, device, period_s=120.0, timestep_predictor="legacy"
     bed = -grade * spacing * cols + np.where(river, 0.0, 1.0 + 0.003 * offset)
     depth = np.where(river, 0.45, 0.0)
     velocity = 0.45 ** (2.0 / 3.0) * np.sqrt(grade) / 0.035
+    # Omit all method and scheduling choices for the public default control.
+    if mode is not None:
+        options.update(solver_method="hancock", execution_mode=mode)
+    if maximum_dt is not None:
+        options["explicit_maximum_dt"] = maximum_dt
+    if timestep_predictor != "legacy":
+        options["timestep_predictor"] = timestep_predictor
     solver = create_overland_solver(
-        solver_method="hancock", nx=nx, ny=ny, dx=spacing, dy=spacing, device=device,
+        nx=nx, ny=ny, dx=spacing, dy=spacing, device=device,
         active_mask=np.ones_like(river), bed_elevation=bed, manning_n=np.where(river, 0.035, 0.06)*roughness_scale,
-        execution_mode=mode, explicit_maximum_dt=maximum_dt, timestep_predictor=timestep_predictor, **options,
+        **options,
     )
     solver.set_water_depth(depth=depth)
     solver.set_momentum(hu=depth * velocity, hv=0.0)

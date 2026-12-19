@@ -43,6 +43,8 @@ def _restore(h, state):
 
 
 def _supported(h):
+    if getattr(h, "_pressure", None) is not None:
+        raise ValueError("Derivatives of semi-implicit gravity are not supported")
     if type(h) not in (FullSWESolver, HancockSolver, FV2Solver) or h._flux_mode >= 4:
         raise NotImplementedError("Requires native FV1, Hancock or FV2 without research fluxes")
     h._validate_transport_receipts()

@@ -564,10 +564,16 @@ class FullSWESolver(NativeTransportAPI):
             # Native compact Hancock preloads exactly the modules and tile
             # sizes used by this graph. Avoid eagerly compiling unrelated models.
             preload_all = not getattr(self, "compact_step", False)
-            with wp.ScopedCapture(device=self.device, force_module_load=preload_all) as body:
-                self._enqueue_step()
-            with wp.ScopedCapture(device=self.device) as loop:
-                wp.capture_while(self.condition, while_body=body.graph)
+            if getattr(self, "_pressure", None) is not None:
+                # A graph containing the pressure iteration cannot be a child
+                # graph. Capture the two conditional loops inline instead.
+                with wp.ScopedCapture(device=self.device, force_module_load=False) as loop:
+                    wp.capture_while(self.condition, while_body=self._enqueue_step)
+            else:
+                with wp.ScopedCapture(device=self.device, force_module_load=preload_all) as body:
+                    self._enqueue_step()
+                with wp.ScopedCapture(device=self.device) as loop:
+                    wp.capture_while(self.condition, while_body=body.graph)
             self._graph = loop.graph
             capture_seconds = perf_counter() - began
         if use_cpu_graph:

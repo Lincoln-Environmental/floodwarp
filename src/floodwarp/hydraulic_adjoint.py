@@ -748,6 +748,8 @@ class HydraulicLinearization:
 
     def __init__(self, solver, observations, *, checkpoint_budget=8, check_output=None, use_cuda_graph=None,
                  device_loop=False, stage_series_qx=None, stage_series_qy=None):
+        if getattr(solver, "_pressure", None) is not None:
+            raise ValueError("Derivatives of semi-implicit gravity are not supported")
         if getattr(solver, "_pumps", None) is not None or getattr(solver, "_distribution", None) is not None:
             raise ValueError("Hydraulic derivatives do not include pump or metered intake controls")
         if (type(solver) not in (FullSWESolver, HancockSolver, MUSCLEulerSolver, FV2Solver)

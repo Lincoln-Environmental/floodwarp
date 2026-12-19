@@ -1,0 +1,617 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Semi-implicit full-SWE step for the native uniform Hancock raster.
+
+The trial starts and ends in the existing source and accounting kernels.
+Only gravity is implicit. Interior mass fluxes include the advective
+momentum predictor. The corrected shared mass flux transports both
+components of velocity. Explicit HLL faces enter the same continuity RHS.
+"""
+
+import warp as wp
+
+from floodwarp import fv2_kernels as fv
+from floodwarp._surface_pressure import (
+    FAILED,
+    TOTAL_ITERS,
+    WORST_RATIO_SQ,
+    SurfacePressure,
+    _action,
+    _Level,
+)
+from floodwarp.fv1_plus_kernels import predict_cell
+
+ITERATIONS = 18
+MAX_RESIDUAL_SQ = 19
+LINEAR_RETRIES = 20
+PRESSURE_STEPS = 21
+CONTROL_SIZE = 22
+
+
+@wp.kernel(enable_backward=False)
+def predict_advection(
+    q: wp.array(dtype=wp.vec3d),
+    predicted: wp.array(dtype=wp.vec3d),
+    inverse: wp.array(dtype=wp.float64),
+    inverse_mid: wp.array(dtype=wp.float64),
+    fallback: wp.array(dtype=wp.uint8),
+    flags: wp.array(dtype=wp.int32),
+    bed: wp.array(dtype=wp.float64),
+    active: wp.array(dtype=wp.int32),
+    sx: wp.array(dtype=wp.vec4d),
+    sy: wp.array(dtype=wp.vec4d),
+    tx: wp.array(dtype=wp.int32),
+    ty: wp.array(dtype=wp.int32),
+    metrics: wp.array(dtype=wp.vec3d),
+    ctrl: wp.array(dtype=wp.float64),
+    nx: int,
+    ny: int,
+    dx: wp.float64,
+    dry: wp.float64,
+    gravity: wp.float64,
+    cfl: wp.float64,
+):
+    i = wp.tid()
+    h = q[i][0]
+    zero = wp.float64(0.0)
+    x = fv.slope(
+        i, 0, q, inverse, flags, bed, active, tx, nx, ny, dry, 2, 1, 0, metrics
+    )
+    y = fv.slope(
+        i, 1, q, inverse, flags, bed, active, ty, nx, ny, dry, 2, 1, 0, metrics
+    )
+    # Preserve the native Hancock midpoint at explicit fronts and openings.
+    predict_cell(
+        i,
+        x,
+        y,
+        q,
+        predicted,
+        inverse,
+        inverse_mid,
+        sx,
+        sy,
+        active,
+        fallback,
+        ctrl,
+        dx,
+        dx,
+        gravity,
+        dry,
+        zero,
+        0,
+        0,
+    )
+    if active[i] != 0 and h > dry:
+        speed = (wp.abs(q[i][1]) + wp.abs(q[i][2])) * inverse[i]
+        rate = wp.max(speed / cfl, wp.sqrt(gravity * h) / wp.float64(2.0))
+        fv.cfl_atomic_min(ctrl, 17, dx / rate)
+
+
+@wp.func
+def surface_jump(
+    a: int, b: int, q: wp.array(dtype=wp.vec3d), bed: wp.array(dtype=wp.float64)
+):
+    return (q[b][0] - q[a][0]) + (bed[b] - bed[a])
+
+
+@wp.func
+def smooth_pair(
+    ha: wp.float64, hb: wp.float64, jump: wp.float64, dz: wp.float64, dry: wp.float64
+):
+    minimum = wp.min(ha, hb)
+    return (
+        minimum > dry
+        and wp.abs(jump) < wp.float64(0.05) * minimum
+        and wp.abs(dz) < minimum
+    )
+
+
+@wp.func
+def explicit_depth(
+    a: int,
+    b: int,
+    q: wp.array(dtype=wp.vec3d),
+    bed: wp.array(dtype=wp.float64),
+    dry: wp.float64,
+):
+    ha = q[a][0]
+    hb = q[b][0]
+    dz = bed[b] - bed[a]
+    if smooth_pair(ha, hb, hb - ha + dz, dz, dry):
+        return wp.float64(0.0)
+    # Only water above the shared sill can impose a front CFL.
+    return wp.max(ha - wp.max(dz, wp.float64(0.0)), hb + wp.min(dz, wp.float64(0.0)))
+
+
+@wp.kernel(enable_backward=False)
+def screen(
+    q: wp.array(dtype=wp.vec3d),
+    inverse: wp.array(dtype=wp.float64),
+    bed: wp.array(dtype=wp.float64),
+    active: wp.array(dtype=wp.int32),
+    tx: wp.array(dtype=wp.int32),
+    ty: wp.array(dtype=wp.int32),
+    nx: int,
+    dry: wp.float64,
+    g: wp.float64,
+    signals: wp.array(dtype=wp.float64),
+):
+    # Estimate whether removing the gravity restriction can amortize PCG.
+    # These estimates select the method only. Both paths still evaluate
+    # their own trial fluxes and enforce their actual stability bounds.
+    i = wp.tid()
+    if active[i] == 0:
+        return
+    h = q[i][0]
+    w = i + i / nx
+    exposed = wp.float64(0.0)
+    if tx[w] >= 2 or tx[w + 1] >= 2 or ty[i] >= 2 or ty[i + nx] >= 2:
+        exposed = h
+    if (i + 1) % nx != 0 and active[i + 1] != 0:
+        exposed = wp.max(exposed, explicit_depth(i, i + 1, q, bed, dry))
+    if i + nx < q.shape[0] and active[i + nx] != 0:
+        exposed = wp.max(exposed, explicit_depth(i, i + nx, q, bed, dry))
+    speed = (wp.abs(q[i][1]) + wp.abs(q[i][2])) * inverse[i]
+    if speed * speed > wp.float64(0.25) * g * h:
+        # Keep the explicit shock-capturing step at high local Froude number.
+        wp.atomic_max(signals, 2, wp.float64(1.0))
+    fv.cfl_atomic_max(signals, 0, h)
+    fv.cfl_atomic_max(signals, 1, wp.max(g * exposed, wp.float64(0.25) * speed * speed))
+
+
+@wp.kernel(enable_backward=False)
+def select_step(
+    maximum_dt: wp.float64,
+    signals: wp.array(dtype=wp.float64),
+    condition: wp.array(dtype=wp.int32),
+    g: wp.float64,
+    dx: wp.float64,
+    cfl: wp.float64,
+    dry: wp.float64,
+):
+    # Require a potential fourfold timestep increase over the gravity CFL.
+    # A short reporting interval alone does not change the integrator.
+    cap = wp.float64(0.5) * cfl * dx / maximum_dt
+    condition[0] = int(
+        signals[2] == wp.float64(0.0)
+        and signals[0] > dry
+        and g * signals[0] >= wp.float64(16.0) * wp.max(cap * cap, signals[1])
+    )
+
+
+@wp.kernel(enable_backward=False)
+def assemble_faces(
+    q: wp.array(dtype=wp.vec3d),
+    predicted: wp.array(dtype=wp.vec3d),
+    inverse: wp.array(dtype=wp.float64),
+    bed: wp.array(dtype=wp.float64),
+    active: wp.array(dtype=wp.int32),
+    slope: wp.array(dtype=wp.vec4d),
+    types: wp.array(dtype=wp.int32),
+    stages: wp.array(dtype=wp.float64),
+    series: wp.array(dtype=wp.float64),
+    ctrl: wp.array(dtype=wp.float64),
+    flux: wp.array(dtype=wp.vec3d),
+    pressure: wp.array(dtype=wp.vec2d),
+    links: wp.array(dtype=wp.float64),
+    nx: int,
+    ny: int,
+    axis: int,
+    dx: wp.float64,
+    g: wp.float64,
+    dry: wp.float64,
+    cfl: wp.float64,
+    mode: int,
+    metrics: wp.array(dtype=wp.vec3d),
+):
+    face = wp.tid()
+    pair = fv.indices(face, axis, nx, ny)
+    a = pair[0]
+    b = pair[1]
+    left = a >= 0 and active[wp.max(a, 0)] != 0
+    right = b >= 0 and active[wp.max(b, 0)] != 0
+    zero = wp.float64(0.0)
+    half = wp.float64(0.5)
+    if a >= 0:
+        links[a] = zero
+    if left and right:
+        jump = surface_jump(a, b, q, bed)
+        # Resolve fronts, large surface jumps and exposed bed steps with
+        # hydrostatic contact-HLL under its original gravity-wave CFL.
+        if (
+            smooth_pair(q[a][0], q[b][0], jump, bed[b] - bed[a], dry)
+            and wp.min(predicted[a][0], predicted[b][0]) > dry
+        ):
+            tau = half * ctrl[2] / dx
+            depth = half * (predicted[a][0] + predicted[b][0])
+            scale = tau * g * depth
+            # Remove the predictor's explicit pressure kick. Apply it
+            # once at the shared face using the solved surface instead.
+            momentum = half * (predicted[a][axis + 1] + predicted[b][axis + 1])
+            momentum += half * tau * g * (q[a][0] * slope[a][0] + q[b][0] * slope[b][0])
+            # Upwind the unresolved part of the free-surface jump. A flat
+            # surface at rest has zero mass flux even on a sloping bed.
+            residual = jump - half * (slope[a][0] + slope[b][0])
+            value = momentum - half * wp.abs(momentum / depth) * residual - scale * jump
+            links[a] = scale * tau
+            flux[face] = wp.vec3d(value, zero, zero)
+            return
+    elif types[face] <= 1:
+        # Wall pressure is filled from the corrected midpoint below.
+        flux[face] = wp.vec3d(zero)
+        pressure[face] = wp.vec2d(zero)
+        return
+    fv.solve_face(
+        face,
+        predicted,
+        inverse,
+        bed,
+        active,
+        slope,
+        types,
+        stages,
+        series,
+        ctrl,
+        flux,
+        pressure,
+        nx,
+        ny,
+        axis,
+        dx,
+        g,
+        dry,
+        cfl,
+        mode,
+        1,
+        1,
+        0,
+        metrics,
+    )
+
+
+@wp.kernel(enable_backward=False)
+def assemble_system(
+    level: _Level,
+    fx: wp.array(dtype=wp.vec3d),
+    fy: wp.array(dtype=wp.vec3d),
+    active: wp.array(dtype=wp.int32),
+    b: wp.array(dtype=wp.float64),
+    delta: wp.array(dtype=wp.float64),
+    ctrl: wp.array(dtype=wp.float64),
+    dx: wp.float64,
+    valid: wp.array(dtype=wp.int32),
+):
+    i = wp.tid()
+    nx = level.width
+    total = wp.float64(1.0) + level.east[i] + level.north[i]
+    if i % nx != 0:
+        total += level.east[i - 1]
+    if i >= nx:
+        total += level.north[i - nx]
+    level.inverse[i] = wp.float64(1.0) / total
+    value = wp.float64(0.0)
+    accept = ctrl[2] <= ctrl[17] and ctrl[7] == wp.float64(0.0)
+    if i == 0:
+        valid[0] = int(accept)
+    if active[i] != 0 and accept:
+        w = i + i / nx
+        value = (ctrl[2] / dx) * (
+            (fx[w][0] - fx[w + 1][0]) + (fy[i][0] - fy[i + nx][0])
+        )
+    # Zero start makes trial rejection, graph replay and restarts independent
+    # of the previous scratch contents. Uncoupled rows are identity rows.
+    delta[i] = wp.float64(0.0)
+    b[i] = value
+    level.rhs[i] = value
+
+
+@wp.func
+def half_force(
+    a: int,
+    b: int,
+    link: wp.float64,
+    q: wp.array(dtype=wp.vec3d),
+    bed: wp.array(dtype=wp.float64),
+    delta: wp.array(dtype=wp.float64),
+):
+    if link > wp.float64(0.0):
+        return link * (
+            surface_jump(a, b, q, bed) + wp.float64(0.5) * (delta[b] - delta[a])
+        )
+    return wp.float64(0.0)
+
+
+@wp.kernel(enable_backward=False)
+def midpoint(
+    q: wp.array(dtype=wp.vec3d),
+    predicted: wp.array(dtype=wp.vec3d),
+    bed: wp.array(dtype=wp.float64),
+    level: _Level,
+    delta: wp.array(dtype=wp.float64),
+    b: wp.array(dtype=wp.float64),
+    ctrl: wp.array(dtype=wp.float64),
+    dx: wp.float64,
+    dry: wp.float64,
+    cfl: wp.float64,
+    g: wp.float64,
+    sx: wp.array(dtype=wp.vec4d),
+    sy: wp.array(dtype=wp.vec4d),
+    valid: wp.array(dtype=wp.int32),
+):
+    # The predictor can be far outside its CFL on the initial attempt.
+    # It must not tighten the retry bound using a rejected midpoint.
+    if valid[0] == 0:
+        return
+    i = wp.tid()
+    level.rhs[i] = b[i] - _action(i, level, delta)
+    nx = level.width
+    # An isolated row (including every dry cell) has the exact solution
+    # b[i]. Do not interpret iterative roundoff there as a negative film.
+    change = wp.where(level.inverse[i] == wp.float64(1.0), b[i], delta[i])
+    h = q[i][0] + wp.float64(0.5) * change
+    u = wp.float64(0.0)
+    v = wp.float64(0.0)
+    if q[i][0] > dry and h > dry:
+        x = half_force(i, i + 1, level.east[i], q, bed, delta)
+        y = half_force(i, i + nx, level.north[i], q, bed, delta)
+        if i % nx != 0:
+            x += half_force(i - 1, i, level.east[i - 1], q, bed, delta)
+        if i >= nx:
+            y += half_force(i - nx, i, level.north[i - nx], q, bed, delta)
+        kick = wp.float64(0.5) * ctrl[2] * g * q[i][0] / dx
+        u = (predicted[i][1] + kick * sx[i][0] - x * dx / ctrl[2]) / h
+        v = (predicted[i][2] + kick * sy[i][0] - y * dx / ctrl[2]) / h
+        speed = wp.abs(u) + wp.abs(v)
+        if speed > wp.float64(0.0):
+            fv.cfl_atomic_min(ctrl, 17, dx * cfl / speed)
+    if h < wp.float64(0.0) or not wp.isfinite(h + u + v):
+        fv.cfl_atomic_min(ctrl, 17, ctrl[2] * wp.float64(0.5))
+    # The Euler bed term uses Hancock's original predicted centre depth.
+    predicted[i] = wp.vec3d(predicted[i][0], u, v)
+
+
+@wp.kernel(enable_backward=False)
+def check_pressure(ctrl: wp.array(dtype=wp.float64), stats: wp.array(dtype=wp.float64)):
+    ctrl[ITERATIONS] += stats[TOTAL_ITERS]
+    if stats[FAILED] != wp.float64(0.0):
+        ctrl[LINEAR_RETRIES] += wp.float64(1.0)
+        ctrl[17] = wp.min(ctrl[17], wp.float64(0.5) * ctrl[2])
+    elif ctrl[2] <= ctrl[17] and ctrl[7] == wp.float64(0.0):
+        ctrl[PRESSURE_STEPS] += wp.float64(1.0)
+        ctrl[MAX_RESIDUAL_SQ] = wp.max(ctrl[MAX_RESIDUAL_SQ], stats[WORST_RATIO_SQ])
+
+
+@wp.kernel(enable_backward=False)
+def correct_faces(
+    q: wp.array(dtype=wp.vec3d),
+    mid: wp.array(dtype=wp.vec3d),
+    bed: wp.array(dtype=wp.float64),
+    slope: wp.array(dtype=wp.vec4d),
+    flux: wp.array(dtype=wp.vec3d),
+    pressure: wp.array(dtype=wp.vec2d),
+    links: wp.array(dtype=wp.float64),
+    delta: wp.array(dtype=wp.float64),
+    ctrl: wp.array(dtype=wp.float64),
+    types: wp.array(dtype=wp.int32),
+    active: wp.array(dtype=wp.int32),
+    nx: int,
+    ny: int,
+    axis: int,
+    dx: wp.float64,
+    g: wp.float64,
+):
+    face = wp.tid()
+    if ctrl[2] > ctrl[17] or ctrl[7] != wp.float64(0.0):
+        return
+    pair = fv.indices(face, axis, nx, ny)
+    a = pair[0]
+    b = pair[1]
+    half = wp.float64(0.5)
+    if a < 0 or links[wp.max(0, a)] == wp.float64(0.0):
+        left_active = a >= 0 and active[wp.max(0, a)] != 0
+        right_active = b >= 0 and active[wp.max(0, b)] != 0
+        if left_active != right_active and types[face] <= 1:
+            cell = wp.where(left_active, a, b)
+            wall_h = q[cell][0] + half * delta[cell]
+            wall = wp.vec3d(wp.float64(0.0))
+            wall[axis + 1] = half * g * wall_h * wall_h
+            flux[face] = wall
+            pressure[face] = wp.vec2d(half * g * mid[cell][0] * mid[cell][0])
+        return
+    increment = delta[b] - delta[a]
+    water = flux[face][0] - links[a] * (dx / ctrl[2]) * increment
+    donor = wp.where(water >= wp.float64(0.0), a, b)
+    side = wp.where(donor == a, half, -half)
+    u = mid[donor][1] + side * slope[donor][2]
+    v = mid[donor][2] + side * slope[donor][3]
+    left = q[a][0] + half * delta[a]
+    right = q[b][0] + half * delta[b]
+    p = wp.float64(0.25) * g * (left * left + right * right)
+    # The common Euler update subtracts g*h_pred*slope_eta at the cell
+    # centre. These two references exactly cancel it between opposing
+    # implicit faces, leaving the centred pressure flux plus bed force.
+    ha = mid[a][0] + half * slope[a][0]
+    hb = mid[b][0] - half * slope[b][0]
+    # Evaluate the net surface force directly so exactly level water
+    # produces two copies of p even with unequal depths. Factored square
+    # differences also keep a zero correction exact under CUDA FMA.
+    jump = surface_jump(a, b, q, bed) + half * increment
+    force = wp.float64(0.25) * g * (left + right) * jump
+    f = wp.vec3d(water, water * u, water * v)
+    f[axis + 1] += p
+    flux[face] = f
+    pressure[face] = wp.vec2d(
+        p - force + half * g * (ha - left) * (ha + left),
+        p + force + half * g * (hb - right) * (hb + right),
+    )
+
+
+class HancockPressure(SurfacePressure):
+    """Pressure hierarchy with stable addresses across retries and graph launches."""
+
+    def __init__(self, solver):
+        super().__init__(solver._shape, solver.device, max_levels=4)
+        self.signals = wp.zeros(3, dtype=wp.float64, device=self.device)
+        self.selected = wp.zeros(1, dtype=wp.int32, device=self.device)
+        self.valid = wp.empty_like(self.selected)
+
+    def preload(self):
+        super().preload()
+        wp.load_module(
+            module=__name__,
+            device=self.device,
+            block_dim=1 if self.device.is_cpu else None,
+        )
+
+    def enqueue(self, solver):
+        f = solver._fields
+        self.signals.zero_()
+        self.launch(
+            screen,
+            solver._start,
+            solver._inverse,
+            f["bed"],
+            f["active"],
+            f["types_x"],
+            f["types_y"],
+            solver.nx,
+            solver.dry_depth,
+            solver.gravity,
+            self.signals,
+        )
+        self.launch(
+            select_step,
+            solver.maximum_dt,
+            self.signals,
+            self.selected,
+            solver.gravity,
+            solver._dx,
+            solver.cfl,
+            solver.dry_depth,
+            dim=1,
+        )
+        wp.capture_if(
+            self.selected,
+            on_true=lambda: self._project(solver),
+            on_false=lambda: solver._explicit_faces(solver._start, 0, True),
+        )
+
+    def _project(self, solver):
+        f = solver._fields
+        ctrl = solver.ctrl
+        q = solver._start
+        mid = solver._predicted
+        nx, ny, dx = solver.nx, solver.ny, solver._dx
+        g, dry, cfl = solver.gravity, solver.dry_depth, solver.cfl
+        self.stats.zero_()
+        self.launch(
+            predict_advection,
+            q,
+            mid,
+            solver._inverse,
+            f["theta"],
+            solver._predictor_fallback,
+            solver._shock_flags,
+            f["bed"],
+            f["active"],
+            *solver._slopes,
+            f["types_x"],
+            f["types_y"],
+            solver._metrics,
+            ctrl,
+            nx,
+            ny,
+            dx,
+            dry,
+            g,
+            cfl,
+        )
+        directions = (("x", self.level.east), ("y", self.level.north))
+        for axis, (name, links) in enumerate(directions):
+            flux = solver._flux[0][axis]
+            self.launch(
+                assemble_faces,
+                q,
+                mid,
+                f["theta"],
+                f["bed"],
+                f["active"],
+                solver._slopes[axis],
+                f["types_" + name],
+                f["stages_" + name],
+                solver._samples[axis],
+                ctrl,
+                flux,
+                f["pressure_" + name],
+                links,
+                nx,
+                ny,
+                axis,
+                dx,
+                g,
+                dry,
+                cfl,
+                solver._stage_momentum_mode,
+                solver._metrics,
+                dim=flux.size,
+            )
+        self.launch(
+            assemble_system,
+            self.level,
+            *solver._flux[0],
+            f["active"],
+            self.b,
+            self.delta,
+            ctrl,
+            dx,
+            self.valid,
+        )
+        self.solve()
+        self.launch(
+            midpoint,
+            q,
+            mid,
+            f["bed"],
+            self.level,
+            self.delta,
+            self.b,
+            ctrl,
+            dx,
+            dry,
+            cfl,
+            g,
+            *solver._slopes,
+            self.valid,
+        )
+        self.check(3)
+        self.launch(check_pressure, ctrl, self.stats, dim=1)
+        for axis, (name, links) in enumerate(directions):
+            self.launch(
+                correct_faces,
+                q,
+                mid,
+                f["bed"],
+                solver._slopes[axis],
+                solver._flux[0][axis],
+                f["pressure_" + name],
+                links,
+                self.delta,
+                ctrl,
+                f["types_" + name],
+                f["active"],
+                nx,
+                ny,
+                axis,
+                dx,
+                g,
+                dim=solver._flux[0][axis].size,
+            )
+
+    @staticmethod
+    def report(ctrl):
+        return {
+            "pressure_steps": int(ctrl[PRESSURE_STEPS]),
+            "pressure_iterations": int(ctrl[ITERATIONS]),
+            "pressure_residual_fraction": float(ctrl[MAX_RESIDUAL_SQ]) ** 0.5,
+            "pressure_retries": int(ctrl[LINEAR_RETRIES]),
+        }

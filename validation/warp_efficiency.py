@@ -13,7 +13,7 @@ from floodwarp.transport import StructuredGrid3D, TransportProblem, TransportSol
 from validation.hancock_channel import channel, fingerprint
 
 
-def hydraulic(*, case, device):
+def hydraulic(*, case, device, schedule="original"):
     """Time the native loop, with capture and checkpoint hashing outside the clock."""
     nx, ny, duration, mode = {
         "localized": (1024, 512, 40.0, "tiles"),
@@ -22,7 +22,14 @@ def hydraulic(*, case, device):
         "rain": (512, 256, 10.0, "dense"),
         "floodplain": (512, 256, 10.0, "dense"),
     }[case]
-    solver, river = channel(nx=nx, ny=ny, mode=mode, device=device, period_s=500.0)
+    if schedule not in ("original", "default", "tiles"):
+        raise ValueError("Use the original study settings, the public default or tiles")
+    cap = 1.0
+    if schedule != "original":
+        # Only the scheduling option differs between the latter two runs.
+        mode = None if schedule == "default" else "tiles"
+        cap = None
+    solver, river = channel(nx=nx, ny=ny, mode=mode, device=device, period_s=500.0, maximum_dt=cap)
     if case in ("localized", "broad_patch"):
         fraction = 0.05 if case == "localized" else 0.25
         multiplier = river.copy()
