@@ -1,5 +1,9 @@
 # Automatic Hancock stepping on the 100 km² floodplain
 
+This is the original switching trial at `d5cea321`. See the
+[compact explicit update](LEAF_COMPACT.md) for the subsequent two-hour
+baseflow comparison, storm replay and revised GPU projection.
+
 **Automatic switching took 153.04 s for one simulated hour** on Warp CPU.
 The default explicit solver took 460.78 s and fixed two-rate packed
 pressure took 196.39 s. Automatic stepping was **3.01× faster than

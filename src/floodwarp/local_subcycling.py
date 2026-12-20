@@ -289,7 +289,7 @@ class Subcycle:
             dry,
             0.45 * s.cfl,
         )
-        launch(fv._start, self.halo.size, c, base, ctrl, g, dry, self.halo)
+        launch(fv._start, self.halo.size, c, base, ctrl, g, dry, self.halo, geom.primitive, 0)
         launch(
             fv._reconstruct,
             slow.size,
@@ -319,6 +319,7 @@ class Subcycle:
             lanes,
             outer,
             outer.size,
+            s._all_ids,
             block_dim=lanes,
         )
         launch(fv._check, 1, ctrl, 0)
@@ -369,5 +370,8 @@ class Subcycle:
             dry,
             slow,
             s._all_ids,
+            geom.width,
+            s.cfl,
+            0,
         )
         launch(_finish, 1, ctrl, s.minimum_dt)

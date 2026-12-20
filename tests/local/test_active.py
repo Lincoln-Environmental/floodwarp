@@ -17,6 +17,100 @@ def compare(sparse, dense):
     assert sparse.cumulative_accounting() == dense.cumulative_accounting()
 
 
+def test_dry_bank_retries_before_commit(device):
+    grid = RectilinearGrid.uniform(nx=80, ny=4, dx=1.0)
+
+    def build():
+        bank = np.tile(np.arange(80) >= 3, 4)
+        s = create_local_solver(
+            grid, device=device, bed_elevation=0.2 * bank, maximum_dt=0.05
+        )
+        s.set_water_depth(np.where(bank, 0.0, 0.1))
+        s.set_source_rates(rain=np.where(bank, 0.0, 1.0))
+        return s
+
+    compact, dense = build(), build()
+    # The initial 10% margin omits the high bank. Rain pushes water
+    # over it on the third step. Failure after that step must undo both
+    # the narrow part of the interval and the retry with both rings.
+    with pytest.raises(ArithmeticError, match="step limit"):
+        compact.run_device_loop(duration=0.25, max_steps=3, sparse=True)
+    compare(compact, dense)
+    result = compact.run_device_loop(duration=0.15, max_steps=3, sparse=True)
+    assert result["packs"] == 2 and result["steps"] == 3
+    assert compact.get_water_depth().reshape(4, 80)[:, 3].min() > 0.0
+    dense.run_device_loop(duration=0.15)
+    compare(compact, dense)
+    assert (
+        compact.get_conservative_state().tobytes()
+        == dense.get_conservative_state().tobytes()
+    )
+    assert compact.cumulative_accounting()["rain"] == pytest.approx(1.8)
+
+
+def test_return_to_guarded_work_after_front_stops(device):
+    grid = RectilinearGrid.uniform(nx=80, ny=4, dx=1.0)
+    x = np.tile(np.arange(80), 4)
+
+    def build():
+        # Rain spills across a low bank, then encounters a tall wall.
+        s = create_local_solver(
+            grid,
+            device=device,
+            bed_elevation=np.where(x < 3, 0.0, np.where(x == 3, 0.2, 10.0)),
+            maximum_dt=0.01,
+        )
+        s.set_water_depth(np.where(x < 3, 0.1, 0.0))
+        s.set_source_rates(rain=np.where(x < 3, 1.0, 0.0))
+        return s
+
+    compact, dense = build(), build()
+    result = compact.run_device_loop(duration=1.6, sparse=True)
+    dense.run_device_loop(duration=1.6)
+    assert result["packs"] == 3
+    assert compact._active.guarded and result["active_cells"] == 16
+    compare(compact, dense)
+
+
+@pytest.mark.parametrize("limiter", ["adaptive", "minmod", "mc"])
+def test_compact_regular_stencil_and_cfl_retries(device, limiter):
+    grid = RectilinearGrid.uniform(nx=80, ny=8, dx=1.0)
+    x, y = np.tile(np.arange(80), 8), np.repeat(np.arange(8), 80)
+    bed = np.where(x < 8, 0.01 * x, 5.0)
+    depth = np.where(x < 8, 0.08 + 0.03 * np.sin(y), 0.0)
+
+    def build():
+        s = create_local_solver(
+            grid, device=device, bed_elevation=bed, limiter=limiter, manning_n=0.032
+        )
+        s.set_water_depth(depth)
+        # Put negative zero on the dry neighbour excluded from every step.
+        hv = np.where(x < 8, depth * np.cos(y), np.where(x == 8, -0.0, 0.0))
+        s.set_momentum(hu=np.where(x == 2, 1.2 * depth, 0.0), hv=hv)
+        # A faster inlet than the initial cell signals forces the first
+        # face check to reject its tentative step.
+        s.set_boundary_inflow(side="west", discharge_m3_s=160.0)
+        return s
+
+    compact, dense = build(), build()
+    dense._geometry.neighbours.fill_(-1)
+    result = compact.run_device_loop(duration=0.25, sparse=True)
+    dense.run_device_loop(duration=0.25)
+    assert result["active_cells"] == 8 * 8
+    assert result["packs"] == 1 and compact._active.regular
+    assert result["steps"] >= 4
+    compare(compact, dense)
+    assert (
+        compact.get_conservative_state().tobytes()
+        == dense.get_conservative_state().tobytes()
+    )
+    budget, h = compact.cumulative_accounting(return_depth=True)
+    assert budget["boundary_inflow"] == pytest.approx(40.0)
+    assert abs(budget["residual"]) < 1e-10
+    h[:] = -1.0
+    compare(compact, dense)
+
+
 @pytest.mark.parametrize("entry", ["stage", "river", "rain", "dam"])
 def test_new_water_reaches_the_outer_ring(device, entry):
     grid = RectilinearGrid(delr=[1.0] * 120, delc=[1.0] * 6)

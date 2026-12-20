@@ -55,8 +55,8 @@ class Cells:
     returned: wp.array(dtype=wp.float64)
 
 
-@wp.kernel
-def _begin(ctrl: wp.array(dtype=wp.float64), cap: wp.float64):
+@wp.func
+def _open_step(ctrl: wp.array(dtype=wp.float64), cap: wp.float64):
     # elapsed, duration, dt, steps, error, rounding, stage CFL limit, retries,
     # repack, request for a transfer receipt, at least one limited donor
     remaining = (ctrl[1]-ctrl[0])+ctrl[5]
@@ -66,6 +66,11 @@ def _begin(ctrl: wp.array(dtype=wp.float64), cap: wp.float64):
         ctrl[2] = wp.min(ctrl[2], ctrl[6])
     ctrl[6] = wp.float64(1.e300)
     ctrl[10] = wp.float64(0.)
+
+
+@wp.kernel
+def _begin(ctrl: wp.array(dtype=wp.float64), cap: wp.float64):
+    _open_step(ctrl, cap)
 
 
 @wp.func
@@ -341,8 +346,8 @@ def _exchange(c: Cells, down: wp.array(dtype=wp.float64), gross: wp.array(dtype=
     c.totals[i] = c.totals[i] + wp.vec4d(wp.float64(0.), removal, wp.float64(0.), wp.float64(0.))
 
 
-@wp.kernel
-def _finish(ctrl: wp.array(dtype=wp.float64), minimum: wp.float64):
+@wp.func
+def _commit_step(ctrl: wp.array(dtype=wp.float64), minimum: wp.float64):
     if ctrl[4] != wp.float64(0.):
         return
     if ctrl[0] < ctrl[1]:
@@ -366,6 +371,11 @@ def _finish(ctrl: wp.array(dtype=wp.float64), minimum: wp.float64):
             return
         ctrl[0] = elapsed
         ctrl[3] += wp.float64(1.)
+
+
+@wp.kernel
+def _finish(ctrl: wp.array(dtype=wp.float64), minimum: wp.float64):
+    _commit_step(ctrl, minimum)
 
 
 class LocalFV1Solver:
@@ -682,11 +692,15 @@ class LocalFV1Solver:
                         solid_capacity_m3=solid_capacity_m3, advection=advection,
                         linear_preconditioner=linear_preconditioner)
 
-    def cumulative_accounting(self):
-        rain, infil, added, removed = self.cells.totals.numpy().sum(0)
-        storage = self.get_water_depth() @ self.grid.areas
+    def cumulative_accounting(self, *, return_depth=False):
+        """Return the water ledger, optionally paired with its depth snapshot."""
+        # Accumulate the four contiguous counters per cell together.
+        rain, infil, added, removed = np.einsum("ij->j", self.cells.totals.numpy())
+        depth = self.get_water_depth()
+        storage = depth @ self.grid.areas
         returned = float(self.cells.returned.numpy().sum())
         residual = self.initial_volume + rain + returned - infil + added - removed - storage
-        return {"storage": float(storage), "rain": float(rain), "infiltration": float(infil),
+        budget = {"storage": float(storage), "rain": float(rain), "infiltration": float(infil),
                 "exfiltration": returned, "boundary_inflow": float(added), "boundary_outflow": float(removed),
                 "residual": float(residual)}
+        return (budget, depth) if return_depth else budget

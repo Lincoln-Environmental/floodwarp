@@ -2,8 +2,9 @@
 
 import warp as wp
 
-from .leaf_transport import Connections
-from .local_fv1 import Cells, Faces
+from .leaf_transport import Connections, reduction_size
+from .local_fv1 import Cells, Faces, _begin
+from .local_fv2 import Reconstruction, _propose
 
 wp.set_module_options({"enable_backward": False, "fuse_fp": False})
 
@@ -14,19 +15,23 @@ def _seed(c: Cells, live: wp.array(dtype=wp.int32)):
     q = c.q[i]
     # Include arbitrarily thin films and any initial momentum on dry land.
     z = wp.float64(0.0)
-    live[i] = int(q[0] != z or q[1] != z or q[2] != z or c.rain[i] != z)
+    live[i] = 2 * int(q[0] != z or q[1] != z or q[2] != z or c.rain[i] != z)
 
 
 @wp.kernel
 def _exterior(f: Faces, interior: int, live: wp.array(dtype=wp.int32)):
     k = interior + wp.tid()
     if f.kind[k] == 3 or f.kind[k] == 4:  # Stage and discharge can wet a dry cell.
-        wp.atomic_max(live, wp.max(f.conn.left[k], f.conn.right[k]), 1)
+        wp.atomic_max(live, wp.max(f.conn.left[k], f.conn.right[k]), 2)
 
 
 @wp.kernel
 def _grow(
-    conn: Connections, live: wp.array(dtype=wp.int32), target: wp.array(dtype=wp.int32)
+    conn: Connections,
+    live: wp.array(dtype=wp.int32),
+    target: wp.array(dtype=wp.int32),
+    c: Cells,
+    predict: int,
 ):
     i = wp.tid()
     active = live[i]
@@ -37,7 +42,13 @@ def _grow(
             j = wp.where(e > 0, conn.right[k], conn.left[k])
             if live[j] != 0:
                 active = 1
-                break
+                if predict == 0:
+                    break
+                # Include likely receivers on the first pass. The extra
+                # 10% only avoids retries. Face fluxes decide acceptance.
+                if c.bed[i] - c.bed[j] <= wp.float64(1.1) * c.q[j][0]:
+                    active = 2
+                    break
     target[i] = active
 
 
@@ -46,10 +57,32 @@ def _pack_cells(
     live: wp.array(dtype=wp.int32),
     ids: wp.array(dtype=wp.int32),
     counts: wp.array(dtype=wp.int32),
+    guarded: int,
+    base: wp.array(dtype=wp.vec3d),
+    geom: Reconstruction,
+    c: Cells,
 ):
     i = wp.tid()
     if live[i] != 0:
-        ids[wp.atomic_add(counts, 0, 1)] = i
+        if guarded == 0 or live[i] == 2:
+            ids[wp.atomic_add(counts, 0, 1)] = i
+            if guarded != 0 and geom.neighbours[i][0] < 0:
+                wp.atomic_max(counts, 3, 1)
+        else:
+            wp.atomic_add(counts, 2, 1)
+            # These cells have exactly zero state and no wetting sources.
+            # Clear the stencil once, even after a wet or rejected step.
+            # Match the wide update's positive zero on dry cells, including
+            # any initial -0.0 in momentum. The interval backup covers q.
+            c.q[i] = wp.vec3d(wp.float64(0.0))
+            base[i] = wp.vec3d(wp.float64(0.0))
+            geom.trace[i] = wp.vec3d(wp.float64(0.0))
+            geom.primitive[i] = wp.vec4d(wp.float64(0.0))
+            geom.sx[i] = wp.vec4d(wp.float64(0.0))
+            geom.sy[i] = wp.vec4d(wp.float64(0.0))
+            # A zero mass flux uses the left donor's factor for momentum.
+            # A skipped dry donor has zero outflow and hence factor one.
+            c.theta[i] = wp.float64(1.0)
 
 
 @wp.kernel
@@ -59,16 +92,17 @@ def _pack_faces(
     ids: wp.array(dtype=wp.int32),
     counts: wp.array(dtype=wp.int32),
     max_cells: int,
+    guarded: int,
 ):
     # The cell pass has finished. A full pass will overwrite every
     # face, so avoid all of the face-list atomics for a wet floodplain.
-    if counts[0] == 0 or counts[0] > max_cells:
+    if counts[0] == 0 or counts[0] + counts[2] > max_cells:
         return
     k = wp.tid()
     i, j = f.conn.left[k], f.conn.right[k]
-    if (i >= 0 and core[i] != 0) or (j >= 0 and core[j] != 0):
+    if (i >= 0 and core[i] > guarded) or (j >= 0 and core[j] > guarded):
         ids[wp.atomic_add(counts, 1, 1)] = k
-    else:
+    elif guarded == 0:
         # The outer dry ring still gathers every incident face. Clear old
         # values once, including any from an earlier dense or failed step.
         f.flux[k] = wp.vec3d(wp.float64(0.0))
@@ -78,10 +112,11 @@ def _pack_faces(
 class ActiveLeaves:
     """Keep original IDs, incidence order and face geometry on both devices.
 
-    A single Hancock step can move water across one face. A wet cell has
-    all its neighbours available for reconstruction and all its fluxes
-    are gathered by both endpoints. The outer ring has zero slopes until
-    water arrives. Rebuild before another step can use a wet outer cell.
+    Both schedules count two rings for the switch decision. The guarded
+    schedule advances only the seeds and likely receivers (mask 2).
+    Other stencil members (mask 1) stay dry. Any mass flux across this
+    cut cancels the trial. The wide schedule then advances both rings
+    and rebuilds after a step wets the outer ring.
     """
 
     def __init__(self, model):
@@ -91,10 +126,12 @@ class ActiveLeaves:
             return wp.empty(length, dtype=wp.int32, device=model.device)
 
         self.cells, self.faces = empty(n), empty(m)
-        self.core, self.live, self.counts = empty(n), empty(n), empty(2)
+        self.core, self.live, self.counts = empty(n), empty(n), empty(4)
+        self.guarded = self.regular = False
         self.graph = self.graph_key = None
+        model._geometry.primitive = wp.empty(n, dtype=wp.vec4d, device=model.device)
 
-    def pack(self, model, max_cells):
+    def pack(self, model, max_cells, guarded):
         g, f = model.graph, model.faces
         n, m = g.n, f.axis.size
 
@@ -107,14 +144,58 @@ class ActiveLeaves:
         launch(_exterior, m - g.m, f, g.m, self.live)
         # One ring for modest front motion without rebuilding, another to
         # receive water and signal when the subsequent step needs more room.
-        launch(_grow, n, g.conn, self.live, self.core)
-        launch(_grow, n, g.conn, self.core, self.live)
-        launch(_pack_cells, n, self.live, self.cells, self.counts)
-        launch(_pack_faces, m, f, self.core, self.faces, self.counts, max_cells)
-        nc, nf = map(int, self.counts.numpy())
-        if not nc or not nf or nc > max_cells:
-            return nc, None
-        return nc, (self.cells[:nc], self.faces[:nf], self.core)
+        launch(_grow, n, g.conn, self.live, self.core, model.cells, int(guarded))
+        launch(_grow, n, g.conn, self.core, self.live, model.cells, 0)
+        launch(
+            _pack_cells,
+            n,
+            self.live,
+            self.cells,
+            self.counts,
+            int(guarded),
+            model._base,
+            model._geometry,
+            model.cells,
+        )
+        launch(
+            _pack_faces,
+            m,
+            f,
+            self.core,
+            self.faces,
+            self.counts,
+            max_cells,
+            int(guarded),
+        )
+        nc, nf, skipped, irregular = map(int, self.counts.numpy())
+        footprint = nc + skipped
+        self.guarded = self.regular = False
+        if not nc or not nf or footprint > max_cells:
+            return footprint, None
+        self.guarded = guarded
+        self.regular = guarded and not irregular
+        if guarded:
+            # Subsequent proposals are computed by the previous update.
+            size, lanes = reduction_size(nc, model.device)
+            launch(_begin, 1, model.ctrl, model.maximum_dt)
+            wp.launch(
+                _propose,
+                dim=size,
+                block_dim=lanes,
+                device=model.device,
+                inputs=[
+                    model.cells,
+                    model._geometry.width,
+                    model.ctrl,
+                    model.gravity,
+                    model.cfl,
+                    model.dry_depth,
+                    lanes,
+                    self.cells[:nc],
+                    nc,
+                ],
+            )
+        return footprint, (self.cells[:nc], self.faces[:nf], self.core)
 
     def captured_explicit(self, model, packed, empty):
         # IDs are written into the same arrays on every build. A new
@@ -124,6 +205,8 @@ class ActiveLeaves:
             shape = (packed[0].size, packed[1].size)
         key = (
             shape,
+            self.guarded,
+            self.regular,
             model.maximum_dt,
             model.minimum_dt,
             model.gravity,
@@ -133,7 +216,7 @@ class ActiveLeaves:
         )
         if self.graph is None or key != self.graph_key:
             with wp.ScopedCapture(device=model.device) as capture:
-                model._enqueue(packed, explicit=True, empty=empty)
+                model._enqueue(packed, explicit=True, empty=empty, guarded=self.guarded)
             self.graph = capture.graph
             self.graph_key = key
         return lambda: wp.capture_launch(self.graph)
@@ -143,7 +226,9 @@ class ActiveLeaves:
         if model.device.is_cuda:
             return self.captured_explicit(model, packed, empty)
         commands = []
-        model._enqueue(packed, commands, explicit=True, empty=empty)
+        model._enqueue(
+            packed, commands, explicit=True, empty=empty, guarded=self.guarded
+        )
 
         def replay():
             for command in commands:
@@ -158,6 +243,7 @@ class ActiveSchedule:
     def __init__(self, model):
         self.model = model
         self.packs = 0
+        self.trim_at = None
         self.modes = []
 
     def __call__(self, steps, elapsed):
@@ -172,7 +258,14 @@ class ActiveSchedule:
         if s.auto_switch and s._rain_everywhere:
             count, packed = n, None
         else:
-            count, packed = s._active.pack(s, limit)
+            # An escaping flux needs both rings. Scheduled trims and
+            # returns from implicit can try the narrow list again.
+            guarded = (
+                not self.modes
+                or self.modes[-1]["mode"] == "implicit"
+                or steps == self.trim_at
+            )
+            count, packed = s._active.pack(s, limit, guarded)
             self.packs += 1
 
         empty = s.auto_switch and count == 0
@@ -190,11 +283,14 @@ class ActiveSchedule:
         elif packed is not None:
             self.cells, self.faces = packed[0].size, packed[1].size
         if mode != "implicit":
-            # An expanding front requests another selection through ctrl[8].
-            # A receding front does not. Trim a large compact list once
-            # every four batches until the smaller dry footprint settles.
-            trim = s.auto_switch and count > n // 10
-            return s._active.explicit(s, packed, empty), steps + 128 if trim else None
+            # A moving front resets the timer on each outer-ring signal.
+            # Once it settles, try the guarded path again. Also trim large
+            # receding lists even when no water has reached the outer ring.
+            trim = (packed is not None and not s._active.guarded) or (
+                s.auto_switch and count > n // 10
+            )
+            self.trim_at = steps + 128 if trim else None
+            return s._active.explicit(s, packed, empty), self.trim_at
 
         # With rain everywhere the list cannot shrink until forcing changes.
         # Otherwise poll once per CUDA batch, never inside a subcycle.

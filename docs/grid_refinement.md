@@ -275,13 +275,25 @@ stage when the receiving water controls the level.
 
 For a mostly dry mesh use
 `water.run_device_loop(duration=900., sparse=True)` on local Hancock.
-The device includes every nonzero state, rain source, stage and inflow,
-plus two rings of neighbours. Water reaching the outer ring triggers a
-new list before the next step. Every forcing interval starts a fresh check.
-If the list is empty or includes at least half the mesh, the solver uses
+The device counts every nonzero state, rain source, stage and inflow,
+plus two rings of neighbours. Every forcing interval starts a fresh check.
+If this footprint is empty or includes at least half the mesh, the solver uses
 the full grid. The result reports `packs`, `active_cells` and `active_faces`
 for the number of list builds and the final work sizes. The default is
 `sparse=False`. Single steps with transport receipts always use the full grid.
+
+The compact update initially advances the source and state cells plus
+likely receivers. A neighbouring dry bed within 1.1 times the local
+depth above the donor bed qualifies. That margin only affects performance.
+Every face touching the list is still evaluated. If any mass flux crosses
+its edge, the solver discards the trial before committing a transfer and
+retries with both rings. In this wider mode, water reaching the outer ring
+triggers another rebuild. After 128 accepted steps without such a signal
+it tries the narrow list again. The [baseflow comparison](../validation/warp_efficiency_review/LEAF_COMPACT.md)
+checks all seven state and accounting fields against the earlier method.
+
+Use `budget, depth = water.cumulative_accounting(return_depth=True)`
+to reuse the independent depth snapshot that was read for storage.
 
 For FloodWarp blocks or quadtrees, `grid = grid.with_cell_ordered_faces()`
 places faces of nearby cells together in memory. Choose this before
@@ -402,8 +414,8 @@ print(stats["schedules"])
 The decision uses a count of cells that would require explicit work,
 including thin films, momentum, rain, stage or discharge boundaries
 and two rings of neighbours. The denominator is the total leaf count.
-The device builds the lists. The scheduling decision reads two counters,
-without downloading fields or converting the mesh.
+The device builds the lists. The host reads four integers for the cell
+and face counts, the skipped dry cells and an irregular-stencil flag.
 
 * Each call starts from its current fields. The solver uses compact
   explicit when at most one eighth of the leaves are active. Otherwise
@@ -425,7 +437,8 @@ without downloading fields or converting the mesh.
 `schedules` reports the initial mode and subsequent changes. `elapsed_s`
 and `step` are relative to the start of the call. `list_cells` includes
 the safety rings. `packs` counts list builds, and `active_cells` and
-`active_faces` describe the final schedule. Pressure and substep counters
+`active_faces` describe the final schedule. The guarded work list can be
+smaller than the footprint used for switching. Pressure and substep counters
 cover only the parts of the call using those operations. Omit `sparse=True`
 in automatic mode. The single-step transport receipt API is unchanged.
 

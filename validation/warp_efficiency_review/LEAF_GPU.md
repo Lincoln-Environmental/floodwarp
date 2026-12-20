@@ -1,12 +1,20 @@
 # GPU runtime estimate for the 100 km² floodplain
 
+The [current compact solver and checkpoint writer](LEAF_COMPACT.md)
+have a central projection of **24.8 minutes in automatic mode** and
+**43.4 minutes with default explicit**. Run the calculator with no
+options for the current model. This page preserves the original
+calibration, two-ring workloads and DEFLATE checkpoint costs.
+
 These are **projections for an RTX 4070 Ti SUPER, FP64, Warp 1.17**.
 Only the earlier raster cases ran on the GPU. The quadtree timings and
 work counts come from Warp CPU. No complete 42-day trajectory or CUDA
 runtime measurement of the new solver is available here.
 
-**Budget about 45 minutes** for a first warm run under the central
-assumptions. Two-rate explicit has the shortest projected total. Packed
+## Original fixed-schedule estimates
+
+Among the original four fixed schedules, two-rate explicit has the
+shortest projected total under the central assumptions. Packed
 is competitive at the crest, where its central estimate is 3.2× faster
 than default explicit. The exact order depends on GPU kernel costs and
 how long water remains on the plain.
@@ -192,14 +200,15 @@ library. `--tails` gives extra hours after a minor event and after the
 river returns to baseflow, respectively.
 
 ```sh
-python -m benchmarks.floodplain_gpu_estimate
-python -m benchmarks.floodplain_gpu_estimate --layout 1 --kernel-us 2 --tails 0 0
-python -m benchmarks.floodplain_gpu_estimate --layout 2 --kernel-us 12 --tails 24 72
+python -m benchmarks.floodplain_gpu_estimate --legacy
+python -m benchmarks.floodplain_gpu_estimate --legacy --layout 1 --kernel-us 2 --tails 0 0
+python -m benchmarks.floodplain_gpu_estimate --legacy --layout 2 --kernel-us 12 --tails 24 72
 ```
 
 With Warp, grid dependencies and an NVIDIA driver supporting conditional
-graphs, use a fresh folder to substitute measured solver times. Keep
-the four default methods for these commands.
+graphs, use a fresh folder to substitute measured solver times. The
+reader accepts any subset that includes explicit and has all three
+samples per method. Measured mode uses the current host costs.
 
 ```sh
 python -m benchmarks.floodplain_crest --all-phases --device cuda:0 --output outputs/gpu_samples

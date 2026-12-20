@@ -70,8 +70,31 @@ def test_replay_across_rate_changes(tmp_path, monkeypatch):
         (folder / "forcing.csv").write_text(lines)
     direct = tmp_path / "continuous"
     split = tmp_path / "restart"
+    # The first checkpoint overlaps the following solve. Verify the
+    # intermediate fields as well as the final resumed output.
+    monkeypatch.setattr(river, "HOUR", 2)
+    writes = []
+    publish = river._write_progress
+
+    def record(folder, fields, text):
+        publish(folder, fields, text)
+        writes.append((fields, text))
+
+    monkeypatch.setattr(river, "_write_progress", record)
     river.simulate(direct, until_s=4, dense=True)
-    river.simulate(split, until_s=2)
+    assert [len(fields["history"]) for fields, _ in writes] == [2, 4]
+    # Resume a deflated checkpoint with the faster writer. Both codecs
+    # must preserve all fields and the human-readable history exactly.
+    with monkeypatch.context() as legacy:
+        legacy.setattr(river, "_zstd", None)
+        river.simulate(split, until_s=2)
+    for key, field in writes[0][0].items():
+        np.testing.assert_array_equal(field, writes[2][0][key])
+    assert writes[0][1] == writes[2][1]
+    import zipfile
+
+    with zipfile.ZipFile(split / "checkpoint.npz") as f:
+        assert all(m.compress_type == zipfile.ZIP_DEFLATED for m in f.infolist())
     with pytest.raises(FileExistsError):
         river.simulate(split, until_s=4)
     (split / "forcing.csv").write_text(lines.replace("120", "121"))
@@ -79,6 +102,9 @@ def test_replay_across_rate_changes(tmp_path, monkeypatch):
         river.simulate(split, until_s=4, resume=True)
     (split / "forcing.csv").write_text(lines)
     river.simulate(split, until_s=4, resume=True)
+    if river._zstd is not None:
+        with zipfile.ZipFile(split / "checkpoint.npz") as f:
+            assert all(m.compress_type == zipfile.ZIP_ZSTANDARD for m in f.infolist())
     assert (split / "history.csv").read_bytes() == (direct / "history.csv").read_bytes()
     with (
         np.load(direct / "checkpoint.npz") as a,
@@ -90,6 +116,25 @@ def test_replay_across_rate_changes(tmp_path, monkeypatch):
         assert last["rain_m3"] == pytest.approx(15 * 2400 / 3.6e6)
         assert last["boundary_inflow_m3"] == pytest.approx(191.0)
         assert abs(last["residual_m3"]) < 1e-9
+
+    # A failed write cannot announce success or replace the last
+    # completed checkpoint, even if a later solve has started.
+    failure = tmp_path / "failure"
+    failure.mkdir()
+    np.savez(failure / "grid.npz", **case.fields())
+    (failure / "forcing.csv").write_text(lines)
+    river.simulate(failure, until_s=1)
+    saved = (failure / "checkpoint.npz").read_bytes()
+
+    def fail_write(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(river, "_write_progress", fail_write)
+    with pytest.raises(OSError, match="disk full"):
+        river.simulate(failure, until_s=4, resume=True)
+    assert (failure / "checkpoint.npz").read_bytes() == saved
+    with pytest.raises(OSError, match="disk full"):
+        river.simulate(failure, until_s=2, resume=True)
 
 
 def test_crest_timing_and_restart_modes(tmp_path, monkeypatch):
@@ -191,6 +236,36 @@ def test_auto_restart_during_wet_phase(tmp_path, monkeypatch, capsys):
             np.testing.assert_array_equal(a[key], b[key])
 
 
+def test_baseflow_driver(tmp_path, monkeypatch):
+    import json
+
+    from benchmarks import floodplain_baseflow as base
+
+    b = GridBuilder(extent=(0.0, 0.0, 120.0, 10000.0), base_size=20.0)
+    b.refine_lines([[(0.0, 5000.0), (120.0, 5000.0)]], cell_size=5.0, buffer=45.0)
+    case = river.setup(b.build(method="quadtree"))
+    monkeypatch.setattr(river, "PERIOD", 3)
+    start = np.column_stack((case.depth, case.hu, case.hv))
+    np.savez(tmp_path / "explicit_after_shower.npz", q=start, key="trial")
+    report = {
+        "inputs": "fixture",
+        "method": "explicit",
+        "trial_sha256": "trial",
+        "intervals": [{"phase": "after_shower", "state_sha256": base.digest(start)}],
+    }
+    (tmp_path / "explicit.json").write_text(json.dumps(report))
+    with pytest.raises(ValueError, match="snapshot"):
+        base.recession_state(tmp_path, "different")
+    saved = base.recession_state(tmp_path, "fixture")
+    record = [0, 3, 8, 0]
+    a = base.benchmark(case, record, "cpu", "explicit", 2)
+    b = base.benchmark(case, record, "cpu", "auto", 2, saved)
+    for x, y in zip(a["intervals"], b["intervals"], strict=True):
+        assert x["q_sha256"] == y["q_sha256"]
+        assert x["totals_sha256"] == y["totals_sha256"]
+    assert b["intervals"][-1]["end_s"] == 6
+
+
 def test_gpu_cost_model():
     import csv
 
@@ -217,6 +292,65 @@ def test_gpu_cost_model():
         assert 0 < low < high
 
 
+def test_automatic_baseflow_cost_ignores_idle_pressure_workspace():
+    from benchmarks import floodplain_gpu_estimate as estimate
+
+    rates = estimate.historical_rates()
+    explicit = {"steps": 1437, "active_cells": 14180}
+    compact = dict(
+        explicit,
+        duration_s=900,
+        packs=1,
+        substeps=0,
+        subcycle_cells=62620,
+        pressure_rows=26516,
+        pressure_solves=0,
+        schedules=[{"mode": "compact"}],
+    )
+    cost = estimate.model([explicit], True, rates, 304552, 1.25, 5)
+    assert estimate.extra_kernels(compact) == 0
+    assert estimate.compact_cost([compact], rates, 304552, 1.25, 5) == cost
+    compact["schedules"].append({"mode": "implicit"})
+    with pytest.raises(ValueError, match="mixed interval"):
+        estimate.compact_cost([compact], rates, 304552, 1.25, 5)
+
+
+def test_baseflow_projection_inputs_match_reference():
+    import csv
+
+    from benchmarks import floodplain_gpu_estimate as estimate
+
+    data = estimate.read_json(estimate.REVIEW / "leaf_compact.json")
+    for old, new, explicit in zip(
+        data["reference"],
+        data["base"],
+        data["default_explicit"]["intervals"],
+        strict=True,
+    ):
+        for field in ("q_sha256", "totals_sha256", "steps", "water_m3"):
+            assert explicit[field] == new[field] == old[field]
+        assert new["active_cells"] < old["active_cells"]
+        assert new["active_faces"] < old["active_faces"]
+    args = (estimate.historical_rates(), 304552, 1.25, 5)
+    costs = {
+        phase: estimate.compact_cost(data[phase], *args)
+        for phase in ["reference", "base", "post_shower"]
+    }
+    assert 0 < costs["base"] < min(costs["reference"], costs["post_shower"])
+    with (estimate.CASE / "forcing.csv").open(newline="") as fp:
+        table = list(csv.DictReader(fp))
+    bins, saves = estimate.schedule(table, 6, 24)
+    later = estimate.compact_cost(data["extension"][-4:], *args)
+    blended = estimate.baseflow_cost(data, table, bins["base"], *args, "recession")
+    assert blended == pytest.approx((402 * costs["base"] + 3214 * later) / 3616)
+    assert costs["base"] < blended < later < costs["post_shower"]
+    overlap = estimate.checkpoint_cost(data, saves, True)
+    assert 0 < overlap < estimate.checkpoint_cost(data, saves, False)
+    data["extension_start_sha256"] = "mismatched restart"
+    with pytest.raises(ValueError, match="recession"):
+        estimate.baseflow_cost(data, table, bins["base"], *args, "recession")
+
+
 def test_measured_projection_rejects_mixed_trials(tmp_path):
     import json
 
@@ -226,7 +360,7 @@ def test_measured_projection_rejects_mixed_trials(tmp_path):
     for folder, record in zip(("base", "minor", "."), forcing, strict=True):
         directory = tmp_path / folder
         directory.mkdir(exist_ok=True)
-        for method in estimate.METHODS:
+        for method in (*estimate.METHODS, "auto"):
             sample = dict(
                 record,
                 inputs="fixture",
@@ -240,6 +374,7 @@ def test_measured_projection_rejects_mixed_trials(tmp_path):
             path.write_text(json.dumps(sample))
     times, device = estimate.measured(tmp_path, "fixture", forcing)
     assert device == "cpu" and times["packed"]["minor"] == 1.5
+    assert times["auto"]["crest"] == 1.5
     path.write_text(json.dumps(dict(sample, initial_q_sha256="different")))
     with pytest.raises(ValueError, match="initial states"):
         estimate.measured(tmp_path, "fixture", forcing)

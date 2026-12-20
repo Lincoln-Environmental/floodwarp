@@ -13,7 +13,7 @@ import math
 from collections import Counter
 from itertools import pairwise
 from pathlib import Path
-from statistics import median
+from statistics import mean, median
 
 ROOT = Path(__file__).resolve().parents[1]
 REVIEW = ROOT / "validation" / "warp_efficiency_review"
@@ -63,8 +63,19 @@ def interpolate(rates, cells):
     raise ValueError("Work size outside the historical interpolation range")
 
 
+def _compact_only(stats):
+    # Automatic mode retains the two-rate and pressure workspaces even
+    # when all accepted steps used just the compact explicit list.
+    schedules = stats.get("schedules", [])
+    if len(schedules) > 1:
+        raise ValueError("A mixed interval needs per-schedule work counts")
+    return bool(schedules) and schedules[0]["mode"] == "compact"
+
+
 def extra_kernels(stats):
     """Additional launches beyond one Hancock pass on each advancing region."""
+    if _compact_only(stats):
+        return 0
     fast = stats.get("substeps", 0)
     extra = 8 * stats["steps"] + 4 * fast if fast else 0
     if "pressure_rows" in stats:
@@ -88,7 +99,7 @@ def model(intervals, base, rates, total, layout, kernel_us):
 
     us = 0.0
     for stats in intervals:
-        short = stats.get("subcycle_cells", 0)
+        short = 0 if _compact_only(stats) else stats.get("subcycle_cells", 0)
         if short:
             us += stats["steps"] * step(total - short, slow_factor if base else 1)
             us += stats["substeps"] * step(short, fast_factor if base else 1)
@@ -129,13 +140,19 @@ def schedule(table, minor_tail_h, flood_tail_h):
 
 def measured(directory, identity, forcing):
     """Replace all three model costs with synchronised local solver timings."""
-    samples = {m: {} for m in METHODS}
+    methods = METHODS + ("auto",)
+    samples = {m: {} for m in methods if (directory / f"{m}.json").exists()}
+    if "explicit" not in samples:
+        raise ValueError("Expected explicit reference samples")
     devices = set()
     for phase, record in zip(PHASES, forcing, strict=True):
         folder = directory if phase == "crest" else directory / phase
         starts = set()
-        for method in METHODS:
-            run = read_json(folder / f"{method}.json")
+        for method, times in samples.items():
+            path = folder / f"{method}.json"
+            if not path.exists():
+                raise ValueError(f"Missing {phase} sample for {method}")
+            run = read_json(path)
             starts.add(run["initial_q_sha256"])
             devices.add((run["device"], run.get("device_name", "")))
             if (
@@ -148,7 +165,7 @@ def measured(directory, identity, forcing):
                 or run["wall_s"] <= 0
             ):
                 raise ValueError(f"Inconsistent {phase} sample for {method}")
-            samples[method][phase] = run["wall_s"]
+            times[phase] = run["wall_s"]
         if len(starts) != 1:
             raise ValueError(f"Different initial states for {phase}")
     if len(devices) != 1:
@@ -156,10 +173,99 @@ def measured(directory, identity, forcing):
     return samples, " ".join(devices.pop()).strip()
 
 
+def compact_cost(rows, rates, total, layout, kernel_us):
+    """Mean cost across the recorded 15-minute compact intervals."""
+    if not rows or any(
+        row["duration_s"] != 900
+        or row["packs"] != 1
+        or not _compact_only(row)
+        or row["pressure_solves"]
+        or row["substeps"]
+        for row in rows
+    ):
+        raise ValueError("Expected single-list 15-minute compact samples")
+    # Keep the original per-step floor. We have no timings on the target
+    # GPU to price the fused launches or the new reconstruction separately.
+    return mean(model([row], True, rates, total, layout, kernel_us) for row in rows)
+
+
+def baseflow_cost(host, table, count, rates, total, layout, kernel_us, scenario):
+    """Price the channel before the first rain and the larger list after it."""
+
+    def cost(rows):
+        return compact_cost(rows, rates, total, layout, kernel_us)
+
+    if scenario != "recession":
+        return cost(host[scenario])
+    before = next(i for i, r in enumerate(table) if float(r["rain_mm_h"]) > 0)
+    # The extension continues from the first 75 minutes of drainage.
+    # Sample hour seven, after the six-hour minor-storm allowance.
+    if (
+        len(host["post_shower"]) != 5
+        or len(host["extension"]) != 23
+        or host["post_shower"][-1]["q_sha256"] != host["extension_start_sha256"]
+        or not 0 < before <= count
+    ):
+        raise ValueError("Incomplete or inconsistent recession sample")
+    return (
+        before * cost(host["base"]) + (count - before) * cost(host["extension"][-4:])
+    ) / count
+
+
+def checkpoint_cost(host, saves, overlap):
+    """Seconds on the critical path, charging the last write in full."""
+    if not overlap:
+        return sum(
+            count
+            * median(
+                r["timing"]["wall_s"] for r in host["checkpoints"] if r["case"] == state
+            )
+            for state, count in saves.items()
+        )
+    cost = 0.0
+    for state, count in saves.items():
+        rows = [r for r in host["overlap"] if r["case"] == state]
+        cost += count * median(
+            r["total"]["wall_s"] - r["solve"]["wall_s"] for r in rows
+        )
+    # The last snapshot has no subsequent solve. Use the slowest state
+    # median in case a longer recession puts the last save in a wet bin.
+    return cost + max(
+        median(r["worker"]["wall_s"] for r in host["overlap"] if r["case"] == state)
+        for state in saves
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
         "--measured", type=Path, help="Directory from floodplain_crest --all-phases"
+    )
+    source.add_argument(
+        "--legacy",
+        action="store_true",
+        help="Use the original two-ring work list and deflated checkpoints",
+    )
+    source.add_argument(
+        "--post-shower",
+        action="store_const",
+        const="post_shower",
+        dest="scenario",
+        help="Price all baseflow at the heavier post-shower workload",
+    )
+    source.add_argument(
+        "--initial-only",
+        action="store_const",
+        const="base",
+        dest="scenario",
+        help="Use the initial two dry hours throughout baseflow",
+    )
+    parser.set_defaults(scenario="recession")
+    parser.add_argument(
+        "--serial-writes",
+        action="store_true",
+        help="Charge standalone checkpoint and CSV writes without overlap",
     )
     parser.add_argument(
         "--layout", type=float, default=1.25, help="Variable raster work multiplier"
@@ -176,7 +282,10 @@ def main():
     ):
         parser.error("Use nonnegative tails and positive finite cost factors")
     inputs = read_json(REVIEW / "leaf_gpu_inputs.json")
+    host = inputs if args.legacy else read_json(REVIEW / "leaf_compact.json")
     runs = read_json(REVIEW / "leaf_crest.json")["runs"]
+    if host["identity"] != runs[0]["inputs"]:
+        raise ValueError("Inconsistent input sets for the projection")
     with (CASE / "forcing.csv").open(newline="") as fp:
         table = list(csv.DictReader(fp))
     bins, saves = schedule(table, *args.tails)
@@ -203,27 +312,44 @@ def main():
                         args.layout,
                         args.kernel_us,
                     )
+        base_sample = "legacy"
+        if not args.legacy:
+            base_sample = args.scenario
+            samples["explicit"]["base"] = baseflow_cost(
+                host,
+                table,
+                bins["base"],
+                rates,
+                total,
+                args.layout,
+                args.kernel_us,
+                base_sample,
+            )
+        # The automatic benchmark followed the fixed packed schedule
+        # during domain-wide rain and the explicit one at baseflow.
+        samples["auto"] = dict(samples["packed"], base=samples["explicit"]["base"])
         print(
             f"RTX 4070 Ti SUPER estimate, layout {args.layout:g}x, extra kernels {args.kernel_us:g} us"
         )
-    writes = sum(
-        count
-        * median(
-            r["timing"]["wall_s"] for r in inputs["checkpoints"] if r["case"] == state
-        )
-        for state, count in saves.items()
-    )
-    book = inputs["accounting"]
+        description = {
+            "legacy": "original two-ring sample",
+            "base": "first two hours",
+            "post_shower": "first 75 minutes after the shower replay",
+            "recession": "initial sample before rain and hour seven of drainage thereafter",
+        }
+        print("Baseflow uses the", description[base_sample])
+    writes = checkpoint_cost(host, saves, not (args.legacy or args.serial_writes))
+    book = host["accounting"]
     accounting = sum(bins.values()) * book["timing"]["wall_s"] / book["intervals"]
     print(
-        f"900 s intervals {dict(bins)}, host saves {writes / 60:.1f} min, accounting {accounting / 60:.1f} min"
+        f"900 s intervals {dict(bins)}, host saves {writes / 60:.2f} min, accounting {accounting / 60:.2f} min"
     )
     print("method          base_s   minor_s   crest_s  solve_min  with_host_min")
     for method, timings in samples.items():
         seconds = sum(timings[p] * bins[p] for p in PHASES)
         costs = "".join(f"{timings[p]:10.3f}" for p in PHASES)
         print(
-            f"{method:12}{costs}{seconds / 60:11.1f}{(seconds + writes + accounting) / 60:15.1f}"
+            f"{method:12}{costs}{seconds / 60:11.2f}{(seconds + writes + accounting) / 60:15.2f}"
         )
 
 

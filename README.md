@@ -22,6 +22,8 @@ Install the `grid` extra for feature-based refinement. Run the
 or see the guide for local sediment transport and soil exchange.
 The [six-week flood](docs/six_week_flood.md) includes a prepared 100 km²
 quadtree, 5–20 m cells, a river hydrograph, five storms and hourly restarts.
+See the [baseflow timings and GPU estimates](validation/warp_efficiency_review/LEAF_COMPACT.md)
+for the compact explicit and automatic schedules.
 
 The spatial UI is now also on main / v0.1.3. See the
 [spatial UI guide](docs/UI_SPATIAL.md). Original v0.1.2 distributions are unchanged.

@@ -83,21 +83,31 @@ per-interval CPU and scheduling counters where the OS exposes them.
 
 Run `python -m benchmarks.floodplain_gpu_estimate` to project the six
 weeks using [earlier RTX 4070 Ti SUPER timings](../validation/warp_efficiency_review/LEAF_GPU.md).
-The forecast includes separate baseflow, minor rain and crest workloads.
-The refined solver has yet to be timed on that GPU.
+The [updated model](../validation/warp_efficiency_review/LEAF_COMPACT.md)
+estimates **24.8 minutes for auto** and **43.4 minutes for explicit**
+including hourly checkpoints. It uses two hours of initial baseflow,
+the seventh hour of a separate drainage run after rain and the earlier
+minor rain and crest trials. The refined solver has yet to be timed
+on that GPU. There is little margin to 25 minutes. Charging full
+standalone writes gives 25.4 minutes, and longer wet periods can cost more.
+
+Use `--legacy` to reproduce the previous estimate, `--initial-only` for
+dry initial conditions throughout baseflow, `--post-shower` for early
+drainage throughout baseflow or `--serial-writes` for standalone I/O.
 
 On a CUDA host with conditional graph support, replace the historical
 estimates with three short full-grid trials per method. Use a fresh
 directory for each device.
 
 ```sh
-python -m benchmarks.floodplain_crest --device cuda:0 --all-phases --output outputs/gpu_samples
+python -m benchmarks.floodplain_crest --device cuda:0 --all-phases --methods explicit auto --output outputs/gpu_samples
 python -m benchmarks.floodplain_gpu_estimate --measured outputs/gpu_samples
 ```
 
 This measures solver time on the selected device. The six-week totals
-still assume drainage durations and use the archived host costs for
-checkpoint compression and accounting.
+then use the measured initial baseflow for every dry interval. They still
+assume drainage durations and use the archived host costs for checkpoints
+and accounting.
 
 ## River and rainfall
 
@@ -187,13 +197,25 @@ the channel to adjust during the first four days of dry weather.
   totals, history and `sampled_max_depth_m`. The maximum includes the
   initial state, each sample and any requested stop. Peaks between
   samples may be higher. Use `numpy.load(..., allow_pickle=False)`.
-- The runner replaces the checkpoint and writes history hourly and
-  at `--until-s`, an absolute elapsed time in seconds. A restart requires
-  the same grid and forcing. An interruption can lose up to one model
-  hour since the last checkpoint. Use a multiple of 900 s to preserve
-  the same stepping boundaries as a continuous run.
+  The writer uses lossless ZIP Zstandard at level 1 on Python 3.14 with
+  `compression.zstd`, falling back to DEFLATE when unavailable. Reading
+  Zstandard checkpoints requires that module. Existing DEFLATE files
+  remain readable.
+- The runner takes a snapshot hourly and at `--until-s`, an absolute
+  elapsed time in seconds. A single writer compresses the host snapshot
+  and replaces both files while the next solve runs. Each progress line
+  confirms a completed write. Write errors stop the run by the end of
+  the next forcing interval. The final write completes before return.
+  An interruption while a save is pending can lose up to 75 simulated
+  minutes. A restart requires the same grid and forcing. Use a multiple
+  of 900 s to preserve the same stepping boundaries as a continuous run.
 
 ## Warp CPU comparison
+
+The [latest paired test](../validation/warp_efficiency_review/LEAF_COMPACT.md)
+advanced two hours of baseflow in 88.57 s, down from 115.01 s.
+The initial work list now updates 14,180 cells and 30,508 faces.
+The following measurements describe the earlier two-ring implementation.
 
 For a repeatable dense control on the same mesh, inputs and outlet run
 
@@ -227,8 +249,8 @@ A full-grid CPU run through one simulated hour, including a restart at
 The maximum depth was 0.629 m and
 the water balance closed within 2 × 10⁻⁹ m³. The entire forcing series
 was also exercised on a 16-cell test grid with a restart at the crest.
-Only the pilot used the full-resolution hydraulics. A complete 42-day
-run will take considerably longer than the roughly 19–20 hours implied
-by baseflow alone. Rain activates the floodplain and the crest reduces
-the stable time step. The local kernels were compiled for SM80 and SM89.
-GPU wall time has yet to be measured.
+Only the pilot used the full-resolution hydraulics. At the updated
+two-hour baseflow rate, 42 dry days alone would take about 12.4 CPU
+hours. Rain activates the floodplain and the crest reduces the stable
+time step. A full CPU run with storms would take longer. The local
+kernels compiled for SM80 and SM89. GPU wall time has yet to be measured.

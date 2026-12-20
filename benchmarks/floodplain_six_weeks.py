@@ -9,9 +9,12 @@ See docs/six_week_flood.md for the forcing assumptions and run cost.
 import argparse
 import csv
 import hashlib
+import io
 import json
 import os
 import shutil
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -19,6 +22,12 @@ from time import perf_counter
 import numpy as np
 
 from floodwarp import GridBuilder, create_local_solver
+from floodwarp._swe_readback import snapshot
+
+try:
+    from compression import zstd as _zstd
+except ImportError:  # Python builds without the optional libzstd module.
+    _zstd = None
 
 HOUR = 3600
 DAY = 24 * HOUR
@@ -310,28 +319,55 @@ COLUMNS = (
 )
 
 
-def save_progress(directory, model, identity, history, sampled_max):
+def _history_csv(history):
+    # Keep previously formatted rows across saves, including on resume.
+    data = io.StringIO(newline="")
+    out = csv.writer(data)
+    out.writerow(COLUMNS)
+    for elapsed, steps, *values in history:
+        out.writerow((elapsed, int(steps), *values))
+    return data
+
+
+def _checkpoint_fields(model, identity, history, sampled_max):
+    # No device work or references to mutable solver state in the writer.
+    return {
+        "identity": identity,
+        "q": model.get_conservative_state(),
+        "totals": snapshot(model.cells.totals),
+        "history": np.asarray(history, dtype=np.float64),
+        "sampled_max_depth_m": sampled_max.copy(),
+    }
+
+
+def _write_progress(directory, fields, csv_text):
     # The state and series share one durable restart point. A failed write
     # leaves the previous checkpoint available. The CSV is a derived view.
     tmp = directory / "checkpoint.tmp"
     with tmp.open("wb") as f:
-        np.savez_compressed(
-            f,
-            identity=identity,
-            q=model.get_conservative_state(),
-            totals=model.cells.totals.numpy(),
-            history=history,
-            sampled_max_depth_m=sampled_max,
-        )
+        # Standard NPZ members, losslessly compressed at a low CPU cost.
+        # np.load on Python 3.14 can also read earlier deflated checkpoints.
+        codec = zipfile.ZIP_ZSTANDARD if _zstd is not None else zipfile.ZIP_DEFLATED
+        with zipfile.ZipFile(f, "w", compression=codec, compresslevel=1) as archive:
+            for name, array in fields.items():
+                with archive.open(name + ".npy", "w") as member:
+                    np.save(member, array, allow_pickle=False)
         f.flush()
         os.fsync(f.fileno())
     tmp.replace(directory / "checkpoint.npz")
-    with (directory / "history.tmp").open("w", newline="") as f:
-        out = csv.writer(f)
-        out.writerow(COLUMNS)
-        for elapsed, steps, *values in history:
-            out.writerow((elapsed, int(steps), *values))
+    (directory / "history.tmp").write_text(csv_text, newline="")
     (directory / "history.tmp").replace(directory / "history.csv")
+
+
+def save_progress(directory, model, identity, history, sampled_max):
+    """Save a standalone checkpoint and its history synchronously."""
+    fields = _checkpoint_fields(model, identity, history, sampled_max)
+    _write_progress(directory, fields, _history_csv(history).getvalue())
+
+
+def _publish(directory, fields, csv_text, report, start):
+    _write_progress(directory, fields, csv_text)
+    print(json.dumps(dict(report, wall_s=perf_counter() - start)), flush=True)
 
 
 def restore_progress(directory, model, identity):
@@ -400,72 +436,83 @@ def simulate(
     timings = []
     injected = table[:, 2:] * np.array([1.0, case.grid.areas.sum() / 3.6e6])
     prefix = np.vstack((np.zeros(2), np.cumsum(injected * PERIOD, axis=0)))
-    while model.time < until_s:
-        i = int(model.time // PERIOD)
-        left, right, q, rain = table[i]
-        if q != last_q:
-            model.set_boundary_inflow(
-                side="west", discharge_m3_s=q * case.inlet_weights
+    data = _history_csv(history)
+    out = csv.writer(data)
+    pending = None
+    with ThreadPoolExecutor(max_workers=1) as writer:
+        while model.time < until_s:
+            i = int(model.time // PERIOD)
+            left, right, q, rain = table[i]
+            if q != last_q:
+                model.set_boundary_inflow(
+                    side="west", discharge_m3_s=q * case.inlet_weights
+                )
+                last_q = q
+            if rain != last_rain:
+                model.set_source_rates(rain=rain / 3.6e6, infil=case.infiltration)
+                last_rain = rain
+            stop = min(until_s, right)
+            # Rain on every cell requires a dense solve. Reconsider compaction
+            # at each subsequent forcing interval as the floodplain drains.
+            stats, timing = measure(
+                lambda stop=stop, rain=rain: model.run_device_loop(
+                    duration=stop - model.time,
+                    sparse=integration == "explicit" and not dense and rain == 0,
+                )
             )
-            last_q = q
-        if rain != last_rain:
-            model.set_source_rates(rain=rain / 3.6e6, infil=case.infiltration)
-            last_rain = rain
-        stop = min(until_s, right)
-        # Rain on every cell requires a dense solve. Reconsider compaction
-        # at each subsequent forcing interval as the floodplain drains.
-        stats, timing = measure(
-            lambda stop=stop, rain=rain: model.run_device_loop(
-                duration=stop - model.time,
-                sparse=integration == "explicit" and not dense and rain == 0,
+            # Bound the queue to one snapshot. Propagate any write error
+            # before accepting or reporting the next interval's results.
+            if pending is not None:
+                pending.result()
+                pending = None
+            timings.append({**stats, "end_s": model.time, **timing})
+            if model.time != stop:
+                raise ArithmeticError("Missed the end of a forcing interval")
+            budget, h = model.cumulative_accounting(return_depth=True)
+            expected = prefix[i] + injected[i] * (stop - left)
+            if (
+                not np.allclose(
+                    [budget["boundary_inflow"], budget["rain"]],
+                    expected,
+                    rtol=1e-8,
+                    atol=1e-6,
+                )
+                or not np.isfinite(list(budget.values())).all()
+                or abs(budget["residual"])
+                > 1e-8 * max(1.0, model.initial_volume + expected.sum())
+            ):
+                raise ArithmeticError(f"Water ledger mismatch at {stop} s: {budget}")
+            np.maximum(peak, h, out=peak)
+            history.append(
+                [
+                    model.time,
+                    model.steps,
+                    *(budget[k] for k in BUDGET_KEYS),
+                    h.max(),
+                    case.grid.areas[h >= 0.05].sum(),
+                ]
             )
-        )
-        timings.append({**stats, "end_s": model.time, **timing})
-        if model.time != stop:
-            raise ArithmeticError("Missed the end of a forcing interval")
-        budget = model.cumulative_accounting()
-        expected = prefix[i] + injected[i] * (stop - left)
-        if (
-            not np.allclose(
-                [budget["boundary_inflow"], budget["rain"]],
-                expected,
-                rtol=1e-8,
-                atol=1e-6,
-            )
-            or not np.isfinite(list(budget.values())).all()
-            or abs(budget["residual"])
-            > 1e-8 * max(1.0, model.initial_volume + expected.sum())
-        ):
-            raise ArithmeticError(f"Water ledger mismatch at {stop} s: {budget}")
-        h = model.get_water_depth()
-        np.maximum(peak, h, out=peak)
-        history.append(
-            [
-                model.time,
-                model.steps,
-                *(budget[k] for k in BUDGET_KEYS),
-                h.max(),
-                case.grid.areas[h >= 0.05].sum(),
-            ]
-        )
-        if stop % HOUR == 0 or stop == until_s:
-            save_progress(directory, model, key, history, peak)
-            print(
-                json.dumps(
-                    {
-                        "time_s": model.time,
-                        "steps": model.steps,
-                        "last_active_cells": stats.get("active_cells", case.grid.n),
-                        **budget,
-                        "wall_s": perf_counter() - start,
-                        "advanced_s": model.time - origin,
-                        "integration": integration,
-                        "intervals": timings,
-                    }
-                ),
-                flush=True,
-            )
-            timings.clear()
+            out.writerow(history[-1])
+            if stop % HOUR == 0 or stop == until_s:
+                report = {
+                    "time_s": model.time,
+                    "steps": model.steps,
+                    "last_active_cells": stats.get("active_cells", case.grid.n),
+                    **budget,
+                    "advanced_s": model.time - origin,
+                    "integration": integration,
+                    "intervals": timings,
+                }
+                timings = []
+                pending = writer.submit(
+                    _publish,
+                    directory,
+                    _checkpoint_fields(model, key, history, peak),
+                    data.getvalue(),
+                    report,
+                    start,
+                )
+        pending.result()
     return history[-1]
 
 
