@@ -324,6 +324,63 @@ receipt separates `rainfall_m3` and `interface_m3` (positive
 downward) from total injection and extraction. The cumulative ledger
 counts infiltration and exfiltration separately.
 
+### Local pressure and time steps
+
+Local MUSCL–Hancock accepts two independent experimental options.
+`implicit_gravity=True` solves for the change in water surface while
+retaining both momentum equations. `subcycle_mask` assigns short steps to
+a fixed region. For example, on the six-week case grid use
+
+```python
+from floodwarp import create_local_solver
+
+fast = grid.widths[:, 0] <= 10.
+water = create_local_solver(
+    grid, solver_method="hancock", device="cpu",
+    bed_elevation=bed, manning_n=roughness,
+    implicit_gravity=True, pressure_preconditioner="packed",
+    subcycle_mask=fast,
+)
+water.set_water_depth(depth)
+stats = water.run_device_loop(duration=60.)
+```
+
+Both masks are boolean vectors in leaf order. Omit `subcycle_mask` for
+one common time step. If supplied, it must leave some cells outside and
+have at least one shared face. `pressure_mask` selects a subset of these
+fast cells. By default the pressure solve covers every fast cell, or
+all cells when a single step is used. Cells outside this selection
+remain explicit. Face eligibility is recomputed on each trial. A steep
+front, an exposed bed or a supercritical normal velocity uses the
+original contact-HLL face and its CFL bound. A face can return to
+implicit gravity as the flow changes. The two masks themselves stay
+fixed until a new solver is built.
+
+Each subface has one flux. The pressure matrix uses the actual face
+span, centre spacing and cell area, including across a 2:1 transition.
+The packed V-cycle approximates the inverse for PCG. Choose
+`pressure_preconditioner="diagonal"` to remove the coarse levels.
+Both paths check the true residual on the leaf equations before
+accepting a step. NumPy builds the topology once. The evolving
+state, pressure coefficients, Krylov vectors and multigrid operations
+stay on the selected Warp device. CUDA needs support for conditional
+graph nodes (CUDA 12.4 or later).
+
+In a two-rate interval the small-step side computes all transfers across
+the interface. It accumulates accepted water, momentum and both pressure
+corrections. The other side uses these integrals exactly once and reserves
+the water needed for its other outflows before funding interface transfers.
+If an arriving wave makes the large step unsafe, the solver rolls back
+the short steps and retries. `steps` and `max_steps` count synchronised
+steps, while `substeps` counts the accepted shorter steps. The pressure
+diagnostics report the number of rows, hierarchy levels, PCG iterations
+and the largest true residual divided by its tolerance.
+
+Two-rate stepping is for water-only intervals. A call to
+`step_with_receipt` always takes a single common step, so transport
+receives a single directed transfer per face. Use `sparse=True` only
+with single-rate explicit water steps.
+
 ### Suspended sediment
 
 Create the sediment state before the flow step to capture Manning shear

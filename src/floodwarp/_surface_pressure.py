@@ -85,12 +85,10 @@ def _check(
     stats: wp.array(dtype=wp.float64),
     norm2: wp.array(dtype=wp.float64),
     stage: int,
-    count: int,
+    absolute_sq: wp.float64,
 ):
     if stage == 0:
-        stats[TOLERANCE_SQ] = wp.max(
-            wp.float64(1.0e-24) * wp.float64(count), wp.float64(1.0e-18) * norm2[0]
-        )
+        stats[TOLERANCE_SQ] = wp.max(absolute_sq, wp.float64(1.0e-18) * norm2[0])
         stats[STEP_ITERS] = wp.float64(0.0)
         stats[PREVIOUS_RHO] = wp.float64(0.0)
         # With a zero initial guess the RHS is also the initial residual.
@@ -192,14 +190,15 @@ def _diagonal(level: _Level):
     level.x[i] = level.rhs[i] * level.inverse[i]
 
 
-class SurfacePressure:
-    """Reusable work arrays for a packed pressure solve on a rectangular raster."""
+class PressurePCG:
+    """Common device iteration for packed raster and leaf pressure operators."""
 
-    def __init__(self, shape, device, multigrid=True, *, max_levels=None):
+    def __init__(self, mg, device, multigrid=True):
+        self.mg = mg
         self.multigrid = multigrid
-        self.shape = shape
         self.device = wp.get_device(device)
-        self.count = int(np.prod(shape))
+        self.count = mg.levels[0].x.size
+        self.absolute_sq = 1.0e-24 * self.count
         self.delta = wp.zeros(self.count, dtype=wp.float64, device=device)
         self.b, self.p = wp.empty_like(self.delta), wp.empty_like(self.delta)
         self.denominator = wp.empty(1, dtype=wp.float64, device=device)
@@ -208,17 +207,6 @@ class SurfacePressure:
         self.stats = wp.zeros(6, dtype=wp.float64, device=device)
         self.ops = WarpVectorOps(
             device=device, dtype=np.float64, size=self.count, reduction_dtype=np.float64
-        )
-        # The gravity Courant bound limits how far corrections propagate.
-        # A truncated cycle ends with a damped diagonal solve. The uncapped
-        # validation control coarsens down to a single unknown.
-        ny, nx = shape
-        shapes = [(ny, nx)]
-        while (ny, nx) != (1, 1) and (max_levels is None or len(shapes) < max_levels):
-            ny, nx = (ny + 1) // 2, (nx + 1) // 2
-            shapes.append((ny, nx))
-        self.mg = PackedWarpCycle(
-            shapes, wp.ones(1, dtype=wp.float64, device=self.device)
         )
         self.level = self.mg.levels[0]
         self.r = self.level.rhs
@@ -241,18 +229,27 @@ class SurfacePressure:
             values = self.b if stage == 0 else self.r
             self.reduce(_dot, values, values, output=self.ops.scalar)
         self.launch(
-            _check, self.again, self.stats, self.ops.scalar, stage, self.count, dim=1
+            _check,
+            self.again,
+            self.stats,
+            self.ops.scalar,
+            stage,
+            self.absolute_sq,
+            dim=1,
         )
+
+    def precondition(self):
+        self.mg._enqueue()
 
     def iteration(self):
         if self.multigrid:
-            self.mg._enqueue()
+            self.precondition()
         else:
             self.launch(_diagonal, self.level)
         z = self.level.x
         self.reduce(_dot, self.r, z, output=self.rho)
         self.launch(_direction, z, self.p, self.rho, self.stats)
-        self.reduce(_product, self.level, self.p, self.ap, output=self.denominator)
+        self.product()
         self.reduce(
             _correct,
             self.r,
@@ -266,6 +263,32 @@ class SurfacePressure:
         )
         self.check(2)
 
+    def solve(self):
+        """Solve from the current delta, RHS b and initial residual r."""
+        self.check(0)
+        self.check(1)
+        self.pcg()
+
+
+class SurfacePressure(PressurePCG):
+    """Reusable work arrays for a packed pressure solve on a rectangular raster."""
+
+    def __init__(self, shape, device, multigrid=True, *, max_levels=None):
+        self.shape = shape
+        # The gravity Courant bound limits how far corrections propagate.
+        # A truncated cycle ends with a damped diagonal solve. The uncapped
+        # validation control coarsens down to a single unknown.
+        ny, nx = shape
+        shapes = [(ny, nx)]
+        while (ny, nx) != (1, 1) and (max_levels is None or len(shapes) < max_levels):
+            ny, nx = (ny + 1) // 2, (nx + 1) // 2
+            shapes.append((ny, nx))
+        mg = PackedWarpCycle(shapes, wp.ones(1, dtype=wp.float64, device=device))
+        super().__init__(mg, device, multigrid)
+
+    def product(self):
+        self.reduce(_product, self.level, self.p, self.ap, output=self.denominator)
+
     def preload(self):
         for module in (
             __name__,
@@ -277,12 +300,6 @@ class SurfacePressure:
                 device=self.device,
                 block_dim=1 if self.device.is_cpu else None,
             )
-
-    def solve(self):
-        """Solve from the current delta, RHS b and initial residual r."""
-        self.check(0)
-        self.check(1)
-        self.pcg()
 
     def pcg(self):
         """Refresh the hierarchy and iterate from the checked residual."""

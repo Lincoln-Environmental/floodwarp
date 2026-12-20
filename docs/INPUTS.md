@@ -232,12 +232,15 @@ operator, source law, precision, CFL or checkpoint serializer is changed.
 ### Experimental Hancock scheduling and timestep controls
 
 For deep, slowly moving water, the Python factories accept
-`implicit_gravity=True`. The pressure step requires dense, compact adaptive
+`implicit_gravity=True`. With `grid=...` see
+[local pressure and time steps](grid_refinement.md#local-pressure-and-time-steps).
+The remaining controls in this paragraph apply to uniform rasters.
+The raster pressure step requires dense, compact adaptive
 Hancock with uniform square cells, FP64 contact-HLL and predictor, the
 legacy CFL and one-sided free boundaries. Omit both gravity options to run
 the default explicit solver.
 
-With implicit gravity, local switching is on by default. Every trial
+With implicit gravity on a raster, local switching is on by default. Every trial
 rebuilds the explicit band on the device. Up to a quarter of the active
 cells can take ten shorter Hancock steps while the rest take one pressure
 step. Cells return to the pressure solve as the front passes. High speeds,

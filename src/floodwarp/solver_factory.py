@@ -1,4 +1,6 @@
 """Public selection of the standalone hydraulic methods."""
+from floodwarp.full_swe_solver import FullSWESolver
+from floodwarp.local_inertial_solver import LocalInertialSolver
 from floodwarp.solver_defaults import (
     DEFAULT_FULL_SWE_FLUX,
     DEFAULT_FV1_BED_RECONSTRUCTION,
@@ -7,8 +9,6 @@ from floodwarp.solver_defaults import (
     FV1_ENDPOINT_FLUXES,
     canonical_solver_method,
 )
-from floodwarp.local_inertial_solver import LocalInertialSolver
-from floodwarp.full_swe_solver import FullSWESolver
 
 
 def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
@@ -20,9 +20,13 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
                            subgrid_resolution_m=None, structures=(), **options):
     """Use grid for local meshes or the four raster dimensions for structured solvers.
 
-    The default adaptive Hancock method is explicit. On uniform square cells
-    pass implicit_gravity=True for experimental semi-implicit full-SWE steps.
-    This requires dense execution. The solver keeps the explicit update
+    The default adaptive Hancock method is explicit. Pass implicit_gravity=True
+    for experimental semi-implicit full-SWE steps. On local grids a boolean
+    pressure_mask selects solver rows and subcycle_mask selects a region
+    for shorter water steps. See LocalHancockSolver.
+
+    On uniform square rasters the pressure step requires dense execution.
+    The solver keeps the explicit update
     where high velocities or exposed faces limit the timestep.
     Small wet fronts take explicit Hancock substeps while the rest of
     the raster takes a single pressure step. Set local_switching=False
@@ -44,9 +48,9 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
                                    minimum_dt=explicit_minimum_dt, **options)
     if any(x is None for x in (nx, ny, dx, dy)):
         raise ValueError("Supply local grid or structured nx, ny, dx and dy")
-    common = dict(ny=ny, nx=nx, dx=dx, dy=dy, bed_elevation=bed_elevation,
-                  manning_n=manning_n, active_mask=active_mask, device=device,
-                  minimum_dt=explicit_minimum_dt, maximum_dt=explicit_maximum_dt)
+    common = {"ny": ny, "nx": nx, "dx": dx, "dy": dy, "bed_elevation": bed_elevation,
+              "manning_n": manning_n, "active_mask": active_mask, "device": device,
+              "minimum_dt": explicit_minimum_dt, "maximum_dt": explicit_maximum_dt}
     if solver_method in ("fv1", "fv2", "fv1_muscl_euler", "fv1_hancock"):
         if hydraulic_geometry_mode != "coarse" or subgrid_bed_elevation is not None or subgrid_resolution_m is not None:
             raise ValueError(f"{solver_method.upper()} supports coarse geometry without SGS. Select solver_method='li' for experimental SGS")

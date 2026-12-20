@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 import warp as wp
+
 from floodwarp import (
     GridBuilder,
     LocalFV1Solver,
@@ -251,15 +252,15 @@ def test_rk2_stage_reversal(wave_mesh, device):
 def test_flat_uniform_limit_matches_structured_scheme(device):
     solver = 'fv1_muscl_euler'
     plan = RectilinearGrid.uniform(nx=16, ny=12, dx=1.0)
-    options = dict(
-        explicit_minimum_dt=0.0,
-        explicit_maximum_dt=0.01,
-        solver_method=solver,
-        manning_n=0.0,
-        bed_elevation=0.0,
-        limiter="mc",
-        device=device,
-    )
+    options = {
+        "explicit_minimum_dt": 0.0,
+        "explicit_maximum_dt": 0.01,
+        "solver_method": solver,
+        "manning_n": 0.0,
+        "bed_elevation": 0.0,
+        "limiter": "mc",
+        "device": device,
+    }
     native = create_overland_solver(
         nx=16, ny=12, dx=1.0, dy=1.0, active_mask=np.ones((12, 16), bool), **options
     )
@@ -279,3 +280,27 @@ def test_flat_uniform_limit_matches_structured_scheme(device):
         atol=5.0e-14,
         rtol=0.0,
     )
+
+
+def test_local_pressure_wave_convergence(device, full_refinement):
+    """A right-going characteristic crossing a hanging-face transition."""
+    errors = []
+    for n in (40, 80, 160) if full_refinement else (40, 80):
+        builder = GridBuilder(extent=(0., 0., 1., .125), base_size=1./n)
+        builder.refine_lines([[(.5, 0.), (.5, .125)]], cell_size=.5/n, buffer=.095)
+        grid = builder.build(method="quadtree")
+        h, hu = _simple_wave(grid, 0.)
+        model = create_overland_solver(grid=grid, implicit_gravity=True,
+                                       pressure_preconditioner="packed",
+                                       device=device, manning_n=0.)
+        model.set_water_depth(h)
+        model.set_momentum(hu=hu, hv=0.)
+        stats = model.run_device_loop(duration=.05)
+        expected, _ = _simple_wave(grid, .05)
+        errors.append(abs(model.get_water_depth()-expected) @ grid.areas / grid.areas.sum())
+        assert stats["pressure_solves"] > 0
+        assert abs(model.cumulative_accounting()["residual"]) < 1.e-12
+    assert errors[0] / errors[1] > 2.8
+    assert errors[1] < 1.5e-4
+    if full_refinement:
+        assert errors[1] / errors[2] > 2.8

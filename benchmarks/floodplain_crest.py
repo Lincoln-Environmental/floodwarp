@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Time the complete local Hancock solver at crest forcing from a shared state."""
+
+import argparse
+import hashlib
+import json
+import platform
+from pathlib import Path
+
+import numpy as np
+import warp as wp
+
+from . import floodplain_six_weeks as flood
+from ._cpu_timing import affinity, measure
+
+CASE = Path(__file__).resolve().parents[1] / "examples" / "six_week_flood"
+SEGMENTS = (120, 180, 600)
+METHODS = flood.INTEGRATIONS
+
+
+def _forcing(s, case, record):
+    s.set_boundary_inflow(side="west", discharge_m3_s=record[2] * case.inlet_weights)
+    s.set_source_rates(rain=record[3] / 3.6e6, infil=case.infiltration)
+
+
+def initial_state(case, table, peak, device, path, identity):
+    """Prepare one baseflow hour then one crest interval, skipping the intervening days."""
+    if path.exists():
+        with np.load(path, allow_pickle=False) as stored:
+            if str(stored["identity"]) != identity:
+                raise ValueError("Inputs changed since the spin-up")
+            return stored["q"]
+    base = case.solver(device)
+    _forcing(base, case, table[0])
+    for _ in range(flood.HOUR // flood.PERIOD):
+        base.run_device_loop(duration=flood.PERIOD, sparse=True)
+    spin = case.solver(device)
+    _set_state(spin, base.get_conservative_state())
+    _forcing(spin, case, table[peak])
+    spin.run_device_loop(duration=flood.PERIOD)
+    q = spin.get_conservative_state()
+    np.savez(path, q=q, identity=identity)
+    return q
+
+
+def _set_state(s, q):
+    s.set_water_depth(q[:, 0])
+    s.set_momentum(hu=q[:, 1], hv=q[:, 2])
+
+
+def differences(case, q, ref):
+    """Area-weighted errors with a fixed bank definition and a common wet threshold."""
+    area = case.grid.areas
+    channel = case.roughness == flood.CHANNEL_N
+    plain = ~channel & (ref[:, 0] > 0.05)
+    error = np.abs(q - ref)
+    return {
+        "max_depth_error_m": float(error[:, 0].max()),
+        "mean_abs_depth_error_m": float(area @ error[:, 0] / area.sum()),
+        "channel_mean_abs_depth_error_m": float(
+            area[channel] @ error[channel, 0] / area[channel].sum()
+        ),
+        "flooded_plain_mean_abs_depth_error_m": float(
+            area[plain] @ error[plain, 0] / area[plain].sum()
+        )
+        if plain.any()
+        else None,
+        "relative_l1_h_hu_hv": (area @ error / (area @ abs(ref))).tolist(),
+        "floodplain_over_5cm_m2": float(area[~channel & (q[:, 0] > 0.05)].sum()),
+        "extent_disagreement_m2": float(
+            area[~channel & ((q[:, 0] > 0.05) != plain)].sum()
+        ),
+    }
+
+
+def benchmark(case, record, q, method, device, directory, identity):
+    s = case.solver(device, integration=method)
+    _set_state(s, q)
+    _forcing(s, case, record)
+    # Compile the actual kernels, allocate scratch and record any CUDA
+    # graphs, then restore the interval transaction including accounting.
+    s.run_device_loop(duration=3.0)
+    s._restore_previous_state(0.0, 0)
+    if not np.array_equal(s.get_conservative_state(), q):
+        raise ArithmeticError("Warm-up changed the starting state")
+
+    report = {
+        "method": method,
+        "device": device,
+        "affinity": affinity(),
+        "warp": wp.__version__,
+        "python": platform.python_version(),
+        "inputs": identity,
+        "initial_q_sha256": hashlib.sha256(q.tobytes()).hexdigest(),
+        "inflow_m3_s": float(record[2]),
+        "rain_mm_h": float(record[3]),
+        "intervals": [],
+    }
+    for seconds in SEGMENTS:
+
+        def advance(seconds=seconds):
+            stats = s.run_device_loop(duration=seconds)
+            wp.synchronize_device(s.device)
+            return stats
+
+        stats, timing = measure(advance)
+        state = s.get_conservative_state()
+        accounting = s.cumulative_accounting()
+        if (
+            state[:, 0].min() < 0
+            or not np.isfinite(state).all()
+            or abs(accounting["residual"]) > 1.0e-4
+        ):
+            raise ArithmeticError("Invalid final state or water balance")
+        baseline = directory / f"explicit_{int(s.time)}.npz"
+        if method == "explicit":
+            np.savez(baseline, q=state, initial=report["initial_q_sha256"])
+            ref = state
+        else:
+            with np.load(baseline, allow_pickle=False) as stored:
+                if str(stored["initial"]) != report["initial_q_sha256"]:
+                    raise ValueError("Reference starts from a different state")
+                ref = stored["q"]
+        interval = {
+            "end_s": s.time,
+            **stats,
+            "timing": timing,
+            "water_m3": accounting,
+            "peak_depth_m": float(state[:, 0].max()),
+            **differences(case, state, ref),
+        }
+        report["intervals"].append(interval)
+        print(method, s.time, stats, timing, flush=True)
+    report["wall_s"] = sum(step["timing"]["wall_s"] for step in report["intervals"])
+    (directory / f"{method}.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n"
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=Path("outputs/floodplain_crest"))
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS[:4])
+    args = parser.parse_args()
+    args.output.mkdir(exist_ok=True, parents=True)
+    case, table = flood.read_case(CASE)
+    peak = int(np.argmax(table[:, 3]))
+    if not np.array_equal(table[peak, 2:], table[peak + 1, 2:]):
+        raise ValueError("Expected two matching peak intervals")
+    identity = flood.input_id(CASE)
+    q = initial_state(
+        case, table, peak, args.device, args.output / "start.npz", identity
+    )
+    for method in args.methods:
+        benchmark(case, table[peak + 1], q, method, args.device, args.output, identity)
+
+
+if __name__ == "__main__":
+    main()

@@ -31,13 +31,36 @@ Specify an NVIDIA device with `--device cuda:0` on a CUDA host.
 python -m benchmarks.floodplain_six_weeks run --device cpu --output outputs/six_week_full
 ```
 
-The solver is **full explicit MUSCL–Hancock on a fixed quadtree**.
-The [implicit pressure solve](../validation/warp_efficiency_review/IMPLICIT_DEFAULT.md)
-currently requires a uniform square raster. Its speed ratios do not carry
-over to the refined case. Here, local Hancock compacts the dry regions
+The default is **full explicit MUSCL–Hancock on a fixed quadtree**.
+Local Hancock compacts the dry regions
 on the device between storms. Rain over the entire domain selects dense
 work. The solver checks the wet footprint again after the rain ends.
 See [local stepping](grid_refinement.md#water-only-stepping).
+
+### Experimental refined-grid solvers
+
+To run the same case with a packed pressure V-cycle, use a new directory
+and keep the same integration option when resuming.
+
+```sh
+python -m benchmarks.floodplain_six_weeks run --integration packed --output outputs/packed --until-s 900
+python -m benchmarks.floodplain_six_weeks resume --integration packed --output outputs/packed
+```
+
+In `packed` and `diagonal`, the 5 m and 10 m cells take shorter steps.
+The 20 m plain advances at its own stability limit up to 8 s. Within
+33 m of the centreline, the solver can integrate gravity implicitly.
+The two options use identical hydraulic equations and differ only in
+the PCG preconditioner. Use `subcycled` for the same time partition with
+explicit gravity. Use `single-packed` to disable the time partition or
+`wide-packed` to include all 5 m and 10 m cells in the pressure graph.
+Only `explicit` uses dry-region compaction between storms.
+
+For the shorter [crest comparison](../validation/warp_efficiency_review/LEAF_PRESSURE.md),
+run `python -m benchmarks.floodplain_crest`. This uses a shared flooded
+restart after one hour of baseflow and 15 minutes of peak forcing. It
+skips the preceding days of weather. Timings in both drivers include
+per-interval CPU and scheduling counters where the OS exposes them.
 
 ## River and rainfall
 

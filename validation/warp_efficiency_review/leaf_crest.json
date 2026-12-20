@@ -1,0 +1,960 @@
+{
+  "reference_commit": "db7b125b1a0cbcf108f867eab4942bc501fdc905",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "cgroup_cpu_max": "400000 100000",
+  "cpu_policy": "One serial trial per method on logical CPU 2. One BLAS and OpenMP thread. Elapsed times are unadjusted. Timed calls start after a three-second simulated warm-up and state restore.",
+  "initial_condition": "1 h explicit baseflow then 900 s under peak forcing. The lead-up to the flood is skipped.",
+  "comparison": "All 304552 leaves. The reference and each variant use three successive calls for 120, 180, then 600 simulated seconds. Differences are relative to the explicit field at each corresponding end time.",
+  "runs": [
+    {
+      "affinity": [
+        2
+      ],
+      "device": "cpu",
+      "inflow_m3_s": 120.0,
+      "initial_q_sha256": "9e428debc043282a1ea3794590b8c3e65189d2280fb610d967aa3b6c966e0d9c",
+      "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "intervals": [
+        {
+          "channel_mean_abs_depth_error_m": 0.0,
+          "cuda_graph": false,
+          "duration_s": 120.0,
+          "end_s": 120.0,
+          "extent_disagreement_m2": 0.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0,
+          "floodplain_over_5cm_m2": 172450.0,
+          "max_depth_error_m": 0.0,
+          "mean_abs_depth_error_m": 0.0,
+          "peak_depth_m": 1.9960150145737046,
+          "relative_l1_h_hu_hv": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "steps": 427,
+          "timing": {
+            "cgroup_cpu_s": 71.70844300000135,
+            "cgroup_other_cpu_s": 0.5558748320013507,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 63.08000000000038,
+            "core_steal_s": 8.280000000000001,
+            "process_cpu_s": 71.152568168,
+            "thread_cpu_pct": 99.70830263383677,
+            "thread_cpu_s": 71.15256344000001,
+            "thread_runqueue_s": 0.208601917,
+            "thread_slices": 735,
+            "thread_wait_pct": 0.29232036155343466,
+            "wall_s": 71.36072078299912
+          },
+          "water_m3": {
+            "boundary_inflow": 14400.00000000002,
+            "boundary_outflow": 926.9645769757017,
+            "exfiltration": 0.0,
+            "infiltration": 6638.286666658225,
+            "rain": 32986.1111112167,
+            "residual": 1.1362135410308838e-07,
+            "storage": 531346.8895881876
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 0.0,
+          "cuda_graph": false,
+          "duration_s": 180.0,
+          "end_s": 300.0,
+          "extent_disagreement_m2": 0.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0,
+          "floodplain_over_5cm_m2": 218425.0,
+          "max_depth_error_m": 0.0,
+          "mean_abs_depth_error_m": 0.0,
+          "peak_depth_m": 2.007604456581177,
+          "relative_l1_h_hu_hv": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "steps": 641,
+          "timing": {
+            "cgroup_cpu_s": 104.95002899999963,
+            "cgroup_other_cpu_s": 0.7811412309996513,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 93.96000000000004,
+            "core_steal_s": 10.370000000000005,
+            "process_cpu_s": 104.16888776899998,
+            "thread_cpu_pct": 99.83478900996249,
+            "thread_cpu_s": 104.16888180999999,
+            "thread_runqueue_s": 0.17303931899999997,
+            "thread_slices": 672,
+            "thread_wait_pct": 0.16583977482164158,
+            "wall_s": 104.3412650470018
+          },
+          "water_m3": {
+            "boundary_inflow": 35999.99999999999,
+            "boundary_outflow": 2332.774741182,
+            "exfiltration": 0.0,
+            "infiltration": 16595.71666676919,
+            "rain": 82465.27777757993,
+            "residual": -3.0174851417541504e-07,
+            "storage": 591062.8160906489
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 0.0,
+          "cuda_graph": false,
+          "duration_s": 600.0,
+          "end_s": 900.0,
+          "extent_disagreement_m2": 0.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0,
+          "floodplain_over_5cm_m2": 382850.0,
+          "max_depth_error_m": 0.0,
+          "mean_abs_depth_error_m": 0.0,
+          "peak_depth_m": 2.0353615549028823,
+          "relative_l1_h_hu_hv": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "steps": 2135,
+          "timing": {
+            "cgroup_cpu_s": 344.1630490000007,
+            "cgroup_other_cpu_s": 2.592461280000748,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 312.80999999999995,
+            "core_steal_s": 29.149999999999977,
+            "process_cpu_s": 341.57058771999993,
+            "thread_cpu_pct": 99.90017231994132,
+            "thread_cpu_s": 341.57058066900004,
+            "thread_runqueue_s": 0.342876257,
+            "thread_slices": 1326,
+            "thread_wait_pct": 0.10028204739303892,
+            "wall_s": 341.91190338999877
+          },
+          "water_m3": {
+            "boundary_inflow": 107999.9999999998,
+            "boundary_outflow": 7143.991353171929,
+            "exfiltration": 0.0,
+            "infiltration": 49787.14999983232,
+            "rain": 247395.8333339521,
+            "residual": 7.851049304008484e-07,
+            "storage": 789990.721700881
+          }
+        }
+      ],
+      "method": "explicit",
+      "python": "3.14.10",
+      "rain_mm_h": 9.895833333333332,
+      "wall_s": 517.6138892199997,
+      "warp": "1.17.0"
+    },
+    {
+      "affinity": [
+        2
+      ],
+      "device": "cpu",
+      "inflow_m3_s": 120.0,
+      "initial_q_sha256": "9e428debc043282a1ea3794590b8c3e65189d2280fb610d967aa3b6c966e0d9c",
+      "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "intervals": [
+        {
+          "channel_mean_abs_depth_error_m": 0.00033988694613525095,
+          "cuda_graph": false,
+          "duration_s": 120.0,
+          "end_s": 120.0,
+          "extent_disagreement_m2": 175.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.00045391118021937765,
+          "floodplain_over_5cm_m2": 172325.0,
+          "max_depth_error_m": 0.010501455127705617,
+          "mean_abs_depth_error_m": 9.293700356521924e-06,
+          "peak_depth_m": 1.993516770124318,
+          "pressure_iterations": 1058,
+          "pressure_levels": 3,
+          "pressure_max_residual_ratio": 0.9978409068313311,
+          "pressure_rows": 26516,
+          "pressure_solves": 143,
+          "relative_l1_h_hu_hv": [
+            0.0017490834215148755,
+            0.007075649572012687,
+            0.1087091931535492
+          ],
+          "steps": 23,
+          "subcycle_cells": 62620,
+          "substeps": 155,
+          "timing": {
+            "cgroup_cpu_s": 12.319383000000016,
+            "cgroup_other_cpu_s": 0.01300929500001402,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 11.279999999999745,
+            "core_steal_s": 1.0299999999999727,
+            "process_cpu_s": 12.306373705000002,
+            "thread_cpu_pct": 99.98342273298026,
+            "thread_cpu_s": 12.306369658,
+            "thread_runqueue_s": 0.002140325,
+            "thread_slices": 34,
+            "thread_wait_pct": 0.017389126542436746,
+            "wall_s": 12.308410056000866
+          },
+          "water_m3": {
+            "boundary_inflow": 14399.999999999996,
+            "boundary_outflow": 926.4883830999461,
+            "exfiltration": 0.0,
+            "infiltration": 6638.286666658225,
+            "rain": 32986.1111112167,
+            "residual": 1.1397060006856918e-07,
+            "storage": 531347.365782063
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 0.0004120607786108899,
+          "cuda_graph": false,
+          "duration_s": 180.0,
+          "end_s": 300.0,
+          "extent_disagreement_m2": 350.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0005905776685706889,
+          "floodplain_over_5cm_m2": 218325.0,
+          "max_depth_error_m": 0.014437325208800367,
+          "mean_abs_depth_error_m": 2.0169547712139202e-05,
+          "peak_depth_m": 2.0065967707629753,
+          "pressure_iterations": 1511,
+          "pressure_levels": 3,
+          "pressure_max_residual_ratio": 0.9369573929571547,
+          "pressure_rows": 26516,
+          "pressure_solves": 215,
+          "relative_l1_h_hu_hv": [
+            0.0034124203321641896,
+            0.008259120218636128,
+            0.12842835225828023
+          ],
+          "steps": 36,
+          "subcycle_cells": 62620,
+          "substeps": 221,
+          "timing": {
+            "cgroup_cpu_s": 18.16147500000079,
+            "cgroup_other_cpu_s": 0.36999513000079176,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 16.40000000000009,
+            "core_steal_s": 1.419999999999959,
+            "process_cpu_s": 17.79147987,
+            "thread_cpu_pct": 99.82342691275078,
+            "thread_cpu_s": 17.791476044,
+            "thread_runqueue_s": 0.030996091,
+            "thread_slices": 65,
+            "thread_wait_pct": 0.17391114806143018,
+            "wall_s": 17.822946570999193
+          },
+          "water_m3": {
+            "boundary_inflow": 36000.0,
+            "boundary_outflow": 2331.87872567181,
+            "exfiltration": 0.0,
+            "infiltration": 16595.71666676919,
+            "rain": 82465.27777757993,
+            "residual": -2.996530383825302e-07,
+            "storage": 591063.712106157
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 0.000703337688858064,
+          "cuda_graph": false,
+          "duration_s": 600.0,
+          "end_s": 900.0,
+          "extent_disagreement_m2": 1950.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0007580121077647871,
+          "floodplain_over_5cm_m2": 383600.0,
+          "max_depth_error_m": 0.014259641104568788,
+          "mean_abs_depth_error_m": 5.813860035293151e-05,
+          "peak_depth_m": 2.034783785464696,
+          "pressure_iterations": 5713,
+          "pressure_levels": 3,
+          "pressure_max_residual_ratio": 0.999684474854049,
+          "pressure_rows": 26516,
+          "pressure_solves": 788,
+          "relative_l1_h_hu_hv": [
+            0.007359402934221379,
+            0.007730370994235468,
+            0.08333371196739671
+          ],
+          "steps": 132,
+          "subcycle_cells": 62620,
+          "substeps": 788,
+          "timing": {
+            "cgroup_cpu_s": 67.10867099999996,
+            "cgroup_other_cpu_s": 0.29795364199995333,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 60.179999999999836,
+            "core_steal_s": 6.680000000000007,
+            "process_cpu_s": 66.810717358,
+            "thread_cpu_pct": 99.92292360379868,
+            "thread_cpu_s": 66.810712761,
+            "thread_runqueue_s": 0.051218416,
+            "thread_slices": 240,
+            "thread_wait_pct": 0.07660289282324635,
+            "wall_s": 66.86224777200187
+          },
+          "water_m3": {
+            "boundary_inflow": 108000.00000000028,
+            "boundary_outflow": 7145.895565563727,
+            "exfiltration": 0.0,
+            "infiltration": 49787.14999983232,
+            "rain": 247395.8333339521,
+            "residual": 7.867347449064255e-07,
+            "storage": 789988.817488488
+          }
+        }
+      ],
+      "method": "packed",
+      "python": "3.14.10",
+      "rain_mm_h": 9.895833333333332,
+      "wall_s": 96.99360439900192,
+      "warp": "1.17.0"
+    },
+    {
+      "affinity": [
+        2
+      ],
+      "device": "cpu",
+      "inflow_m3_s": 120.0,
+      "initial_q_sha256": "9e428debc043282a1ea3794590b8c3e65189d2280fb610d967aa3b6c966e0d9c",
+      "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "intervals": [
+        {
+          "channel_mean_abs_depth_error_m": 3.119990241050511e-06,
+          "cuda_graph": false,
+          "duration_s": 120.0,
+          "end_s": 120.0,
+          "extent_disagreement_m2": 0.0,
+          "flooded_plain_mean_abs_depth_error_m": 8.219314550779371e-05,
+          "floodplain_over_5cm_m2": 172450.0,
+          "max_depth_error_m": 0.0009637848653667215,
+          "mean_abs_depth_error_m": 7.130209704804786e-06,
+          "peak_depth_m": 1.996023729067942,
+          "relative_l1_h_hu_hv": [
+            0.0013419123823856483,
+            0.0014366669476112506,
+            0.04394792560543748
+          ],
+          "steps": 23,
+          "subcycle_cells": 62620,
+          "substeps": 438,
+          "timing": {
+            "cgroup_cpu_s": 19.86895900000127,
+            "cgroup_other_cpu_s": 0.11886164900126062,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 17.529999999999745,
+            "core_steal_s": 2.240000000000009,
+            "process_cpu_s": 19.750097351000008,
+            "thread_cpu_pct": 99.96370546052204,
+            "thread_cpu_s": 19.750093244,
+            "thread_runqueue_s": 0.0067635249999999925,
+            "thread_slices": 64,
+            "thread_wait_pct": 0.03423310526294731,
+            "wall_s": 19.75726405200112
+          },
+          "water_m3": {
+            "boundary_inflow": 14400.000000000011,
+            "boundary_outflow": 927.0534669580439,
+            "exfiltration": 0.0,
+            "infiltration": 6638.286666658225,
+            "rain": 32986.1111112167,
+            "residual": 1.1362135410308838e-07,
+            "storage": 531346.8006982052
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 5.764464312498525e-06,
+          "cuda_graph": false,
+          "duration_s": 180.0,
+          "end_s": 300.0,
+          "extent_disagreement_m2": 0.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.00011451940776048954,
+          "floodplain_over_5cm_m2": 218425.0,
+          "max_depth_error_m": 0.0013557146660521865,
+          "mean_abs_depth_error_m": 1.7224378640318667e-05,
+          "peak_depth_m": 2.007503812244202,
+          "relative_l1_h_hu_hv": [
+            0.0029141367332566094,
+            0.0023031181975585145,
+            0.0652071028350446
+          ],
+          "steps": 36,
+          "subcycle_cells": 62620,
+          "substeps": 658,
+          "timing": {
+            "cgroup_cpu_s": 29.57734900000105,
+            "cgroup_other_cpu_s": 0.14787561000103722,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 26.110000000000127,
+            "core_steal_s": 3.340000000000032,
+            "process_cpu_s": 29.429473390000013,
+            "thread_cpu_pct": 99.95834890408814,
+            "thread_cpu_s": 29.429469114,
+            "thread_runqueue_s": 0.01250656700000001,
+            "thread_slices": 79,
+            "thread_wait_pct": 0.042479046527674175,
+            "wall_s": 29.441731917999277
+          },
+          "water_m3": {
+            "boundary_inflow": 35999.99999999995,
+            "boundary_outflow": 2334.1047636748276,
+            "exfiltration": 0.0,
+            "infiltration": 16595.71666676919,
+            "rain": 82465.27777757993,
+            "residual": -3.002351149916649e-07,
+            "storage": 591061.4860681546
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 1.9051936437827412e-05,
+          "cuda_graph": false,
+          "duration_s": 600.0,
+          "end_s": 900.0,
+          "extent_disagreement_m2": 800.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.00015324763812059165,
+          "floodplain_over_5cm_m2": 383650.0,
+          "max_depth_error_m": 0.0017718952827668992,
+          "mean_abs_depth_error_m": 5.2752678751261135e-05,
+          "peak_depth_m": 2.0352578680811018,
+          "relative_l1_h_hu_hv": [
+            0.006677632698986938,
+            0.0029651529656061805,
+            0.06912740820557835
+          ],
+          "steps": 132,
+          "subcycle_cells": 62620,
+          "substeps": 2197,
+          "timing": {
+            "cgroup_cpu_s": 97.27912300000025,
+            "cgroup_other_cpu_s": 0.5198441420002382,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 88.09999999999991,
+            "core_steal_s": 8.779999999999973,
+            "process_cpu_s": 96.75927885800002,
+            "thread_cpu_pct": 99.89925356367812,
+            "thread_cpu_s": 96.75927542400001,
+            "thread_runqueue_s": 0.097694644,
+            "thread_slices": 487,
+            "thread_wait_pct": 0.10086497619998201,
+            "wall_s": 96.85685525400186
+          },
+          "water_m3": {
+            "boundary_inflow": 108000.0000000002,
+            "boundary_outflow": 7157.309578549806,
+            "exfiltration": 0.0,
+            "infiltration": 49787.14999983232,
+            "rain": 247395.8333339521,
+            "residual": 7.882481440901756e-07,
+            "storage": 789977.4034755004
+          }
+        }
+      ],
+      "method": "subcycled",
+      "python": "3.14.10",
+      "rain_mm_h": 9.895833333333332,
+      "wall_s": 146.05585122400225,
+      "warp": "1.17.0"
+    },
+    {
+      "affinity": [
+        2
+      ],
+      "device": "cpu",
+      "inflow_m3_s": 120.0,
+      "initial_q_sha256": "9e428debc043282a1ea3794590b8c3e65189d2280fb610d967aa3b6c966e0d9c",
+      "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "intervals": [
+        {
+          "channel_mean_abs_depth_error_m": 0.0003398869461302862,
+          "cuda_graph": false,
+          "duration_s": 120.0,
+          "end_s": 120.0,
+          "extent_disagreement_m2": 175.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.00045391118022258174,
+          "floodplain_over_5cm_m2": 172325.0,
+          "max_depth_error_m": 0.010501455127685189,
+          "mean_abs_depth_error_m": 9.293700356505609e-06,
+          "peak_depth_m": 1.993516770123914,
+          "pressure_iterations": 1652,
+          "pressure_levels": 1,
+          "pressure_max_residual_ratio": 0.8666666442999287,
+          "pressure_rows": 26516,
+          "pressure_solves": 143,
+          "relative_l1_h_hu_hv": [
+            0.001749083421511795,
+            0.00707564957205298,
+            0.10870919315378455
+          ],
+          "steps": 23,
+          "subcycle_cells": 62620,
+          "substeps": 155,
+          "timing": {
+            "cgroup_cpu_s": 10.855058000001009,
+            "cgroup_other_cpu_s": 0.013296489000993006,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 9.849999999999909,
+            "core_steal_s": 1.009999999999991,
+            "process_cpu_s": 10.841761511000016,
+            "thread_cpu_pct": 99.90394193271256,
+            "thread_cpu_s": 10.841757305000016,
+            "thread_runqueue_s": 0.010527856000000002,
+            "thread_slices": 60,
+            "thread_wait_pct": 0.09701142397043891,
+            "wall_s": 10.852181701000518
+          },
+          "water_m3": {
+            "boundary_inflow": 14400.000000000004,
+            "boundary_outflow": 926.4883830999462,
+            "exfiltration": 0.0,
+            "infiltration": 6638.286666658225,
+            "rain": 32986.1111112167,
+            "residual": 1.1397060006856918e-07,
+            "storage": 531347.365782063
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 0.0004120607786030821,
+          "cuda_graph": false,
+          "duration_s": 180.0,
+          "end_s": 300.0,
+          "extent_disagreement_m2": 350.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0005905776685770819,
+          "floodplain_over_5cm_m2": 218325.0,
+          "max_depth_error_m": 0.014437325208474627,
+          "mean_abs_depth_error_m": 2.0169547712120554e-05,
+          "peak_depth_m": 2.0065967707614476,
+          "pressure_iterations": 2533,
+          "pressure_levels": 1,
+          "pressure_max_residual_ratio": 0.8930155582831127,
+          "pressure_rows": 26516,
+          "pressure_solves": 215,
+          "relative_l1_h_hu_hv": [
+            0.003412420332161056,
+            0.008259120218640389,
+            0.12842835225811175
+          ],
+          "steps": 36,
+          "subcycle_cells": 62620,
+          "substeps": 221,
+          "timing": {
+            "cgroup_cpu_s": 16.474001999999018,
+            "cgroup_other_cpu_s": 0.17620004499906372,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 14.809999999999945,
+            "core_steal_s": 1.509999999999991,
+            "process_cpu_s": 16.297801954999954,
+            "thread_cpu_pct": 99.90799663322008,
+            "thread_cpu_s": 16.297796867999978,
+            "thread_runqueue_s": 0.015308650000000007,
+            "thread_slices": 92,
+            "thread_wait_pct": 0.09384437449101893,
+            "wall_s": 16.312805197998387
+          },
+          "water_m3": {
+            "boundary_inflow": 36000.00000000001,
+            "boundary_outflow": 2331.87872567181,
+            "exfiltration": 0.0,
+            "infiltration": 16595.71666676919,
+            "rain": 82465.27777757993,
+            "residual": -2.998858690261841e-07,
+            "storage": 591063.7121061572
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 0.0007033376888584724,
+          "cuda_graph": false,
+          "duration_s": 600.0,
+          "end_s": 900.0,
+          "extent_disagreement_m2": 1950.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0007580121077703284,
+          "floodplain_over_5cm_m2": 383600.0,
+          "max_depth_error_m": 0.014259641104695797,
+          "mean_abs_depth_error_m": 5.813860035295519e-05,
+          "peak_depth_m": 2.034783785465052,
+          "pressure_iterations": 8780,
+          "pressure_levels": 1,
+          "pressure_max_residual_ratio": 0.9860728097300754,
+          "pressure_rows": 26516,
+          "pressure_solves": 788,
+          "relative_l1_h_hu_hv": [
+            0.0073594029342243725,
+            0.007730370994236116,
+            0.08333371196744967
+          ],
+          "steps": 132,
+          "subcycle_cells": 62620,
+          "substeps": 788,
+          "timing": {
+            "cgroup_cpu_s": 62.948121999999785,
+            "cgroup_other_cpu_s": 0.9465692579997835,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 54.17000000000007,
+            "core_steal_s": 7.9500000000000455,
+            "process_cpu_s": 62.001552742,
+            "thread_cpu_pct": 99.83249137320061,
+            "thread_cpu_s": 62.001547663999986,
+            "thread_runqueue_s": 0.10452968699999998,
+            "thread_slices": 299,
+            "thread_wait_pct": 0.16830965465931438,
+            "wall_s": 62.10557986800268
+          },
+          "water_m3": {
+            "boundary_inflow": 108000.00000000009,
+            "boundary_outflow": 7145.895565563734,
+            "exfiltration": 0.0,
+            "infiltration": 49787.14999983232,
+            "rain": 247395.8333339521,
+            "residual": 7.869675755500793e-07,
+            "storage": 789988.8174884877
+          }
+        }
+      ],
+      "method": "diagonal",
+      "python": "3.14.10",
+      "rain_mm_h": 9.895833333333332,
+      "wall_s": 89.27056676700158,
+      "warp": "1.17.0"
+    },
+    {
+      "affinity": [
+        2
+      ],
+      "device": "cpu",
+      "inflow_m3_s": 120.0,
+      "initial_q_sha256": "9e428debc043282a1ea3794590b8c3e65189d2280fb610d967aa3b6c966e0d9c",
+      "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "intervals": [
+        {
+          "channel_mean_abs_depth_error_m": 0.0003423454549866204,
+          "cuda_graph": false,
+          "duration_s": 120.0,
+          "end_s": 120.0,
+          "extent_disagreement_m2": 175.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0004604638456333931,
+          "floodplain_over_5cm_m2": 172325.0,
+          "max_depth_error_m": 0.011237782539422314,
+          "mean_abs_depth_error_m": 9.318581930708073e-06,
+          "peak_depth_m": 1.9936582415427908,
+          "pressure_iterations": 1005,
+          "pressure_levels": 3,
+          "pressure_max_residual_ratio": 0.9965050316730366,
+          "pressure_rows": 62620,
+          "pressure_solves": 136,
+          "relative_l1_h_hu_hv": [
+            0.0017537661579106114,
+            0.007222670492752439,
+            0.11073412105803775
+          ],
+          "steps": 23,
+          "subcycle_cells": 62620,
+          "substeps": 148,
+          "timing": {
+            "cgroup_cpu_s": 17.32923800000026,
+            "cgroup_other_cpu_s": 0.38832740000026433,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 15.269999999999982,
+            "core_steal_s": 1.7099999999999795,
+            "process_cpu_s": 16.940910599999995,
+            "thread_cpu_pct": 99.78899703167113,
+            "thread_cpu_s": 16.94090612299999,
+            "thread_runqueue_s": 0.035974265000000005,
+            "thread_slices": 109,
+            "thread_wait_pct": 0.21190341279489025,
+            "wall_s": 16.97672752199651
+          },
+          "water_m3": {
+            "boundary_inflow": 14399.999999999998,
+            "boundary_outflow": 926.472962292075,
+            "exfiltration": 0.0,
+            "infiltration": 6638.286666658225,
+            "rain": 32986.1111112167,
+            "residual": 1.1350493878126144e-07,
+            "storage": 531347.3812028713
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 0.0004197800301530354,
+          "cuda_graph": false,
+          "duration_s": 180.0,
+          "end_s": 300.0,
+          "extent_disagreement_m2": 375.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0005864054439095243,
+          "floodplain_over_5cm_m2": 218350.0,
+          "max_depth_error_m": 0.013570860026373088,
+          "mean_abs_depth_error_m": 2.0189052263908183e-05,
+          "peak_depth_m": 2.0051131509266646,
+          "pressure_iterations": 1633,
+          "pressure_levels": 3,
+          "pressure_max_residual_ratio": 0.9993448288693209,
+          "pressure_rows": 62620,
+          "pressure_solves": 214,
+          "relative_l1_h_hu_hv": [
+            0.0034157202439905367,
+            0.008100222228743674,
+            0.12667550523555685
+          ],
+          "steps": 36,
+          "subcycle_cells": 62620,
+          "substeps": 215,
+          "timing": {
+            "cgroup_cpu_s": 27.69482699999935,
+            "cgroup_other_cpu_s": 0.23825062799932084,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 23.63000000000011,
+            "core_steal_s": 3.8700000000000045,
+            "process_cpu_s": 27.45657637200003,
+            "thread_cpu_pct": 99.8472182655234,
+            "thread_cpu_s": 27.45657210600001,
+            "thread_runqueue_s": 0.042193060000000004,
+            "thread_slices": 161,
+            "thread_wait_pct": 0.15343720457331597,
+            "wall_s": 27.498584920998837
+          },
+          "water_m3": {
+            "boundary_inflow": 35999.99999999998,
+            "boundary_outflow": 2331.873136980914,
+            "exfiltration": 0.0,
+            "infiltration": 16595.71666676919,
+            "rain": 82465.27777757993,
+            "residual": -3.005843609571457e-07,
+            "storage": 591063.7176948488
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 0.0007485177736318942,
+          "cuda_graph": false,
+          "duration_s": 600.0,
+          "end_s": 900.0,
+          "extent_disagreement_m2": 1950.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0007787234210336608,
+          "floodplain_over_5cm_m2": 383600.0,
+          "max_depth_error_m": 0.012880591724687918,
+          "mean_abs_depth_error_m": 5.837999966233083e-05,
+          "peak_depth_m": 2.0336257280132886,
+          "pressure_iterations": 5107,
+          "pressure_levels": 3,
+          "pressure_max_residual_ratio": 0.9971353769141261,
+          "pressure_rows": 62620,
+          "pressure_solves": 684,
+          "relative_l1_h_hu_hv": [
+            0.007389960167714155,
+            0.00816326259945443,
+            0.08765987113510176
+          ],
+          "steps": 132,
+          "subcycle_cells": 62620,
+          "substeps": 751,
+          "timing": {
+            "cgroup_cpu_s": 87.94840399999885,
+            "cgroup_other_cpu_s": 0.7760426219988403,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 78.65000000000009,
+            "core_steal_s": 8.599999999999966,
+            "process_cpu_s": 87.172361378,
+            "thread_cpu_pct": 99.92683242077202,
+            "thread_cpu_s": 87.17235670100001,
+            "thread_runqueue_s": 0.06445805100000002,
+            "thread_slices": 321,
+            "thread_wait_pct": 0.07388912155420352,
+            "wall_s": 87.23618530599924
+          },
+          "water_m3": {
+            "boundary_inflow": 107999.99999999999,
+            "boundary_outflow": 7145.355798112626,
+            "exfiltration": 0.0,
+            "infiltration": 49787.14999983232,
+            "rain": 247395.8333339521,
+            "residual": 7.862690836191177e-07,
+            "storage": 789989.3572559394
+          }
+        }
+      ],
+      "method": "wide-packed",
+      "python": "3.14.10",
+      "rain_mm_h": 9.895833333333332,
+      "wall_s": 131.7114977489946,
+      "warp": "1.17.0"
+    },
+    {
+      "affinity": [
+        2
+      ],
+      "device": "cpu",
+      "inflow_m3_s": 120.0,
+      "initial_q_sha256": "9e428debc043282a1ea3794590b8c3e65189d2280fb610d967aa3b6c966e0d9c",
+      "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "intervals": [
+        {
+          "channel_mean_abs_depth_error_m": 0.00035518448826788666,
+          "cuda_graph": false,
+          "duration_s": 120.0,
+          "end_s": 120.0,
+          "extent_disagreement_m2": 175.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0004702610324354215,
+          "floodplain_over_5cm_m2": 172325.0,
+          "max_depth_error_m": 0.015404171291580004,
+          "mean_abs_depth_error_m": 2.7830624271923636e-06,
+          "peak_depth_m": 1.9949829330188644,
+          "pressure_iterations": 988,
+          "pressure_levels": 3,
+          "pressure_max_residual_ratio": 0.9343532943925522,
+          "pressure_rows": 26516,
+          "pressure_solves": 139,
+          "relative_l1_h_hu_hv": [
+            0.0005237750482268499,
+            0.006110641045341247,
+            0.07279757725317854
+          ],
+          "steps": 139,
+          "timing": {
+            "cgroup_cpu_s": 27.579717000000528,
+            "cgroup_other_cpu_s": 0.6738807080005245,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 24.320000000000164,
+            "core_steal_s": 2.680000000000007,
+            "process_cpu_s": 26.905836292000004,
+            "thread_cpu_pct": 99.76972446408463,
+            "thread_cpu_s": 26.905832777,
+            "thread_runqueue_s": 0.06239959500000003,
+            "thread_slices": 245,
+            "thread_wait_pct": 0.23138441584095168,
+            "wall_s": 26.96793333000096
+          },
+          "water_m3": {
+            "boundary_inflow": 14400.000000000002,
+            "boundary_outflow": 926.3650553518764,
+            "exfiltration": 0.0,
+            "infiltration": 6638.286666658225,
+            "rain": 32986.1111112167,
+            "residual": 1.1362135410308838e-07,
+            "storage": 531347.4891098114
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 0.00047058891776738404,
+          "cuda_graph": false,
+          "duration_s": 180.0,
+          "end_s": 300.0,
+          "extent_disagreement_m2": 375.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0006401990239260715,
+          "floodplain_over_5cm_m2": 218300.0,
+          "max_depth_error_m": 0.016027229442489244,
+          "mean_abs_depth_error_m": 4.478499116537718e-06,
+          "peak_depth_m": 2.0066375736853,
+          "pressure_iterations": 1478,
+          "pressure_levels": 3,
+          "pressure_max_residual_ratio": 0.8762542650958459,
+          "pressure_rows": 26516,
+          "pressure_solves": 211,
+          "relative_l1_h_hu_hv": [
+            0.0007577027338919794,
+            0.006339192657004369,
+            0.07024990749053557
+          ],
+          "steps": 211,
+          "timing": {
+            "cgroup_cpu_s": 41.44642500000009,
+            "cgroup_other_cpu_s": 0.3785310540000637,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 36.690000000000055,
+            "core_steal_s": 4.389999999999986,
+            "process_cpu_s": 41.06789394600003,
+            "thread_cpu_pct": 99.92576264528267,
+            "thread_cpu_s": 41.067889648999994,
+            "thread_runqueue_s": 0.03080229499999998,
+            "thread_slices": 143,
+            "thread_wait_pct": 0.07494767433648551,
+            "wall_s": 41.09840001400153
+          },
+          "water_m3": {
+            "boundary_inflow": 35999.99999999999,
+            "boundary_outflow": 2330.543331296799,
+            "exfiltration": 0.0,
+            "infiltration": 16595.71666676919,
+            "rain": 82465.27777757993,
+            "residual": -3.0139926820993423e-07,
+            "storage": 591065.0475005338
+          }
+        },
+        {
+          "channel_mean_abs_depth_error_m": 0.0007546789870031557,
+          "cuda_graph": false,
+          "duration_s": 600.0,
+          "end_s": 900.0,
+          "extent_disagreement_m2": 1675.0,
+          "flooded_plain_mean_abs_depth_error_m": 0.0007805646833553397,
+          "floodplain_over_5cm_m2": 383075.0,
+          "max_depth_error_m": 0.012047352442091652,
+          "mean_abs_depth_error_m": 9.605590786807252e-06,
+          "peak_depth_m": 2.0337347049095116,
+          "pressure_iterations": 5053,
+          "pressure_levels": 3,
+          "pressure_max_residual_ratio": 0.8232585376361903,
+          "pressure_rows": 26516,
+          "pressure_solves": 722,
+          "relative_l1_h_hu_hv": [
+            0.001215911848448813,
+            0.007234045296891497,
+            0.06286344193957169
+          ],
+          "steps": 722,
+          "timing": {
+            "cgroup_cpu_s": 134.69233799999893,
+            "cgroup_other_cpu_s": 0.5248959959989179,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "core_busy_s": 123.14999999999964,
+            "core_steal_s": 11.090000000000032,
+            "process_cpu_s": 134.167442004,
+            "thread_cpu_pct": 99.94400357786961,
+            "thread_cpu_s": 134.16743791800002,
+            "thread_runqueue_s": 0.07612211999999996,
+            "thread_slices": 359,
+            "thread_wait_pct": 0.056704887204336536,
+            "wall_s": 134.24260897600107
+          },
+          "water_m3": {
+            "boundary_inflow": 108000.00000000007,
+            "boundary_outflow": 7132.236103540277,
+            "exfiltration": 0.0,
+            "infiltration": 49787.14999983232,
+            "rain": 247395.8333339521,
+            "residual": 7.891794666647911e-07,
+            "storage": 790002.4769505089
+          }
+        }
+      ],
+      "method": "single-packed",
+      "python": "3.14.10",
+      "rain_mm_h": 9.895833333333332,
+      "wall_s": 202.30894232000355,
+      "warp": "1.17.0"
+    }
+  ],
+  "cuda_compile_only": {
+    "sm_80": {
+      "forward_kernels": 66,
+      "spill_stores_bytes": 0,
+      "spill_loads_bytes": 0,
+      "pressure_face_registers": 122
+    },
+    "sm_89": {
+      "forward_kernels": 66,
+      "spill_stores_bytes": 0,
+      "spill_loads_bytes": 0,
+      "pressure_face_registers": 122
+    }
+  }
+}

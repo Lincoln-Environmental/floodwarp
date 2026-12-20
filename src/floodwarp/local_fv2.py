@@ -491,9 +491,12 @@ class _LocalMUSCL(LocalFV1Solver):
             self._stage = wp.empty_like(self._base)
             self._counterflow = self.graph.empty(self.graph.m)
 
-    def _enqueue(self, packed=None, commands=None):
+    def _enqueue(self, packed=None, commands=None, subcycle=None):
         g, f, c, geom = self.graph, self.faces, self.cells, self._geometry
         ctrl, gravity, dry = self.ctrl, self.gravity, self.dry_depth
+        pressure = getattr(self, "_pressure", None)
+        if subcycle is not None:
+            ctrl = subcycle.ctrl
         cells, faces, core = packed if packed is not None else (self._all_ids,) * 3
         nc, nf = cells.size or g.n, faces.size or f.axis.size
 
@@ -505,19 +508,29 @@ class _LocalMUSCL(LocalFV1Solver):
 
         launch(_begin, 1, ctrl, self.maximum_dt)
         size, lanes = reduction_size(nc, self.device)
-        launch(_propose, size, c, geom.width, ctrl, gravity, self.cfl, dry, lanes, cells, nc, block_dim=lanes)
+        if pressure is None:
+            launch(_propose, size, c, geom.width, ctrl, gravity, self.cfl, dry, lanes, cells, nc, block_dim=lanes)
+        else:
+            pressure.propose(self, ctrl, cells, nc)
         launch(_start, nc, c, self._base, ctrl, gravity, dry, cells)
         size, lanes = reduction_size(nf, self.device)
         for stage in ((1, 2) if self.method_name == "fv2" else (0,)):
             state = self._stage if stage == 2 else self._base
             launch(_reconstruct, nc, g.conn, f.axis, geom, c.bed, state, ctrl, gravity, dry,
                    self._rule, int(self.method_name == "fv1_hancock"), cells)
-            launch(_riemann, size, c, f, geom, ctrl, gravity, dry, self.cfl, lanes,
-                   faces, nf, block_dim=lanes)
-            launch(_check, 1, ctrl, int(stage != 1))
+            if pressure is None:
+                launch(_riemann, size, c, f, geom, ctrl, gravity, dry, self.cfl, lanes,
+                       faces, nf, block_dim=lanes)
+                launch(_check, 1, ctrl, int(stage != 1))
+            else:
+                pressure.project(self, ctrl, faces, nf)
             launch(_draining, nc, c, f, ctrl, state, cells)
+            if subcycle is not None:
+                subcycle.limit(self)
             launch(_accept, nf, c, f, ctrl, stage,
                    self._counterflow if self._counterflow is not None else f.volume, faces)
+            if subcycle is not None:
+                subcycle.accumulate(self)
             launch(_advance, nc, c, f, self._base, self._stage, ctrl, g.m, stage, gravity, dry, cells, core)
         launch(_finish, 1, ctrl, self.minimum_dt)
 
@@ -528,11 +541,74 @@ class LocalFV2Solver(_LocalMUSCL):
 
 
 class LocalHancockSolver(_LocalMUSCL):
-    """Unsplit MUSCL–Hancock with a primitive half-time predictor."""
+    """Unsplit MUSCL–Hancock with a primitive half-time predictor.
+
+    Experimental implicit_gravity=True packs the selected pressure_mask
+    cells into a shared-face gravity solve. Choose the packed V-cycle or
+    the diagonal PCG preconditioner with pressure_preconditioner. Steep
+    fronts use explicit contact-HLL even inside this mask.
+
+    A boolean subcycle_mask selects the cells taking short steps in
+    run_device_loop. The pressure mask defaults to these cells, or all
+    cells in single-rate mode. A transfer receipt always uses one common
+    step so it describes the actual flux in each direction.
+    """
     method_name = "fv1_hancock"
 
+    def __init__(self, grid, *, implicit_gravity=False, pressure_mask=None, subcycle_mask=None,
+                 pressure_preconditioner=None, **kwargs):
+        if not isinstance(implicit_gravity, bool):
+            raise ValueError("implicit_gravity must be a boolean")  # noqa: TRY004 - same contract as raster Hancock
+        if pressure_mask is not None and not implicit_gravity:
+            raise ValueError("pressure_mask requires implicit_gravity=True")
+        if pressure_preconditioner is not None and (
+                not implicit_gravity or pressure_preconditioner not in ("packed", "diagonal")):
+            raise ValueError("pressure_preconditioner requires implicit_gravity=True and packed or diagonal")
+        super().__init__(grid, **kwargs)
+        self.implicit_gravity = implicit_gravity
+        self._subcycle = None
+        if subcycle_mask is not None:
+            from .local_subcycling import Subcycle
+
+            self._subcycle = Subcycle(self, np.asarray(subcycle_mask))
+            if implicit_gravity and pressure_mask is None:
+                pressure_mask = subcycle_mask
+        if implicit_gravity:
+            from .local_pressure import LocalPressure
+
+            mask = np.ones(self.grid.n, bool) if pressure_mask is None else np.asarray(pressure_mask)
+            if mask.dtype != bool or mask.shape != (self.grid.n,) or not mask.any():
+                raise ValueError("pressure_mask must be a nonempty boolean selection of grid cells")
+            if subcycle_mask is not None and np.any(mask & ~np.asarray(subcycle_mask)):
+                raise ValueError("pressure_mask must be inside subcycle_mask")
+            self._pressure = LocalPressure(self, mask, pressure_preconditioner or "packed")
+
+    def _run(self, *args, **kwargs):
+        if self.implicit_gravity:
+            self._pressure.stats.zero_()
+            self._pressure.solves.zero_()
+            if self.device.is_cuda and self._graph is None:
+                self._pressure.preload()
+                wp.load_module(module=type(self._pressure).__module__, device=self.device)
+        result = super()._run(*args, **kwargs)
+        if self.implicit_gravity:
+            result.update(self._pressure.report())
+        return result
+
     def run_device_loop(self, *, duration, max_steps=1000000, sparse=False):
-        """Optionally compact dry regions during a water-only interval."""
+        """Advance a water interval. max_steps counts synchronised steps.
+
+        The returned substeps count tracks accepted short steps within
+        these intervals. Dry work-list compaction is available with
+        single-rate explicit integration.
+        """
+        if sparse and (self.implicit_gravity or self._subcycle is not None):
+            raise ValueError("sparse=True requires single-rate explicit Hancock")
+        if self._subcycle is not None:
+            sub = self._subcycle
+            sub.steps.zero_()
+            stats = self._run(duration, max_steps, scheduler=lambda: sub.schedule(self))
+            return stats | {"substeps": int(sub.steps.numpy()[0]), "subcycle_cells": sub.cells.size}
         if not sparse:
             return super().run_device_loop(duration=duration, max_steps=max_steps)
         from .local_active import ActiveLeaves

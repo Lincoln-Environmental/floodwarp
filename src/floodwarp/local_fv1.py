@@ -343,6 +343,8 @@ def _exchange(c: Cells, down: wp.array(dtype=wp.float64), gross: wp.array(dtype=
 
 @wp.kernel
 def _finish(ctrl: wp.array(dtype=wp.float64), minimum: wp.float64):
+    if ctrl[4] != wp.float64(0.):
+        return
     if ctrl[0] < ctrl[1]:
         if ctrl[2] <= wp.float64(0.):
             if ctrl[7] == wp.float64(0.) and ctrl[8] == wp.float64(0.):
@@ -590,6 +592,8 @@ class LocalFV1Solver:
                     raise ArithmeticError("Local stage CFL retry limit exceeded")
                 if invalid == 2.:
                     raise ArithmeticError("Local CFL step below minimum_dt")
+                if invalid == 3.:
+                    raise ArithmeticError("Local pressure solve failed its true residual check")
                 if invalid or not math.isfinite(elapsed) or not dt >= 0:
                     raise ArithmeticError(f"Invalid local {self.method_name.upper()} state")
                 if elapsed >= duration or (one and (fixed or steps > 0)):

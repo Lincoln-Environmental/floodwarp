@@ -35,6 +35,14 @@ FLOOD = np.array([432, 444, 450, 474], dtype=float) * HOUR
 # Centre in elapsed hours, duration in hours, total depth in mm.
 STORMS = ((102, 3, 6), (276, 4, 9), (447, 24, 120), (630, 4, 12), (852, 3, 8))
 INFILTRATION_MM_H = 2.0
+INTEGRATIONS = (
+    "explicit",
+    "subcycled",
+    "packed",
+    "diagonal",
+    "single-packed",
+    "wide-packed",
+)
 
 
 def forcing():
@@ -87,13 +95,35 @@ class Floodplain:
     infiltration: np.ndarray
     inlet_weights: np.ndarray
 
-    def solver(self, device):
+    def solver(self, device, *, integration="explicit"):
+        if integration not in INTEGRATIONS:
+            raise ValueError("Unknown floodplain integration")
+        options = {}
+        refined = self.grid.widths[:, 0] <= 10.0
+        if integration not in ("explicit", "single-packed"):
+            # Substep the 5 m and 10 m leaves. The 20 m plain can take up
+            # to eight seconds between synchronisations, subject to CFL.
+            options.update(subcycle_mask=refined, maximum_dt=8.0)
+        if integration not in ("explicit", "subcycled"):
+            # Banks end at 21.4 m. Give the bankfull channel two extra
+            # 5 m rows plus half a cell. The wide control includes the
+            # complete 5 m to 10 m transition in the pressure graph.
+            x, y = self.grid.centres.T
+            channel = np.abs(y - centreline(x)[0]) < 33.0
+            options.update(
+                implicit_gravity=True,
+                pressure_mask=refined if integration == "wide-packed" else channel,
+                pressure_preconditioner="diagonal"
+                if integration == "diagonal"
+                else "packed",
+            )
         model = create_local_solver(
             self.grid,
             solver_method="hancock",
             bed_elevation=self.bed,
             manning_n=self.roughness,
             device=device,
+            **options,
         )
         model.set_boundary_normal_depth(side="east", friction_slope=GRADE)
         model.set_water_depth(self.depth)
@@ -305,7 +335,9 @@ def save_progress(directory, model, identity, history, sampled_max):
 def restore_progress(directory, model, identity):
     with np.load(directory / "checkpoint.npz", allow_pickle=False) as f:
         if str(f["identity"]) != identity:
-            raise ValueError("Grid, outlet or forcing changed since the checkpoint")
+            raise ValueError(
+                "Grid, outlet, forcing or integration changed since the checkpoint"
+            )
         q, totals, history, peak = (
             f["q"],
             f["totals"],
@@ -331,8 +363,18 @@ def restore_progress(directory, model, identity):
     return history.tolist(), peak
 
 
-def simulate(directory, *, until_s=END, device="cpu", resume=False, dense=False):
+def simulate(
+    directory,
+    *,
+    until_s=END,
+    device="cpu",
+    resume=False,
+    dense=False,
+    integration="explicit",
+):
     """Advance to an absolute time. Rate changes land on exact solver boundaries."""
+    from benchmarks._cpu_timing import measure
+
     directory = Path(directory)
     if not 0 < until_s <= END:
         raise ValueError(f"Choose an end time in (0, {END}] seconds")
@@ -342,7 +384,9 @@ def simulate(directory, *, until_s=END, device="cpu", resume=False, dense=False)
         raise FileExistsError("Existing run. Use resume or a fresh case directory.")
     case, table = read_case(directory)
     key = input_id(directory)
-    model = case.solver(device)
+    if integration != "explicit":
+        key += "/" + integration
+    model = case.solver(device, integration=integration)
     history, peak = (
         restore_progress(directory, model, key) if resume else ([], case.depth.copy())
     )
@@ -351,6 +395,7 @@ def simulate(directory, *, until_s=END, device="cpu", resume=False, dense=False)
     start = perf_counter()
     origin = model.time
     last_q = last_rain = None
+    timings = []
     injected = table[:, 2:] * np.array([1.0, case.grid.areas.sum() / 3.6e6])
     prefix = np.vstack((np.zeros(2), np.cumsum(injected * PERIOD, axis=0)))
     while model.time < until_s:
@@ -367,9 +412,13 @@ def simulate(directory, *, until_s=END, device="cpu", resume=False, dense=False)
         stop = min(until_s, right)
         # Rain on every cell requires a dense solve. Reconsider compaction
         # at each subsequent forcing interval as the floodplain drains.
-        stats = model.run_device_loop(
-            duration=stop - model.time, sparse=not dense and rain == 0
+        stats, timing = measure(
+            lambda stop=stop, rain=rain: model.run_device_loop(
+                duration=stop - model.time,
+                sparse=integration == "explicit" and not dense and rain == 0,
+            )
         )
+        timings.append({**stats, "end_s": model.time, **timing})
         if model.time != stop:
             raise ArithmeticError("Missed the end of a forcing interval")
         budget = model.cumulative_accounting()
@@ -408,10 +457,13 @@ def simulate(directory, *, until_s=END, device="cpu", resume=False, dense=False)
                         **budget,
                         "wall_s": perf_counter() - start,
                         "advanced_s": model.time - origin,
+                        "integration": integration,
+                        "intervals": timings,
                     }
                 ),
                 flush=True,
             )
+            timings.clear()
     return history[-1]
 
 
@@ -420,6 +472,7 @@ def main():
     parser.add_argument("action", choices=("prepare", "run", "resume"))
     parser.add_argument("--output", type=Path, default=Path("outputs/six_week_flood"))
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--integration", choices=INTEGRATIONS, default="explicit")
     parser.add_argument(
         "--dense",
         action="store_true",
@@ -449,6 +502,7 @@ def main():
             device=args.device,
             resume=args.action == "resume",
             dense=args.dense,
+            integration=args.integration,
         )
 
 

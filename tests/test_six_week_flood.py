@@ -90,3 +90,41 @@ def test_replay_across_rate_changes(tmp_path, monkeypatch):
         assert last["rain_m3"] == pytest.approx(15 * 2400 / 3.6e6)
         assert last["boundary_inflow_m3"] == pytest.approx(191.0)
         assert abs(last["residual_m3"]) < 1e-9
+
+
+def test_crest_timing_and_restart_modes(tmp_path, monkeypatch):
+    import json
+
+    from benchmarks import floodplain_crest as crest
+
+    b = GridBuilder(extent=(0.0, 4860.0, 120.0, 5140.0), base_size=20.0)
+    b.refine_lines([[(0.0, 5000.0), (120.0, 5000.0)]], cell_size=5.0, buffer=45.0)
+    grid = b.build(method="quadtree")
+    case = river.setup(grid)
+    flux = np.array([0.0, 900.0, 120.0, 9.895833])
+    start = np.column_stack((case.depth, case.hu, case.hv))
+    monkeypatch.setattr(crest, "SEGMENTS", (2, 1))
+    for method in crest.METHODS:
+        crest.benchmark(case, flux, start, method, "cpu", tmp_path, "fixture")
+        report = json.loads((tmp_path / f"{method}.json").read_text())
+        assert report["wall_s"] > 0.0
+        assert len(report["intervals"]) == 2
+        for interval in report["intervals"]:
+            assert interval["timing"]["thread_cpu_s"] > 0.0
+            assert interval["water_m3"]["boundary_inflow"] == pytest.approx(
+                120.0 * interval["end_s"]
+            )
+            assert abs(interval["water_m3"]["residual"]) < 1.0e-9
+
+    monkeypatch.setattr(river, "mesh", lambda: grid)
+    monkeypatch.setattr(river, "PERIOD", 3)
+    monkeypatch.setattr(river, "END", 6)
+    np.savez(tmp_path / "grid.npz", **case.fields())
+    (tmp_path / "forcing.csv").write_text(
+        "start_s,end_s,inflow_m3_s,rain_mm_h\n0,3,120,9.895833\n3,6,80,5\n"
+    )
+    river.simulate(tmp_path, until_s=3, integration="packed")
+    with pytest.raises(ValueError, match="changed"):
+        river.simulate(tmp_path, until_s=6, resume=True, integration="diagonal")
+    end = river.simulate(tmp_path, until_s=6, resume=True, integration="packed")
+    assert end[0] == 6

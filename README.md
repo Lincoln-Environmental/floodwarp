@@ -49,7 +49,7 @@ preserved. See [release status](docs/RELEASE_STATUS.md) and
 | Method | Interface | Status and scope |
 |---|---|---|
 | Adaptive MUSCL–Hancock | Local UI and Python factories (also `solver_method="hancock"`) | Development default, FP64 contact-HLL with midpoint prediction |
-| Semi-implicit gravity | Python factories with `implicit_gravity=True` | Experimental full shallow-water update for dense uniform square cells on dev |
+| Semi-implicit gravity | Python factories with `implicit_gravity=True` | Experimental full shallow-water update for dense uniform square rasters and [local grids](docs/grid_refinement.md#local-pressure-and-time-steps) on dev |
 | FV1 | Local UI, Python factories, native class | Fast first-order option, exact sparse scheduling, supports culverts through Python |
 | FV2 and MUSCL–Euler | Local UI and Python factories | SSP-RK2 and spatial-reconstruction controls |
 | LI | Explicit `solver_method="li"`, native class | Reduced-complexity local-inertial alternative; ordinary LI physical profile retained |
@@ -92,12 +92,18 @@ The opt-in research solver `solver_method='fv2'` uses MUSCL reconstruction and S
 
 On dev, `create_overland_solver` and `create_model` accept `implicit_gravity=True`
 for slow flow in deep water. This keeps both momentum components and their
-advection. With implicit gravity, small wet fronts now take shorter explicit
+advection. On uniform square rasters, small wet fronts can take shorter explicit
 Hancock steps while the surrounding water uses one pressure solve. The
 solver checks the band on every trial and can switch the whole raster
 back to explicit Hancock. Set `local_switching=False` for the earlier
 whole-grid switch. Omitting both options keeps default explicit Hancock.
 See the [Warp CPU timings and accuracy checks](validation/warp_efficiency_review/IMPLICIT_DEFAULT.md).
+
+On a quadtree or block grid, use `create_local_solver(grid, implicit_gravity=True)`.
+Local Hancock can pack the pressure solve into a channel corridor and
+substep refined cells while the wider plain takes longer explicit steps.
+The [100 km² crest benchmark](validation/warp_efficiency_review/LEAF_PRESSURE.md)
+compares these options against the optimised explicit solver.
 
 For localized rain and narrow channels
 try explicit Hancock with `execution_mode="tiles"` separately. See the
