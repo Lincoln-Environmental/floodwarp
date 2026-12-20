@@ -31,6 +31,10 @@ among the accelerated methods. Explicit Hancock remains the general
 default. For a local solver created with `implicit_gravity=True`, the
 default pressure preconditioner is `packed`.
 
+The [GPU projection](LEAF_GPU.md) combines these step and iteration
+counts with earlier CUDA timings. It also covers the dry periods in
+which the default explicit solver can skip most of the mesh.
+
 | Integration option | Wall s | vs explicit | Common steps | Short steps | PCG iterations |
 |---|---:|---:|---:|---:|---:|
 | `explicit` | 517.61 | 1.00× | 3,203 | — | — |

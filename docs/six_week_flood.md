@@ -62,6 +62,26 @@ restart after one hour of baseflow and 15 minutes of peak forcing. It
 skips the preceding days of weather. Timings in both drivers include
 per-interval CPU and scheduling counters where the OS exposes them.
 
+### Estimate GPU time
+
+Run `python -m benchmarks.floodplain_gpu_estimate` to project the six
+weeks using [earlier RTX 4070 Ti SUPER timings](../validation/warp_efficiency_review/LEAF_GPU.md).
+The forecast includes separate baseflow, minor rain and crest workloads.
+The refined solver has yet to be timed on that GPU.
+
+On a CUDA host with conditional graph support, replace the historical
+estimates with three short full-grid trials per method. Use a fresh
+directory for each device.
+
+```sh
+python -m benchmarks.floodplain_crest --device cuda:0 --all-phases --output outputs/gpu_samples
+python -m benchmarks.floodplain_gpu_estimate --measured outputs/gpu_samples
+```
+
+This measures solver time on the selected device. The six-week totals
+still assume drainage durations and use the archived host costs for
+checkpoint compression and accounting.
+
 ## River and rainfall
 
 Times below are elapsed since the start of the model. Discharge rises

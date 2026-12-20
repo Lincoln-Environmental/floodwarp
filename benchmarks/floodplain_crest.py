@@ -73,13 +73,15 @@ def differences(case, q, ref):
     }
 
 
-def benchmark(case, record, q, method, device, directory, identity):
+def benchmark(case, record, q, method, device, directory, identity, *, segments=None):
     s = case.solver(device, integration=method)
     _set_state(s, q)
     _forcing(s, case, record)
+    sparse = method == "explicit" and record[3] == 0
     # Compile the actual kernels, allocate scratch and record any CUDA
     # graphs, then restore the interval transaction including accounting.
-    s.run_device_loop(duration=3.0)
+    warmup = 3.0 if segments is None else 8.0
+    s.run_device_loop(duration=warmup, sparse=sparse)
     s._restore_previous_state(0.0, 0)
     if not np.array_equal(s.get_conservative_state(), q):
         raise ArithmeticError("Warm-up changed the starting state")
@@ -87,6 +89,8 @@ def benchmark(case, record, q, method, device, directory, identity):
     report = {
         "method": method,
         "device": device,
+        "device_name": wp.get_device(s.device).name,
+        "warmup_s": warmup,
         "affinity": affinity(),
         "warp": wp.__version__,
         "python": platform.python_version(),
@@ -96,10 +100,12 @@ def benchmark(case, record, q, method, device, directory, identity):
         "rain_mm_h": float(record[3]),
         "intervals": [],
     }
-    for seconds in SEGMENTS:
+    if segments is None:
+        segments = SEGMENTS
+    for seconds in segments:
 
         def advance(seconds=seconds):
-            stats = s.run_device_loop(duration=seconds)
+            stats = s.run_device_loop(duration=seconds, sparse=sparse)
             wp.synchronize_device(s.device)
             return stats
 
@@ -142,6 +148,11 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("outputs/floodplain_crest"))
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS[:4])
+    parser.add_argument(
+        "--all-phases",
+        action="store_true",
+        help="Also time independent 15-minute baseflow and minor rain samples",
+    )
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     case, table = flood.read_case(CASE)
@@ -149,6 +160,25 @@ def main():
     if not np.array_equal(table[peak, 2:], table[peak + 1, 2:]):
         raise ValueError("Expected two matching peak intervals")
     identity = flood.input_id(CASE)
+    if args.all_phases:
+        # The first minor storm peaks at hour 102. Use the preceding
+        # 15-minute mean, starting from the supplied baseflow fields.
+        minor = np.flatnonzero(table[:, 1] == 102 * flood.HOUR).item()
+        start = np.column_stack((case.depth, case.hu, case.hv))
+        for phase, record in (("base", table[0]), ("minor", table[minor])):
+            folder = args.output / phase
+            folder.mkdir(exist_ok=True)
+            for method in args.methods:
+                benchmark(
+                    case,
+                    record,
+                    start,
+                    method,
+                    args.device,
+                    folder,
+                    identity,
+                    segments=(flood.PERIOD,),
+                )
     q = initial_state(
         case, table, peak, args.device, args.output / "start.npz", identity
     )

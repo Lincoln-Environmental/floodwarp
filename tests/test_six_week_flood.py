@@ -116,6 +116,18 @@ def test_crest_timing_and_restart_modes(tmp_path, monkeypatch):
             )
             assert abs(interval["water_m3"]["residual"]) < 1.0e-9
 
+    # The optional dry sample must use the production compact path and
+    # overwrite neither the crest restart nor its reference comparisons.
+    base = tmp_path / "base"
+    base.mkdir()
+    crest.benchmark(
+        case, [0, 3, 8, 0], start, "explicit", "cpu", base, "fixture", segments=(3,)
+    )
+    sample = json.loads((base / "explicit.json").read_text())
+    assert sample["intervals"][0]["packs"] >= 1
+    assert sample["wall_s"] == sample["intervals"][0]["timing"]["wall_s"]
+    assert json.loads((tmp_path / "explicit.json").read_text())["rain_mm_h"] > 0
+
     monkeypatch.setattr(river, "mesh", lambda: grid)
     monkeypatch.setattr(river, "PERIOD", 3)
     monkeypatch.setattr(river, "END", 6)
@@ -128,3 +140,57 @@ def test_crest_timing_and_restart_modes(tmp_path, monkeypatch):
         river.simulate(tmp_path, until_s=6, resume=True, integration="diagonal")
     end = river.simulate(tmp_path, until_s=6, resume=True, integration="packed")
     assert end[0] == 6
+
+
+def test_gpu_cost_model():
+    import csv
+
+    from benchmarks import floodplain_gpu_estimate as estimate
+
+    with (estimate.CASE / "forcing.csv").open(newline="") as fp:
+        table = list(csv.DictReader(fp))
+    forcing, _ = estimate.schedule(table, 0, 0)
+    assert forcing == {"base": 3808, "minor": 56, "crest": 168}
+    bins, saves = estimate.schedule(table, 6, 24)
+    assert bins == {"base": 3616, "minor": 152, "crest": 264}
+    assert saves == {"dry": 100, "post": 804, "crest": 104}
+    assert estimate.schedule(table, 1000, 1000)[0].total() == len(table)
+    rates = estimate.historical_rates()
+    assert estimate.interpolate(rates[0], 250000) == pytest.approx(1020.098, abs=0.001)
+    runs = estimate.read_json(estimate.REVIEW / "leaf_crest.json")["runs"]
+    work = {r["method"]: r["intervals"] for r in runs}
+    assert sum(map(estimate.extra_kernels, work["packed"])) == 163202
+    assert sum(map(estimate.extra_kernels, work["diagonal"])) == 134509
+    for method in estimate.METHODS:
+        intervals = work[method]
+        low = estimate.model(intervals, False, rates, 304552, 1, 2)
+        high = estimate.model(intervals, False, rates, 304552, 2, 12)
+        assert 0 < low < high
+
+
+def test_measured_projection_rejects_mixed_trials(tmp_path):
+    import json
+
+    from benchmarks import floodplain_gpu_estimate as estimate
+
+    forcing = [{"inflow_m3_s": 8, "rain_mm_h": rain} for rain in (0, 3, 9)]
+    for folder, record in zip(("base", "minor", "."), forcing, strict=True):
+        directory = tmp_path / folder
+        directory.mkdir(exist_ok=True)
+        for method in estimate.METHODS:
+            sample = dict(
+                record,
+                inputs="fixture",
+                device="cpu",
+                initial_q_sha256=folder,
+                method=method,
+                wall_s=1.5,
+                intervals=[{"duration_s": 900}],
+            )
+            path = directory / f"{method}.json"
+            path.write_text(json.dumps(sample))
+    times, device = estimate.measured(tmp_path, "fixture", forcing)
+    assert device == "cpu" and times["packed"]["minor"] == 1.5
+    path.write_text(json.dumps(dict(sample, initial_q_sha256="different")))
+    with pytest.raises(ValueError, match="initial states"):
+        estimate.measured(tmp_path, "fixture", forcing)
