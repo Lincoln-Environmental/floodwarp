@@ -42,6 +42,7 @@ INTEGRATIONS = (
     "diagonal",
     "single-packed",
     "wide-packed",
+    "auto",
 )
 
 
@@ -112,6 +113,7 @@ class Floodplain:
             channel = np.abs(y - centreline(x)[0]) < 33.0
             options.update(
                 implicit_gravity=True,
+                auto_switch=integration == "auto",
                 pressure_mask=refined if integration == "wide-packed" else channel,
                 pressure_preconditioner="diagonal"
                 if integration == "diagonal"

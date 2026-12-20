@@ -381,6 +381,54 @@ Two-rate stepping is for water-only intervals. A call to
 receives a single directed transfer per face. Use `sparse=True` only
 with single-rate explicit water steps.
 
+### Automatic switching on local meshes
+
+Pass `auto_switch=True` with `implicit_gravity=True` to allow compact
+explicit Hancock on a mostly dry mesh. To use two-rate packed pressure
+during floods, supply the short-step mask as in the example above.
+The [six-week case](six_week_flood.md) exposes this as `--integration auto`.
+
+```python
+water = create_local_solver(
+    grid, device="cpu", bed_elevation=bed, manning_n=roughness,
+    implicit_gravity=True, pressure_preconditioner="packed",
+    subcycle_mask=fast, auto_switch=True,
+)
+water.set_water_depth(depth)
+stats = water.run_device_loop(duration=900.)
+print(stats["schedules"])
+```
+
+The decision uses a count of cells that would require explicit work,
+including thin films, momentum, rain, stage or discharge boundaries
+and two rings of neighbours. The denominator is the total leaf count.
+The device builds the lists. The scheduling decision reads two counters,
+without downloading fields or converting the mesh.
+
+* Each call starts from its current fields. The solver uses compact
+  explicit when at most one eighth of the leaves are active. Otherwise
+  it uses implicit stepping. Rain on every cell guarantees full coverage, so
+  the solver skips list construction until the next forcing update.
+* Water reaching the outer ring triggers a new decision before another
+  explicit step. During implicit stepping with no rain or local rain,
+  the solver checks again after every 32 accepted common steps. It
+  returns to compact explicit at 10% or less. This gap limits repeated
+  switching during a call. These are performance heuristics, independent
+  of the wet/dry tolerance and pressure convergence checks.
+* When the compact list still covers more than 10% of the mesh, the
+  solver rebuilds it after 128 explicit steps to trim newly dry cells.
+* A switch occurs after all short steps have synchronised. Both schedules
+  share the same device state, ledgers and interval backup. A failed call
+  rolls back the entire interval. An empty list requires only the clock
+  kernels. A new call can reactivate the grid.
+
+`schedules` reports the initial mode and subsequent changes. `elapsed_s`
+and `step` are relative to the start of the call. `list_cells` includes
+the safety rings. `packs` counts list builds, and `active_cells` and
+`active_faces` describe the final schedule. Pressure and substep counters
+cover only the parts of the call using those operations. Omit `sparse=True`
+in automatic mode. The single-step transport receipt API is unchanged.
+
 ### Suspended sediment
 
 Create the sediment state before the flow step to capture Manning shear

@@ -396,6 +396,7 @@ class LocalFV1Solver:
         c.roughness = g.upload(field(manning_n, g.n, "Manning n", nonnegative=True))
         c.totals = wp.zeros(g.n, dtype=wp.vec4d, device=device)
         c.rain, c.infil = wp.zeros_like(c.area), wp.zeros_like(c.area)
+        self._rain_everywhere = False
         self.has_prescribed_infiltration = False
         c.precipitation, c.transfer, c.returned = g.empty(), g.empty(), wp.zeros_like(c.area)
         c.theta, c.start, c.end, c.incoming, c.outgoing = (g.empty() for _ in range(5))
@@ -537,6 +538,7 @@ class LocalFV1Solver:
             else:
                 target.assign(rate)
         self.has_prescribed_infiltration = bool(np.any(rates[1]))
+        self._rain_everywhere = bool(np.all(rates[0]))
 
     def get_conservative_state(self):
         return readback.snapshot(self.cells.q)
@@ -556,6 +558,15 @@ class LocalFV1Solver:
         wp.launch(_update, dim=n, inputs=[c, f, ctrl, self.graph.m, self.gravity, self.dry_depth], device=self.device)
         wp.launch(_finish, dim=1, inputs=[ctrl, self.minimum_dt], device=self.device)
 
+    def _full_schedule(self):
+        if not self.device.is_cuda:
+            return self._enqueue
+        if self._graph is None:
+            with wp.ScopedCapture(device=self.device) as capture:
+                self._enqueue()
+            self._graph = capture.graph
+        return lambda: wp.capture_launch(self._graph)
+
     def _run(self, duration, limit, one=False, fixed=False, scheduler=None):
         if (not math.isfinite(duration) or duration <= 0 or isinstance(limit, bool)
                 or not isinstance(limit, (int, np.integer)) or limit < 1):
@@ -571,20 +582,18 @@ class LocalFV1Solver:
                 wp.load_module(module=__name__, device=self.device)
                 if self.method_name != "fv1":
                     wp.load_module(module=__package__+".local_fv2", device=self.device)
-                if scheduler is None:
-                    with wp.ScopedCapture(device=self.device) as capture:
-                        self._enqueue()
-                    self._graph = capture.graph
             if scheduler is not None:
-                enqueue = scheduler()
-            elif self._graph is not None:
-                def enqueue():
-                    wp.capture_launch(self._graph)
+                enqueue, review = scheduler(0, 0.)
             else:
-                enqueue = self._enqueue
+                enqueue, review = self._full_schedule(), None
             steps = 0
             while steps < limit:
                 batch = min(32 if self.device.is_cuda else 1, limit-int(steps))
+                # A graph launch can commit at most one synchronised step.
+                # Stop at the same review point on CPU and CUDA, even
+                # when a rejected CFL trial uses up a launch.
+                if review is not None:
+                    batch = min(batch, review-int(steps))
                 for _ in range(batch):
                     enqueue()
                 elapsed, _, dt, steps, invalid, _, _, retries, repack, _, _ = self.ctrl.numpy()
@@ -598,11 +607,12 @@ class LocalFV1Solver:
                     raise ArithmeticError(f"Invalid local {self.method_name.upper()} state")
                 if elapsed >= duration or (one and (fixed or steps > 0)):
                     break
-                if repack:
+                if (repack or steps == review) and steps < limit:
                     # The step into the outer ring has committed. Subsequent
                     # launches in the CUDA batch were held by _begin.
-                    self.ctrl[8:9].zero_()
-                    enqueue = scheduler()
+                    if repack:
+                        self.ctrl[8:9].zero_()
+                    enqueue, review = scheduler(int(steps), float(elapsed))
             if (not one or fixed) and elapsed < duration:
                 raise ArithmeticError("CFL restricted the requested interval or exceeded the step limit")
             if not math.isfinite(self.time+elapsed) or self.time+elapsed <= self.time:

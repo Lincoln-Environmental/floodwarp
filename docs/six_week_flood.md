@@ -39,6 +39,23 @@ See [local stepping](grid_refinement.md#water-only-stepping).
 
 ### Experimental refined-grid solvers
 
+Use `--integration auto` for compact explicit stepping between storms and
+two-rate packed implicit gravity during widespread flooding. It can switch
+back within an interval as the plain drains. The solver preserves depth,
+both momenta and cumulative water accounts across changes. Checkpoints
+record the integration option. Resume with the same option.
+
+```sh
+python -m benchmarks.floodplain_six_weeks run --integration auto --device cpu --output outputs/auto --until-s 900
+python -m benchmarks.floodplain_six_weeks resume --integration auto --device cpu --output outputs/auto
+```
+
+See the [switching rule](grid_refinement.md#automatic-switching-on-local-meshes).
+Run `python -m benchmarks.floodplain_switching --device cpu` for the
+[continuous one-hour comparison](../validation/warp_efficiency_review/LEAF_SWITCHING.md)
+against default explicit. It uses a shortened river pulse and two rain
+bursts on the full mesh. The six-week forcing file is unchanged.
+
 To run the same case with a packed pressure V-cycle, use a new directory
 and keep the same integration option when resuming.
 
@@ -54,7 +71,7 @@ The two options use identical hydraulic equations and differ only in
 the PCG preconditioner. Use `subcycled` for the same time partition with
 explicit gravity. Use `single-packed` to disable the time partition or
 `wide-packed` to include all 5 m and 10 m cells in the pressure graph.
-Only `explicit` uses dry-region compaction between storms.
+The `explicit` and `auto` options both use dry-region compaction.
 
 For the shorter [crest comparison](../validation/warp_efficiency_review/LEAF_PRESSURE.md),
 run `python -m benchmarks.floodplain_crest`. This uses a shared flooded

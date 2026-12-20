@@ -142,6 +142,55 @@ def test_crest_timing_and_restart_modes(tmp_path, monkeypatch):
     assert end[0] == 6
 
 
+def test_auto_restart_during_wet_phase(tmp_path, monkeypatch, capsys):
+    import json
+
+    from benchmarks.floodplain_switching import hydrograph
+
+    table = np.loadtxt(
+        Path(__file__).resolve().parents[1] / "examples/six_week_flood/forcing.csv",
+        delimiter=",",
+        skiprows=1,
+    )
+    phases = hydrograph(table)
+    assert sum(row[1] for row in phases) == 3600
+    assert phases[1][2:] == pytest.approx((120.0, table[:, 3].max()))
+    b = GridBuilder(extent=(0.0, 0.0, 120.0, 10000.0), base_size=20.0)
+    b.refine_lines([[(0.0, 5000.0), (120.0, 5000.0)]], cell_size=5.0, buffer=45.0)
+    grid = b.build(method="quadtree")
+    case = river.setup(grid)
+    monkeypatch.setattr(river, "mesh", lambda: grid)
+    monkeypatch.setattr(river, "PERIOD", 3)
+    monkeypatch.setattr(river, "END", 12)
+    for name in ("full", "resumed"):
+        folder = tmp_path / name
+        folder.mkdir()
+        np.savez(folder / "grid.npz", **case.fields())
+        (folder / "forcing.csv").write_text(
+            "start_s,end_s,inflow_m3_s,rain_mm_h\n"
+            "0,3,8,0\n3,6,120,3\n6,9,8,0\n9,12,8,0\n"
+        )
+    full, resumed = tmp_path / "full", tmp_path / "resumed"
+    river.simulate(full, until_s=12, integration="auto")
+    intervals = json.loads(capsys.readouterr().out.splitlines()[-1])["intervals"]
+    assert [i["schedules"][0]["mode"] for i in intervals] == [
+        "compact",
+        "implicit",
+        "implicit",
+        "compact",
+    ]
+    river.simulate(resumed, until_s=6, integration="auto")
+    with pytest.raises(ValueError, match="changed"):
+        river.simulate(resumed, until_s=12, integration="packed", resume=True)
+    river.simulate(resumed, until_s=12, integration="auto", resume=True)
+    with (
+        np.load(full / "checkpoint.npz") as a,
+        np.load(resumed / "checkpoint.npz") as b,
+    ):
+        for key in a.files:
+            np.testing.assert_array_equal(a[key], b[key])
+
+
 def test_gpu_cost_model():
     import csv
 

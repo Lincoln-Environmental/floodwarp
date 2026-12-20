@@ -104,6 +104,9 @@ Local Hancock can pack the pressure solve into a channel corridor and
 substep refined cells while the wider plain takes longer explicit steps.
 The [100 km² crest benchmark](validation/warp_efficiency_review/LEAF_PRESSURE.md)
 compares these options against the optimised explicit solver.
+Set `auto_switch=True` with implicit gravity to use compact explicit
+steps as the plain dries. The [switching benchmark](validation/warp_efficiency_review/LEAF_SWITCHING.md)
+follows two wetting and drying cycles on the same mesh.
 
 For localized rain and narrow channels
 try explicit Hancock with `execution_mode="tiles"` separately. See the

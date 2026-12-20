@@ -197,8 +197,8 @@ def test_replay_nested_pressure_and_substep_graph(mixed_grid):
     with wp.ScopedCapture(device="cpu") as capture:
         replay._subcycle.enqueue(replay)
 
-    def schedule():
-        return lambda: wp.capture_launch(capture.graph)
+    def schedule(steps, elapsed):
+        return (lambda: wp.capture_launch(capture.graph)), None
 
     for duration, rain in [(1.0, 0.0), (1.5, 0.001), (2.0, 0.0002)]:
         for s in (host, replay):

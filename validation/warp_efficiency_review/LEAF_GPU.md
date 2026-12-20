@@ -48,8 +48,9 @@ patterns can affect both step counts and the pressure iteration count.
 The strongest opportunity is to preserve compaction during baseflow.
 Substituting compact explicit cost only for the 3,616 baseflow intervals
 in the packed row gives **31.5 minutes**. This calculation assumes free
-switching and unchanged hydraulics. The current driver keeps one
-integration setting throughout and has no such automatic scheduler.
+switching and unchanged hydraulics. The subsequent [automatic scheduler](LEAF_SWITCHING.md)
+chooses from the actual footprint, which can differ from this weather
+partition. Its GPU runtime still needs a hardware measurement.
 
 ### Measured Warp CPU samples
 

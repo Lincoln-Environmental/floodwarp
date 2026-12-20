@@ -491,10 +491,10 @@ class _LocalMUSCL(LocalFV1Solver):
             self._stage = wp.empty_like(self._base)
             self._counterflow = self.graph.empty(self.graph.m)
 
-    def _enqueue(self, packed=None, commands=None, subcycle=None):
+    def _enqueue(self, packed=None, commands=None, subcycle=None, *, explicit=False, empty=False):
         g, f, c, geom = self.graph, self.faces, self.cells, self._geometry
         ctrl, gravity, dry = self.ctrl, self.gravity, self.dry_depth
-        pressure = getattr(self, "_pressure", None)
+        pressure = None if explicit else getattr(self, "_pressure", None)
         if subcycle is not None:
             ctrl = subcycle.ctrl
         cells, faces, core = packed if packed is not None else (self._all_ids,) * 3
@@ -507,6 +507,11 @@ class _LocalMUSCL(LocalFV1Solver):
                 commands.append(command)
 
         launch(_begin, 1, ctrl, self.maximum_dt)
+        if empty:
+            # No water, momentum, rain, inflow or stage. Keep the CFL
+            # clock and step budget without visiting the empty mesh.
+            launch(_finish, 1, ctrl, self.minimum_dt)
+            return
         size, lanes = reduction_size(nc, self.device)
         if pressure is None:
             launch(_propose, size, c, geom.width, ctrl, gravity, self.cfl, dry, lanes, cells, nc, block_dim=lanes)
@@ -548,6 +553,10 @@ class LocalHancockSolver(_LocalMUSCL):
     the diagonal PCG preconditioner with pressure_preconditioner. Steep
     fronts use explicit contact-HLL even inside this mask.
 
+    auto_switch=True uses compact explicit water steps while a small
+    fraction of the local mesh is active. It rechecks the footprint as
+    fronts grow and the plain drains, sharing state with implicit steps.
+
     A boolean subcycle_mask selects the cells taking short steps in
     run_device_loop. The pressure mask defaults to these cells, or all
     cells in single-rate mode. A transfer receipt always uses one common
@@ -556,16 +565,19 @@ class LocalHancockSolver(_LocalMUSCL):
     method_name = "fv1_hancock"
 
     def __init__(self, grid, *, implicit_gravity=False, pressure_mask=None, subcycle_mask=None,
-                 pressure_preconditioner=None, **kwargs):
+                 pressure_preconditioner=None, auto_switch=False, **kwargs):
         if not isinstance(implicit_gravity, bool):
             raise ValueError("implicit_gravity must be a boolean")  # noqa: TRY004 - same contract as raster Hancock
         if pressure_mask is not None and not implicit_gravity:
             raise ValueError("pressure_mask requires implicit_gravity=True")
+        if not isinstance(auto_switch, bool) or (auto_switch and not implicit_gravity):
+            raise ValueError("auto_switch must be boolean and requires implicit_gravity=True when enabled")
         if pressure_preconditioner is not None and (
                 not implicit_gravity or pressure_preconditioner not in ("packed", "diagonal")):
             raise ValueError("pressure_preconditioner requires implicit_gravity=True and packed or diagonal")
         super().__init__(grid, **kwargs)
         self.implicit_gravity = implicit_gravity
+        self.auto_switch = auto_switch
         self._subcycle = None
         if subcycle_mask is not None:
             from .local_subcycling import Subcycle
@@ -599,43 +611,28 @@ class LocalHancockSolver(_LocalMUSCL):
         """Advance a water interval. max_steps counts synchronised steps.
 
         The returned substeps count tracks accepted short steps within
-        these intervals. Dry work-list compaction is available with
-        single-rate explicit integration.
+        these intervals. With auto_switch enabled the schedules list
+        identifies each change by elapsed time and synchronised step.
         """
         if sparse and (self.implicit_gravity or self._subcycle is not None):
             raise ValueError("sparse=True requires single-rate explicit Hancock")
-        if self._subcycle is not None:
-            sub = self._subcycle
+        sub = self._subcycle
+        if sub is not None:
             sub.steps.zero_()
-            stats = self._run(duration, max_steps, scheduler=lambda: sub.schedule(self))
-            return stats | {"substeps": int(sub.steps.numpy()[0]), "subcycle_cells": sub.cells.size}
-        if not sparse:
+        if sparse or self.auto_switch:
+            from .local_active import ActiveLeaves, ActiveSchedule
+
+            if not hasattr(self, "_active"):
+                self._active = ActiveLeaves(self)
+            schedule = ActiveSchedule(self)
+            stats = self._run(duration, max_steps, scheduler=schedule) | schedule.report()
+        elif sub is not None:
+            stats = self._run(duration, max_steps, scheduler=lambda *_: (sub.schedule(self), None))
+        else:
             return super().run_device_loop(duration=duration, max_steps=max_steps)
-        from .local_active import ActiveLeaves
-
-        if not hasattr(self, "_active"):
-            self._active = ActiveLeaves(self)
-        stats = {"packs": 0, "active_cells": self.grid.n, "active_faces": self.faces.axis.size}
-
-        def schedule():
-            packed = self._active.pack(self)
-            stats["packs"] += 1
-            stats["active_cells"] = self.grid.n if packed is None else packed[0].size
-            stats["active_faces"] = self.faces.axis.size if packed is None else packed[1].size
-            if self.device.is_cuda:
-                with wp.ScopedCapture(device=self.device) as capture:
-                    self._enqueue(packed)
-                return lambda: wp.capture_launch(capture.graph)
-            commands = []
-            self._enqueue(packed, commands)
-
-            def replay():
-                for command in commands:
-                    command.launch()
-
-            return replay
-
-        return self._run(duration, max_steps, scheduler=schedule) | stats
+        if sub is not None:
+            stats.update(substeps=int(sub.steps.numpy()[0]), subcycle_cells=sub.cells.size)
+        return stats
 
 
 class LocalMUSCLEulerSolver(_LocalMUSCL):

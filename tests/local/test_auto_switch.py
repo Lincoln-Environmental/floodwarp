@@ -1,0 +1,192 @@
+"""Shared-state explicit and implicit stepping on a single local mesh."""
+
+import numpy as np
+import pytest
+
+from floodwarp import RectilinearGrid, as_local_grid, create_local_solver
+
+
+@pytest.fixture
+def strip():
+    return as_local_grid(RectilinearGrid.uniform(nx=120, ny=6, dx=1.0))
+
+
+def channel(grid, device, *, two_rate, dt):
+    x, y = grid.centres.T
+    model = create_local_solver(
+        grid,
+        device=device,
+        bed_elevation=np.where(x < 5, 0.0, 1.0),
+        maximum_dt=dt,
+        auto_switch=True,
+        implicit_gravity=True,
+        subcycle_mask=x < 12 if two_rate else None,
+    )
+    model.set_water_depth(np.where(x < 5, 0.5 + 0.02 * np.sin(y), 0.0))
+    return model
+
+
+def modes(stats):
+    return [event["mode"] for event in stats["schedules"]]
+
+
+@pytest.mark.parametrize("two_rate", [True, False])
+def test_return_to_compact_during_one_call(strip, device, two_rate):
+    s = channel(strip, device, two_rate=two_rate, dt=0.05)
+    infil = np.where(strip.centres[:, 0] < 5, 0.0, 0.002)
+    s.set_source_rates(infil=infil)
+    assert modes(s.run_device_loop(duration=0.1)) == ["compact"]
+    s.set_source_rates(rain=0.003, infil=infil)
+    wet = s.run_device_loop(duration=0.5)
+    assert modes(wet) == ["implicit"] and wet["packs"] == 0
+    assert s.get_water_depth().min() > 0
+    s.set_source_rates(infil=infil)
+    # Let the film drain and a compact step commit, then exhaust the
+    # caller's step budget. The whole call must roll back across the switch.
+    state = s.get_conservative_state()
+    totals = s.cells.totals.numpy().copy()
+    time, steps = s.time, s.steps
+    with pytest.raises(ArithmeticError, match="step limit"):
+        s.run_device_loop(duration=2.5, max_steps=33)
+    assert (s.time, s.steps) == (time, steps)
+    np.testing.assert_array_equal(s.get_conservative_state(), state)
+    np.testing.assert_array_equal(s.cells.totals.numpy(), totals)
+    stats = s.run_device_loop(duration=2.5)
+    assert modes(stats) == ["implicit", "compact"]
+    assert stats["schedules"][1]["step"] == 32
+    assert stats["schedules"][1]["elapsed_s"] == pytest.approx(1.6)
+    assert stats["steps"] == 50
+    assert abs(s.cumulative_accounting()["residual"]) < 1e-10
+    assert modes(s.run_device_loop(duration=0.1)) == ["compact"]
+    # Full-grid receipt capture must stay independent of compact replay.
+    assert np.max(abs(s.step_with_receipt(remaining_time=0.02).defect())) < 1e-12
+    s.set_source_rates(rain=0.003, infil=infil)
+    assert modes(s.run_device_loop(duration=0.1)) == ["implicit"]
+
+
+def test_spreading_front_switches_without_rain(strip, device):
+    x = strip.centres[:, 0]
+    s = create_local_solver(
+        strip,
+        device=device,
+        implicit_gravity=True,
+        subcycle_mask=x < 35,
+        auto_switch=True,
+        maximum_dt=0.25,
+        manning_n=0.0,
+    )
+    s.set_water_depth(np.where(x < 4, 0.9, 0.0))
+    s.set_boundary_inflow(side="west", discharge_m3_s=1.0)
+    result = s.run_device_loop(duration=8.0)
+    assert modes(result) == ["compact", "implicit"]
+    assert result["packs"] > 1
+    assert result["schedules"][1]["list_cells"] > strip.n / 8
+    assert result["substeps"] > 0
+    budget = s.cumulative_accounting()
+    assert budget["boundary_inflow"] == pytest.approx(8.0)
+    assert abs(budget["residual"]) < 1e-10
+
+
+def test_dry_and_wet_equal_the_corresponding_fixed_methods(strip, device):
+    s = channel(strip, device, two_rate=True, dt=0.5)
+    x = strip.centres[:, 0]
+    for rain, expected in [(0.0, "compact"), (0.001, "implicit"), (0.0, "compact")]:
+        ref = create_local_solver(
+            strip,
+            device=device,
+            maximum_dt=0.5,
+            bed_elevation=np.where(x < 5, 0.0, 1.0),
+            implicit_gravity=bool(rain),
+            subcycle_mask=x < 12 if rain else None,
+        )
+        state = s.get_conservative_state()
+        ref.set_water_depth(state[:, 0])
+        ref.set_momentum(hu=state[:, 1], hv=state[:, 2])
+        ref.cells.totals.assign(s.cells.totals)
+        for solver in (s, ref):
+            solver.set_source_rates(rain=rain, infil=np.where(x < 5, 0.0, 0.002))
+        stats = s.run_device_loop(duration=1.0)
+        fixed = ref.run_device_loop(duration=1.0, sparse=not rain)
+        assert modes(stats) == [expected]
+        assert stats["steps"] == fixed["steps"]
+        assert stats["pressure_iterations"] == fixed.get("pressure_iterations", 0)
+        assert stats["substeps"] == fixed.get("substeps", 0)
+        np.testing.assert_array_equal(
+            s.get_conservative_state(), ref.get_conservative_state()
+        )
+        np.testing.assert_array_equal(s.cells.totals.numpy(), ref.cells.totals.numpy())
+    assert abs(s.cumulative_accounting()["residual"]) < 1e-10
+
+
+def test_auto_requires_implicit(strip):
+    with pytest.raises(ValueError, match="implicit_gravity"):
+        create_local_solver(strip, auto_switch=True)
+    with pytest.raises(ValueError, match="boolean"):
+        create_local_solver(strip, auto_switch=1, implicit_gravity=True)
+
+
+def test_empty_grid_can_reactivate(strip, device):
+    s = create_local_solver(
+        strip, device=device, implicit_gravity=True, auto_switch=True, maximum_dt=0.5
+    )
+    s.set_source_rates(infil=1e-6)
+    result = s.run_device_loop(duration=3.0)
+    assert result["steps"] == 6 and result["pressure_iterations"] == 0
+    assert result["active_cells"] == result["active_faces"] == 0
+    assert modes(result) == ["compact"]
+    s.set_boundary_inflow(side="west", discharge_m3_s=0.2)
+    result = s.run_device_loop(duration=0.5)
+    assert result["active_cells"] > 0
+    assert s.cumulative_accounting()["boundary_inflow"] == pytest.approx(0.1)
+    s.set_source_rates(rain=np.full(strip.n, 1e-5))
+    assert modes(s.run_device_loop(duration=0.2)) == ["implicit"]
+    assert abs(s.cumulative_accounting()["residual"]) < 1e-12
+
+
+def test_compact_replay_reads_new_ids_after_pressure(strip, monkeypatch):
+    """Exercise the CUDA capture path on Warp CPU with two equal-sized lists."""
+    from floodwarp.local_active import ActiveLeaves
+
+    monkeypatch.setattr(ActiveLeaves, "explicit", ActiveLeaves.captured_explicit)
+    s = create_local_solver(
+        strip, device="cpu", implicit_gravity=True, auto_switch=True, maximum_dt=0.5
+    )
+    x = strip.centres[:, 0]
+    rain = np.zeros_like(x)
+    graph = None
+    for mask, mode in [(x < 3, "compact"), (x > 0, "implicit"), (x > 117, "compact")]:
+        rates = 0.001 * mask
+        s.set_source_rates(rain=rates, infil=0.002)
+        stats = s.run_device_loop(duration=1.0)
+        assert modes(stats) == [mode]
+        if graph is None:
+            graph = s._active.graph
+        assert graph is not None and s._active.graph is graph
+        rain += rates
+        np.testing.assert_allclose(s.cells.totals.numpy()[:, 0], rain, atol=1e-15)
+        np.testing.assert_array_equal(s.get_water_depth(), 0.0)
+    s.maximum_dt = 0.25
+    assert s.run_device_loop(duration=1.0)["steps"] == 4
+    assert s._active.graph is not graph
+
+
+def test_thinning_film_shrinks_the_work_list(strip, device):
+    x = strip.centres[:, 0]
+    s = channel(strip, device, two_rate=True, dt=0.05)
+    ref = create_local_solver(
+        strip, device=device, bed_elevation=np.where(x < 5, 0.0, 1.0), maximum_dt=0.05
+    )
+    for solver in (s, ref):
+        solver.set_water_depth(np.where(x < 5, 0.5, np.where(x < 12, 1e-4, 0.0)))
+        solver.set_source_rates(infil=np.where(x < 5, 0.0, 0.01))
+    stats = s.run_device_loop(duration=7.0)
+    assert modes(stats) == ["compact"]
+    assert stats["packs"] == 2
+    assert stats["schedules"][0]["list_cells"] > stats["active_cells"]
+    assert stats["pressure_iterations"] == 0
+    assert abs(s.cumulative_accounting()["residual"]) < 1e-10
+    assert ref.run_device_loop(duration=7.0, sparse=True)["packs"] == 1
+    np.testing.assert_array_equal(
+        s.get_conservative_state(), ref.get_conservative_state()
+    )
+    np.testing.assert_array_equal(s.cells.totals.numpy(), ref.cells.totals.numpy())

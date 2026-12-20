@@ -23,7 +23,9 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
     The default adaptive Hancock method is explicit. Pass implicit_gravity=True
     for experimental semi-implicit full-SWE steps. On local grids a boolean
     pressure_mask selects solver rows and subcycle_mask selects a region
-    for shorter water steps. See LocalHancockSolver.
+    for shorter water steps. With auto_switch=True a small active region
+    uses compact explicit steps until the wet footprint expands.
+    See LocalHancockSolver.
 
     On uniform square rasters the pressure step requires dense execution.
     The solver keeps the explicit update
