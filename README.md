@@ -6,7 +6,7 @@ for direct array inputs and batch runs, or the local browser interface for
 terrain selection, model review and saved results.
 
 [![CPU and package checks](https://github.com/Lincoln-Environmental/floodwarp/actions/workflows/cpu-smoke.yml/badge.svg?branch=main)](https://github.com/Lincoln-Environmental/floodwarp/actions/workflows/cpu-smoke.yml?query=branch%3Amain)
-[Install](docs/quickstart.md) · [Manual](docs/) · [Examples](docs/examples/) · [Validation](validation/README.md) · [Changelog](CHANGELOG.md)
+[Install](docs/quickstart.md) · [Manual](docs/) · [Examples](docs/examples/) · [Validation](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/README.md) · [Changelog](CHANGELOG.md)
 
 ## Install and check
 
@@ -99,9 +99,9 @@ a supported device such as `device="cuda:0"` with a compatible NVIDIA
 driver. See the [release notes](docs/RELEASE_NOTES_v0.3.0.md) for
 precision and checkpoint compatibility.
 
-Review the [Orton Bradley maps and hydrographs](BENCHMARKS.md),
-[formulations and resolution study](BENCHMARKS.md#model-formulations-resolution-and-limitations)
-and [validation records](validation/README.md) before interpreting results.
+Review the [Orton Bradley maps and hydrographs](https://github.com/Lincoln-Environmental/floodwarp/blob/main/BENCHMARKS.md),
+[formulations and resolution study](https://github.com/Lincoln-Environmental/floodwarp/blob/main/BENCHMARKS.md#model-formulations-resolution-and-limitations)
+and [validation records](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/README.md) before interpreting results.
 A small water-balance residual checks conservation. Site-specific flood
 predictions also need appropriate terrain, boundary conditions, calibration
 and independent validation against observations.

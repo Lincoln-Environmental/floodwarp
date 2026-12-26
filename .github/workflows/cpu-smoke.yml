@@ -43,6 +43,9 @@ jobs:
           "$core" source/docs/examples/restart.py
           "$core" -m pip install "${wheel}[docs]"
           "$core" -m sphinx -n -W --keep-going -b html -d doctrees source/docs manual
+          for example in source/docs/examples/*.py; do
+            cmp "$example" manual/_downloads/*/"$(basename "$example")"
+          done
       - name: Install wheel UI extra outside checkout
         shell: bash
         run: |

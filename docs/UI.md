@@ -83,13 +83,13 @@ not an absolute rainfall-rate raster.
 
 The downloadable example uses exactly `time_h,rainfall_mm_h`. Times start at
 zero, are finite and strictly increasing, and have at least two nodes.
-Intensities are finite, non-negative mm/h. Linear interpolation follows the
-existing FV1 forcing integration. Convert hours ×3600 to seconds and mm/h
-÷3,600,000 to m/s. Supply an explicit final zero-intensity node to define the
-end of the event; a zero node is appended at the requested simulation end
-for recession. To end an event at a nonzero node,
-choose **Last node ends the event**. Rain stops immediately after the node. Simulation duration must cover the full
-rainfall CSV. Discharge in m³/s is not supported as rainfall.
+Supply finite, non-negative intensities in mm/h. The runner converts
+the times to seconds and the rates to m/s, then interpolates linearly
+between nodes. By default, provide a final zero intensity. Rain stays
+at zero during recession. To end an event at a nonzero intensity,
+choose **Last node ends the event**. Rain stops immediately after that
+node. The simulation must cover the full event. River discharge in m³/s
+cannot be used as rainfall.
 
 ## Settings and boundaries
 

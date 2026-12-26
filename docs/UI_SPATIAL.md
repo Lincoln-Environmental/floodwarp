@@ -66,14 +66,13 @@ Expand **Model settings** and select a uniform value or an aligned raster.
 Manning n must be finite and positive on every active cell, in s/m^(1/3).
 Constant infiltration capacity accepts a uniform mm/h value or a spatial
 GeoTIFF, with rate units explicitly chosen as mm/h or m/s. Values must be finite
-and non-negative; zero is valid. Capacities are passed to the existing
-water-availability-limited source treatment, not imposed as water removal.
+and non-negative. Actual infiltration is limited by the available water.
 
 The exponential option accepts three aligned spatial GeoTIFFs: initial capacity
 f0, decay depth fd, and final conductivity k. Rate units are selected explicitly;
 fd is always metres. Require positive fd, non-negative f0/k and f0 ≥ k over
-active cells. It calls the existing FV1 exponential setter; there is no new soil
-law, groundwater coupling or Green-Ampt implementation.
+active cells. Capacity decays from f0 towards k as cumulative infiltration
+increases. The decay scale fd is a depth of infiltrated water.
 
 All maps must exactly match DEM CRS, shape, transform and cell spacing and cover
 all active cells without NoData. They are never silently resampled or normalised.
@@ -116,16 +115,13 @@ This is an explicit face-file interface, not a GIS boundary editor.
 
 Custom CSV defaults still use `time_h,rainfall_mm_h` and an explicit final zero
 node. An additional exact-SI convention is `time_s,rainfall_m_s`.
-**Last node ends the event** exposes FV1's existing finite-support semantics:
-the final node may be nonzero, the event ends there, and recession adds no rain.
-It does not append a ramp from the final intensity to the simulation end.
-Linear integration within the supplied event is unchanged.
+Choose **Last node ends the event** to allow a nonzero final intensity.
+Rain stops at the last node. Between nodes, intensity varies linearly.
 
-The high-level API exposes the same explicit FV1 choice as
-`create_model(..., rainfall_end_behavior='finite_support')`. Its ordinary
-`require_coverage` default is unchanged. The non-default choice is recorded in
-checkpoint identity; checkpoints with a matching numerical revision remain readable and differing
-forcing conventions cannot silently reinterpret an archive.
+For a direct Hancock or FV1 model use
+`create_model(..., rainfall_end_behavior='finite_support')` to apply the
+same convention. The default `require_coverage` requires rainfall nodes
+through the simulation end. A restart checks the chosen convention.
 
 ## OpenStreetMap and result overlays
 

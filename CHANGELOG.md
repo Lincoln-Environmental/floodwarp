@@ -4,7 +4,7 @@
 
 - Added `floodwarp check` for a closed-basin CPU water balance and `floodwarp ui` to launch the local interface.
 - Added a Sphinx manual with a Python reference and runnable storm, restart and raster examples.
-- Moved the historical Orton Bradley results and interpretation to [Benchmarks](BENCHMARKS.md). Hydraulic defaults and numerical operators are unchanged.
+- Moved the historical Orton Bradley results and interpretation to [Benchmarks](https://github.com/Lincoln-Environmental/floodwarp/blob/main/BENCHMARKS.md). Hydraulic defaults and numerical operators are unchanged.
 
 ## v0.3.0
 

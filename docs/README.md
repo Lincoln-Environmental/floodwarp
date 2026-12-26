@@ -21,4 +21,4 @@ installed package. Reinstall after editing the code or use an editable
 installation while developing.
 
 See the [release notes](RELEASE_NOTES_v0.3.0.md), [development guide](DEVELOPMENT.md)
-and [historical benchmarks](../BENCHMARKS.md) for background.
+and [historical benchmarks](https://github.com/Lincoln-Environmental/floodwarp/blob/main/BENCHMARKS.md) for background.

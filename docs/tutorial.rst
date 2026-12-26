@@ -57,7 +57,8 @@ from different times and cannot give a simultaneous water volume.
 Save and resume
 ---------------
 
-Place this code beside ``storm.py`` and run it from a writable directory.
+Save :download:`restart.py <examples/restart.py>` beside ``storm.py``.
+From that directory, run ``python restart.py``.
 It creates or replaces ``storm-600.npz``. The second model must have the
 same forcing, grid, hydraulic settings and boundary faces as the first.
 
