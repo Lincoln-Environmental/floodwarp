@@ -1,7 +1,4 @@
-"""Component-owned hydraulic storage and certified coefficient tables.
-
-Production-owned Phase 8/9 preprocessing; equations and defaults are retained.
-No dependency on the research scripts under tools is permitted here.
+"""Precompute hydraulic storage and coefficient tables for each connected component.
 """
 from __future__ import annotations
 from dataclasses import dataclass, replace
@@ -298,7 +295,7 @@ def _coefficient_chords_reference(*, table, relative_tolerance, critical_levels,
 
 
 def compact_coefficients(*, geometry, relative_tolerance):
-    """Phase 7 interval encoding; its global event/continuity policy is retained."""
+    """Compress coefficient intervals while retaining critical port levels."""
     if geometry.coefficient_values is not None or not 0<relative_tolerance<1:
         raise ValueError('unpacked coefficients and tolerance in (0,1) required')
     started=time.perf_counter();rows=[];offsets=[0];maximum_error=0.
@@ -997,7 +994,6 @@ def build_component_geometry(*, bed_m, factor, resolution_m, manning_n,
         maximum_rows_per_port=maximum_rows_per_port,opening_depth_m=opening_depth_m,
         contact_grouping=contact_grouping,inertia_weighting=inertia_weighting,unbounded_stage=unbounded_stage)
 
-    # The accepted Phase 7 builder is retained exactly for a wholly connected domain.
     if len(state_cell) == len(patches) and np.all(active) and not spatial_roughness and native_active_mask is None and north is None and partition is None:
         result = build_dynamic_geometry(bed_m=bed, factor=factor, resolution_m=resolution_m,
             manning_n=manning_n, maximum_stage_m=maximum_stage_m, open_sides=open_sides,
@@ -1198,7 +1194,7 @@ def _encode_port_coefficients_reference(parameters):
             table,bound=coefficient_chords(table=table,relative_tolerance=relative_tolerance,
                 critical_levels=critical,merge_jumps=True)
             error=max(error,bound)
-        # Round BEFORE sharing endpoints, exactly as the Phase 8 FP32 encoder.
+        # Round upward to FP32 before sharing endpoints between intervals.
         packed=table[:,2:].astype(np.float32)
         low=packed.astype(np.float64)<table[:,2:]
         packed[low]=np.nextafter(packed[low],np.float32(np.inf))

@@ -3,7 +3,7 @@
 Copyright Lincoln Agritech Ltd. Developed by Patrick Durney.
 
 Main v0.1.3 uses the modified exact-sparse uniform FV1 implementation measured
-in the [retained 72-hour Orton Bradley event](../validation/sparse_modified_event_review/REPORT.md).
+in the [retained 72-hour Orton Bradley event](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/sparse_modified_event_review/REPORT.md).
 The four native runtime source files are checked against that record's SHA-256
 identities; changing interface metadata or attribution does not relabel the
 measurement as a new event.
@@ -47,4 +47,4 @@ unchanged. Numerical agreement, observed-event validation and grid convergence
 remain distinct. Original tags, assets and measurements are preserved.
 
 The machine-readable source/record audit and current reporting checks are in
-[the metrics review](../validation/run_metrics_review/REPORT.md).
+[the metrics review](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/run_metrics_review/REPORT.md).

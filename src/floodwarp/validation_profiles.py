@@ -36,8 +36,7 @@ DEFAULT_PROFILE = LocalInertialValidationProfile(
 )
 
 
-# Exact numerical-compatibility profile retained for targeted regression tests.
-# This includes the LISFLOOD-FP ACC global depth-based timestep rule.
+# Match the global depth-based timestep of LISFLOOD-FP ACC.
 LISFLOOD_FP_ACC_PROFILE = LocalInertialValidationProfile(
     name="lisflood_fp_acc",
     dry_depth=1.0e-3,
@@ -52,11 +51,7 @@ LISFLOOD_FP_ACC_PROFILE = LocalInertialValidationProfile(
 )
 
 
-# Parity profile for normal validation. The hydraulic/source discretisation is
-# kept comparable with LISFLOOD-FP ACC, but Overlander is deliberately free to
-# select its own face-based adaptive timestep. This is the profile to use when
-# LISFLOOD-FP is acting as an independent reference solution rather than as a
-# timestep specification.
+# Compare ACC hydraulics and sources with FloodWarp’s own face-based timestep.
 LISFLOOD_FP_ACC_PARITY_PROFILE = LocalInertialValidationProfile(
     name="lisflood_fp_acc_parity",
     dry_depth=1.0e-3,

@@ -1,8 +1,6 @@
-"""Native rainfall hyetograph construction and serialization for Overlander.
+"""Construct and export piecewise-linear rainfall hyetographs.
 
-Dynamic hyetographs are continuous, piecewise-linear rainfall-rate functions.
-Their node times and rates are the canonical forcing shared by Overlander and
-LISFLOOD-FP. Rates are stored in m/s and serialized for LISFLOOD-FP in mm/h.
+Rates are stored in m/s and exported to LISFLOOD-FP in mm/h.
 """
 
 from __future__ import annotations
@@ -136,7 +134,7 @@ def interval_rainfall_rate(
 
 
 def build_uniform_hyetograph(duration_s: float, total_depth_m: float) -> Hyetograph:
-    """Build the existing constant-intensity storm representation."""
+    """Distribute a total depth in metres uniformly over the given duration."""
     _validate_storm_inputs(duration_s=duration_s, total_depth_m=total_depth_m)
     intensity = total_depth_m / duration_s
     return Hyetograph(
@@ -190,7 +188,7 @@ def build_chicago_normalized_hyetograph(
 
 
 def write_hyetograph_csv(hyetograph: Hyetograph, output_path: Path) -> None:
-    """Write canonical rainfall nodes for Overlander and validation tools."""
+    """Write rainfall nodes to CSV for reuse and validation."""
     with output_path.open("w", encoding="utf-8", newline="") as output_file:
         writer = csv.writer(output_file)
         writer.writerow(("time_s", "rate_mm_per_hour"))

@@ -458,7 +458,10 @@ class LocalServer(ThreadingHTTPServer):
 def make_server(*, port, initial_directory, nz_python=None, nz_aerial=None):
     for module in ('rasterio', 'matplotlib', 'pyogrio', 'shapely', 'pyproj'):
         if importlib.util.find_spec(module) is None:
-            raise RuntimeError('Install the optional interface: python -m pip install "floodwarp[ui]"')
+            raise RuntimeError(
+                f"Missing {module}. Install the [ui] extra from your FloodWarp wheel "
+                "or run python -m pip install '.[ui]' in the source checkout."
+            )
     server = LocalServer(server_address=('127.0.0.1', port), RequestHandlerClass=LocalHandler)
     server.app = LocalApplication(initial_directory=initial_directory, nz_python=nz_python, nz_aerial=nz_aerial)
     return server
@@ -480,9 +483,17 @@ def terminate_server(signum, frame):
     raise SystemExit(0)
 
 
-if __name__ == "__main__":
+def main():
+    """Serve the local UI until interrupted, then stop its workers."""
     signal.signal(signal.SIGTERM, terminate_server)
     port = 8765
     initial_directory = Path.cwd()
     nz_aerial = os.environ.get('FLOODWARP_NZ_AERIAL_DIRECTORY')
-    serve(port=port, initial_directory=initial_directory, nz_aerial=nz_aerial)
+    try:
+        serve(port=port, initial_directory=initial_directory, nz_aerial=nz_aerial)
+    except (RuntimeError, OSError) as error:
+        raise SystemExit(f"Cannot start FloodWarp UI: {error}") from error
+
+
+if __name__ == "__main__":
+    main()

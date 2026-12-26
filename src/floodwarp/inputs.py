@@ -7,6 +7,7 @@ import numpy as np
 
 @dataclass(frozen=True)
 class Terrain:
+    """Elevations and active cells in south-first order, with metre spacing and source metadata."""
     elevation: np.ndarray
     active: np.ndarray
     dx: float
@@ -16,6 +17,13 @@ class Terrain:
 
 def terrain_from_array(*, elevation, dx, dy, row_order, vertical_datum,
                        active=None, nodata=None, crs=None, units="m"):
+    """Build a terrain from a 2D elevation array in metres.
+
+    Set row_order to "south_to_north" or "north_to_south". The elevation
+    and optional active mask must share that orientation. Inactive cells
+    can contain nodata. Specify the elevation datum or use "local" for
+    a synthetic model. The returned arrays have row zero at the south.
+    """
     bed = np.asarray(elevation, dtype=np.float64).copy()
     if bed.ndim != 2 or min(bed.shape) < 1:
         raise ValueError("Terrain must be a nonempty 2D array")
@@ -42,6 +50,11 @@ def terrain_from_array(*, elevation, dx, dy, row_order, vertical_datum,
 
 
 def read_terrain(*, path: Path, vertical_datum, elevation_units="m", dx=None, dy=None):
+    """Read a north-up, projected, single-band GeoTIFF in metres.
+
+    Requires the raster extra. Explicit spacing, datum and units must
+    agree with the file. The original grid is retained for export.
+    """
     import rasterio
     with rasterio.open(path) as dataset:
         transform = dataset.transform
@@ -66,6 +79,7 @@ def read_terrain(*, path: Path, vertical_datum, elevation_units="m", dx=None, dy
 
 
 def read_aligned_field(*, path: Path, terrain: Terrain):
+    """Read a finite field on the DEM grid and return it in solver row order."""
     import rasterio
     if "transform" not in terrain.metadata:
         raise ValueError("Raster fields require georeferenced terrain for alignment validation")
@@ -82,6 +96,7 @@ def read_aligned_field(*, path: Path, terrain: Terrain):
 
 
 def write_raster(*, path: Path, terrain: Terrain, values, quantity, nodata=-9999.):
+    """Write a metre-valued field as a north-up GeoTIFF with inactive cells masked."""
     import rasterio
     from affine import Affine
     field = np.asarray(values)
@@ -108,7 +123,12 @@ def field_array(*, values, terrain: Terrain, name, nonnegative=True):
 
 
 def boundary_faces(*, terrain: Terrain):
-    """Closed exterior and mask-hole walls; internal faces remain code 0."""
+    """Return closed boundary codes for x and y faces.
+
+    For a terrain of shape (ny, nx), the two arrays have shapes
+    (ny, nx + 1) and (ny + 1, nx). Code 0 marks internal faces and 1
+    marks walls. On exposed faces use 2 for free outflow or 3 for stage.
+    """
     active = terrain.active
     padded_x = np.pad(active, ((0, 0), (1, 1)))
     padded_y = np.pad(active, ((1, 1), (0, 0)))

@@ -253,7 +253,7 @@ def build_subgrid_geometry(
             "gaps before constructing a subgrid solver"
         )
 
-    # ---- per-cell hypsometry ------------------------------------------------
+    # per-cell hypsometry
     subgrid_cell_count = factor * factor
     cell_z = (
         native.reshape(ny, factor, nx, factor)
@@ -271,7 +271,7 @@ def build_subgrid_geometry(
         segment_index * cell_z - previous_cumulative
     ) / subgrid_cell_count
 
-    # ---- x faces (normal in x, segments along y) ---------------------------
+    # x faces (normal in x, segments along y)
     # Internal x face (j, i) sits between native columns i*f-1 and i*f; each
     # native-width segment takes the maximum of the two adjoining cells.
     left = native[:, np.arange(1, nx) * factor - 1]
@@ -288,7 +288,7 @@ def build_subgrid_geometry(
     east = native[:, -1].reshape(ny, factor)[:, np.newaxis, :]
     face_z_x = np.concatenate([west, internal_x, east], axis=1)
 
-    # ---- y faces (normal in y, segments along x) ---------------------------
+    # y faces (normal in y, segments along x)
     # Internal y face (j, i) sits between native rows j*f-1 (top of coarse
     # row j-1) and j*f (bottom of coarse row j).  A native row is laid out
     # column-major in coarse cells (column = i*f + c), so each row reshapes
@@ -307,7 +307,7 @@ def build_subgrid_geometry(
     north = native[-1, :].reshape(nx, factor)[np.newaxis, :, :]
     face_z_y = np.concatenate([south, internal_y, north], axis=0)
 
-    # ---- native face roughness (optional) ----------------------------------
+    # native face roughness (optional)
     # Built on exactly the same native face layout as the face-elevation
     # segments above. Internal faces combine the two adjoining native
     # segments segment-by-segment with the solver's existing coarse

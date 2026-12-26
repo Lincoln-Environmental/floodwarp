@@ -8,8 +8,7 @@ from floodwarp.config import (
 )
 from floodwarp.subgrid_hypsometry import subgrid_wet_fraction_from_storage
 
-# We can import constants, but they need to be available in Warp compilation.
-# Hardcode the constants here for warp kernels to avoid import issues.
+# Warp resolves these boundary codes at kernel compilation.
 BOUNDARY_INTERNAL = 0
 BOUNDARY_CLOSED = 1
 BOUNDARY_FREE_OUTFLOW = 2
@@ -292,9 +291,7 @@ def store_cfl_timestep_control_kernel(
     step_control[0] = wp.float64(dt_min[0])
 
 
-# ---------------------------------------------------------------------------
 # Conditioned mixed-precision face path
-# ---------------------------------------------------------------------------
 #
 # These kernels deliberately use only WP_FLOAT fields and arithmetic.  The
 # solver precomputes dz = z_right - z_left (or z_down - z_up) in FP64 on the
@@ -1362,7 +1359,7 @@ def apply_limiter_qx_kernel(
 
         # Donor cell limits flow
         if q > WP_FLOAT(0.0):
-            # i-1 is the donor. if i==0, the external boundary is the donor, which we don't limit.
+            # At i == 0 the donor is outside the grid and has no storage limit.
             if i > 0:
                 limiter = outflow_limiter[j, i-1]
                 if btype == BOUNDARY_FREE_OUTFLOW:
@@ -2640,7 +2637,6 @@ def sum_array_kernel(
             0,
             wp.float64(arr[j, i]) * wp.float64(dx) * wp.float64(dy),
         )
-# ---------------------------------------------------------------------------
 # Device-side simulation loop (opt-in; see LocalInertialSolver.run_device_loop)
 #
 # The loop advances whole windows of steps without host synchronisation. All
@@ -3493,9 +3489,7 @@ def device_loop_continuity_checkpoint_kernel(
                 checkpoint_times_out[checkpoint_index] = control[DL_TIME]
 
 
-# ---------------------------------------------------------------------------
 # Spatially adaptive local timestepping (LTS)
-# ---------------------------------------------------------------------------
 #
 # The LTS path groups cells and faces into power-of-two timestep levels.  Face
 # fluxes are integrated into a conservative per-cell volume register.  A cell
@@ -4859,14 +4853,10 @@ def lts_continuity_indexed_kernel(
     water_depth[j, i] = h_new
     pending_flux_volume[j, i] = wp.float64(0.0)
 
-# ---------------------------------------------------------------------------
 # Device-graph LTS subcycling
-# ---------------------------------------------------------------------------
 # Momentum is evaluated only on each face's local power-of-two cadence, but
-# the held discharge transports water on every base tick. This is important:
-# committing q * local_dt at the start of a coarse interval is conservative in
-# total volume but advances future water too early and produces a scale-
-# dependent phase/amplitude error over long routing paths.
+# the held discharge transports water on every base tick. Applying the entire
+# coarse interval volume at once would shift the arrival time downstream.
 
 
 @wp.kernel

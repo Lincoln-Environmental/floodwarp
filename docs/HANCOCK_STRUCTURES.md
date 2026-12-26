@@ -51,7 +51,7 @@ surface evaluation sees the composed state.
 The split link operator is first-order in time. Compare timestep refinements
 for fast exchanges, stiff ratings and shared endpoints. For example, the
 two-basin synthetic storm compares the coupled solver to independent integration
-of the continuous weir rating. [Storm evidence](../validation/hancock_long_storm_review/REPORT.md)
+of the continuous weir rating. [Storm evidence](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/hancock_long_storm_review/REPORT.md)
 
 Call `model.solver.get_structure_diagnostics()` for each link's signed current
 discharge, transferred volumes by direction, peak absolute accepted discharge,

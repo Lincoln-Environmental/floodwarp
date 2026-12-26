@@ -3,9 +3,8 @@
 For spatial coefficients, explicit stage faces and the retained Orton Bradley
 workflow, see [the spatial UI guide](UI_SPATIAL.md).
 
-Install on Python 3.14 with `python -m pip install 'floodwarp[ui]'`, or use
-`python -m pip install '.[ui]'` from this source checkout. Launch with
-`python -m floodwarp.ui` and open **http://127.0.0.1:8765**. The server binds
+Install the `ui` extra on Python 3.14 using the [installation guide](quickstart.md).
+Run `floodwarp ui` or `python -m floodwarp.ui` and open **http://127.0.0.1:8765**. The server binds
 only to loopback. Use the printed IP address; other Host headers are rejected.
 The optional extra adds raster/vector IO and plotting; the browser server uses
 Python's standard library. Core solver imports do not load these dependencies.
@@ -20,7 +19,7 @@ After restarting the server, open a completed run by its output directory. Inter
 ## Small included example
 
 Click **Load small synthetic example**, select an existing output parent,
-then **Validate & preview** and **Run**. The 12×16, 5 m synthetic DEM, mask,
+then **Validate & review** and **Launch reviewed model**. The 12×16, 5 m synthetic DEM, mask,
 dimensionless scaling raster, declared-CRS GeoJSON and rainfall CSV ship in
 both distributions. The example lasts 120 s, including 48 s of zero rainfall
 after its 72 s event. It is an installation control, not real terrain.
@@ -88,8 +87,8 @@ Intensities are finite, non-negative mm/h. Linear interpolation follows the
 existing FV1 forcing integration. Convert hours ×3600 to seconds and mm/h
 ÷3,600,000 to m/s. Supply an explicit final zero-intensity node to define the
 end of the event; a zero node is appended at the requested simulation end
-for recession. Nonzero event endings are rejected, so the final intensity is
-never extended through recession. Simulation duration must cover the full
+for recession. To end an event at a nonzero node,
+choose **Last node ends the event**. Rain stops immediately after the node. Simulation duration must cover the full
 rainfall CSV. Discharge in m³/s is not supported as rainfall.
 
 ## Settings and boundaries
@@ -255,7 +254,7 @@ laws. Preview the selected domain before choosing the boundary preset.
 
 ## Execution, outputs and replay
 
-Run validates configuration before spawning a separate Python worker. Inputs
+Launching a reviewed model starts a separate Python worker. Inputs
 are checksum-checked again in that worker; changing inputs after validation
 fails explicitly. Large arrays are loaded for preparation, then released by
 the server; progress requests read only small status files. The worker loads

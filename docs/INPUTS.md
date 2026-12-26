@@ -53,7 +53,7 @@ when either reconstructed state is at or below `dry_depth` or the proposed
 intermediate state is inadmissible. `run_device_loop(..., track_flux=True)`
 returns per-call face and fallback counts for these two schemes. Tracking
 adds device atomics and should be disabled for timing. See the
-[Riemann investigation](../validation/fv1_riemann_review/REPORT.md).
+[Riemann investigation](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/fv1_riemann_review/REPORT.md).
 
 New factory models selecting `solver_method="fv1"` use
 `bed_reconstruction="limited_linear"` with endpoint HLL fluxes. It uses
@@ -62,7 +62,7 @@ and an implicit Manning solve for the new momentum. Dense and sparse uniform
 FV1 support the correction. Use `bed_reconstruction="constant"` to select the historical FV1 bed formulation. The advanced `FullSWESolver` constructor and
 the alternative star-bound, Roe and HLLC fluxes retain constant-bed FV1 by
 default. See the
-[Manning plane verification](../validation/targeted_solver_review/FV1.md).
+[Manning plane verification](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/targeted_solver_review/FV1.md).
 
 New limited-linear FV1 uses `cfl_depth_bound="trace_envelope"`. It bounds
 source-adjusted, hydrostatically reconstructed traces and accounts for the
@@ -104,7 +104,7 @@ before advancing. Read `probe.summary()` for counts and transported volume by de
 fallback reason. The two oriented arrays in `probe.maps` hold transported volume
 on affected faces. Pass `depth_edges=None` to stop collecting and release the
 extra RK scratch. Configure identical physical inputs, limiter and time series
-before loading an FV2 checkpoint. Directional bed traces respect the ordering of adjacent DEM centres. Earlier experimental FV2 checkpoints using `muscl_eta_bed_velocity_v1` are rejected because they may contain artificial ponding and momentum. Restart those cases from their physical initial conditions. See the [FV2 verification report](../validation/fv2_review/REPORT.md).
+before loading an FV2 checkpoint. Directional bed traces respect the ordering of adjacent DEM centres. Earlier experimental FV2 checkpoints using `muscl_eta_bed_velocity_v1` are rejected because they may contain artificial ponding and momentum. Restart those cases from their physical initial conditions. See the [FV2 verification report](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/fv2_review/REPORT.md).
 
 ### Single-flux MUSCL methods
 
@@ -119,7 +119,7 @@ in checkpoints. Hancock exposes the last trial's local predictor failures
 through `predictor_fallback_cells()`. Hancock supports circular and box culverts, weirs and bridge openings through the Python factories. See [Hancock structures](HANCOCK_STRUCTURES.md). MUSCL–Euler rejects structures. Both methods reject SGS.
 
 Select `flux_scheme="low_froude_hll"` with FV1 or Hancock to test
-Froude-scaled normal momentum dissipation. The ordinary development configuration uses adaptive Hancock with contact-HLL. See the [analytical accuracy and cost study](../validation/fv1_diffusion_review/REPORT.md).
+Froude-scaled normal momentum dissipation. The ordinary development configuration uses adaptive Hancock with contact-HLL. See the [analytical accuracy and cost study](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/fv1_diffusion_review/REPORT.md).
 
 ## Forcing and infiltration
 
@@ -238,14 +238,14 @@ Conservative state, terrain differences, momentum norm, CFL and water
 accounting use FP64. Select `manning_precision="fp64"` for the historical
 arithmetic and its checkpoints. The advanced `HancockSolver` constructor
 continues to default to FP64. See the
-[targeted solver review](../validation/targeted_solver_review/REPORT.md).
+[targeted solver review](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/targeted_solver_review/REPORT.md).
 
 `flux_precision="fp32_wet"` selects mixed contact-HLL arithmetic on Hancock
 interior faces where both reconstructed states exceed the dry depth. It uses
 FP32 for endpoint waves and advective terms, with FP64 hydrostatic pressure,
 face storage and state updates. Boundary, wet/dry and out-of-range faces use
 FP64. The default `flux_precision="fp64"` also interprets checkpoints that
-omit this option. See the [precision comparisons](../validation/next_performance_review/REPORT.md).
+omit this option. See the [precision comparisons](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/next_performance_review/REPORT.md).
 
 With `flux_precision="fp32_wet"`, the explicit
 `predictor_precision="fp32_advection"` option also uses FP32 for
@@ -256,14 +256,14 @@ default predictor remains FP64. Select `manning_precision="fp64"`,
 `flux_precision="fp64"` and `predictor_precision="fp64"` for the
 fully FP64 control. The chosen arithmetic is recorded in diagnostics
 and checkpoint metadata. See the
-[complete-event qualification](../validation/final_qualification/REPORT.md).
+[complete-event qualification](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/final_qualification/REPORT.md).
 
 Hancock also accepts `cfl_policy="directional"` for experimental runs.
 It uses the same CFL coefficient with the sum of the maximum x and y signal
 rates over both the predictor cells and reconstructed faces. Both policies
 check the actual midpoint trial before acceptance. The directional policy
 is recorded in checkpoint identity. Use the default `cfl_policy="legacy"`
-for historical checkpoints. See the [synthetic qualification](../validation/hancock_long_storm_review/REPORT.md).
+for historical checkpoints. See the [synthetic qualification](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/hancock_long_storm_review/REPORT.md).
 
 
 ## Terrain-based solver selection
@@ -305,4 +305,4 @@ To use the archived empirical advisor from Python, pass `model=load_model()` to
 through `--model`. The packaged matched-recession supplement supports
 `relative_peak_discharge` at 10 m within the archived terrain, forcing and hardware
 coverage. Other event-fidelity objectives return insufficient evidence. The original
-absolute-error objectives retain the frozen model's own validation gates. The supplement joins archived parent run IDs to completed recession endpoints and uses the published terrain split and tolerance settings. [Matched storm evidence](../research/floodwarp_methods_paper/fidelity/small_storms/README.md) · [Study evaluation procedure](../research/floodwarp_methods_paper/fidelity/advisor_evaluation.py)
+absolute-error objectives retain the frozen model's own validation gates. The supplement joins archived parent run IDs to completed recession endpoints and uses the published terrain split and tolerance settings. [Matched storm evidence](https://github.com/Lincoln-Environmental/floodwarp/blob/main/research/floodwarp_methods_paper/fidelity/small_storms/README.md) · [Study evaluation procedure](https://github.com/Lincoln-Environmental/floodwarp/blob/main/research/floodwarp_methods_paper/fidelity/advisor_evaluation.py)

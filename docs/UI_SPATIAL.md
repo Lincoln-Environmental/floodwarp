@@ -1,14 +1,9 @@
 # Spatial inputs, Orton Bradley and the map view
 
-FloodWarp v0.3.0 includes the spatial inputs and historical Orton Bradley preset introduced in the v0.1 series. From the release checkout, run
-
-```bash
-python -m pip install -e '.[ui]'
-python -m floodwarp.ui
-```
-
-Select the project's `.venv/bin/python` interpreter in PyCharm. Open
-http://127.0.0.1:8765. Use the same interpreter for installation and launch.
+Follow the [installation guide](quickstart.md) to install the UI.
+Run `floodwarp ui` and open http://127.0.0.1:8765 in a local browser.
+Start with the [small synthetic example](UI.md#small-included-example)
+to check the installation before loading a large model.
 
 ## Orton Bradley replay preset
 
@@ -91,7 +86,7 @@ values; display rounding does not alter the numerical fields.
 Choose **Explicit faces CSV**. First validate the terrain/domain, download the
 closed-face template, then edit the desired interfaces. Keep this exact header:
 
-```csv
+```text
 axis,row,col,type,stage_m
 qx,3,16,stage,0.1
 qy,0,7,free,

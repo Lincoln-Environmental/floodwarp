@@ -30,6 +30,12 @@ from floodwarp.ui_fields import aligned_coefficient, active_range, rate_factor, 
 
 @dataclass(frozen=True)
 class RunConfig:
+    """Paths and settings for a rainfall run. Use seconds for all intervals.
+
+    Set dem, rainfall_csv, output_parent and vertical_datum explicitly.
+    The default rainfall CSV uses hours and mm/h. The default boundary
+    permits free drainage at the outer edge of the active domain.
+    """
     dem: str
     rainfall_csv: str
     output_parent: str
@@ -368,6 +374,7 @@ def read_ui_culverts(*, config, method, terrain, identities):
 
 
 def prepare_run(*, config):
+    """Validate the inputs and return the resolved fields and simulation settings."""
     sample_targets(duration=config.duration_s, interval=config.interval_s)
     if not isinstance(config.record_frames, bool):
         raise ValueError('Choose whether to record 3D frames')
@@ -544,6 +551,7 @@ def prepare_run(*, config):
 
 
 def create_run_model(*, prepared):
+    """Create a hydraulic model from a prepared run, including spatial forcing."""
     config = prepared.config
     method = prepared.summary['solver']
     solver_options = fv1_ui_options(config=config, method=method)
@@ -571,6 +579,7 @@ def write_json(*, path, value):
 
 
 def create_run_directory(*, parent):
+    """Create and return a unique run directory under an existing parent directory."""
     return Path(tempfile.mkdtemp(prefix=datetime.now(timezone.utc).strftime('floodwarp-%Y%m%dT%H%M%SZ-'), dir=parent))
 
 
@@ -624,7 +633,11 @@ def runtime_sample(*, time_s, cumulative, interval):
 
 
 def execute_run(*, config, output, expected_inputs=None, expected_signature=None, managed_worker=False):
-    """Headless execution path used by the worker."""
+    """Run a simulation in a dedicated output directory and return its resolved settings.
+
+    Writes depth rasters, time series, checkpoints and run metadata.
+    Supply a new directory for every run to avoid overwriting results.
+    """
     started = time.monotonic()
     status = dict(state='running', time_s=0., end_time_s=config.duration_s,
         elapsed_s=0., output=str(output), error=None)

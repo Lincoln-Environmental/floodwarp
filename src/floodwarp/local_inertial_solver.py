@@ -263,8 +263,7 @@ class LocalInertialSolver:
         self.device = wp.get_device(device)
         self._init_structures(self.structures, active_mask=active_mask, bed_elevation=bed_elevation)
 
-        # Omission changes ordinary explicit LI, including ordinary subclasses.
-        # Enhanced SGS pins its legacy profile before its internal coarse base.
+        # Enhanced SGS supplies its legacy profile before constructing the coarse grid.
         if validation_profile is None and hydraulic_geometry_mode == 'coarse':
             validation_profile = 'physical_candidate'
         profile = resolve_validation_profile(profile_name=validation_profile)
@@ -347,11 +346,8 @@ class LocalInertialSolver:
         self.use_lisflood_acc_timestep = profile.use_lisflood_acc_timestep
         self.apply_sources_after_momentum = profile.apply_sources_after_momentum
 
-        # ---- experimental subgrid hydraulic geometry (opt-in) -----------
-        # Orthogonal to solver_method and to the time-integration profile:
-        # "coarse" (default) keeps today's behaviour with zero extra work;
-        # "subgrid" derives stage/face hydraulics from the native-resolution
-        # terrain while water_depth remains storage-equivalent depth.
+        # Subgrid stage and face hydraulics use native terrain.
+        # water_depth remains the storage-equivalent depth on the coarse grid.
         self.hydraulic_geometry_mode = hydraulic_geometry_mode
         self._subgrid_geometry: SubgridGeometry | None = None
         if subgrid_manning_n is not None and hydraulic_geometry_mode not in ("subgrid","traditional"):
@@ -431,7 +427,6 @@ class LocalInertialSolver:
         self.water_depth = wp.zeros((ny, nx), dtype=WP_FLOAT, device=self.device)
         self.cfl_depth = wp.zeros((ny, nx), dtype=WP_FLOAT, device=self.device)
 
-        # ---- subgrid hydraulic geometry (allocated only when enabled) ----
         # The stage field is derived once per step (global paths) or once per
         # LTS macrostep from storage-equivalent depth; the coarse default
         # never allocates or launches any of this.
@@ -1961,7 +1956,6 @@ class LocalInertialSolver:
     def get_qy(self) -> np.ndarray:
         return self.qy.numpy()
 
-    # ---- subgrid output semantics ------------------------------------------
     # ``water_depth`` is deliberately NOT reinterpreted: it stays the
     # conservative storage-equivalent depth V/(dx*dy) in both modes, so mass
     # accounting is unchanged.  Physical depth diagnostics are explicit
@@ -2162,7 +2156,7 @@ class LocalInertialSolver:
         """Return the source-aware adaptive global timestep without advancing state.
 
         Timestep contraction is immediate because the hydraulic CFL/ACC candidate is
-        recomputed every step. For the normal Overlander profile, timestep growth is
+        recomputed every step. For the standard face-CFL profile, timestep growth is
         limited relative to the previous unconstrained adaptive step. This prevents a
         rapidly receding wet front from jumping directly from a short hydraulic step
         to ``maximum_dt``. The LISFLOOD-FP ACC validation profile bypasses the growth

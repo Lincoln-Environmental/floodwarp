@@ -14,7 +14,11 @@ classifiers = ["Development Status :: 4 - Beta", "Programming Language :: Python
 requires-python = ">=3.14"
 dependencies = ["numpy==2.3.5", "scipy==1.16.3", "numba==0.67.0", "warp-lang==1.17.0"]
 
+[project.scripts]
+floodwarp = "floodwarp.__main__:main"
+
 [project.optional-dependencies]
+docs = ["sphinx>=9,<10", "furo>=2025.12.19", "myst-parser>=5,<6"]
 ui = ["rasterio>=1.4", "matplotlib>=3.10", "pyogrio>=0.13", "shapely>=2.2", "pyproj>=3.8"]
 nz = ["floodfm-data==0.2.0", "geopandas==1.2.0", "netCDF4==1.7.5.1.post1", "pandas==3.1.1", "pyarrow==26.0.1", "scikit-learn==1.9.1"]
 raster = ["rasterio>=1.4"]
@@ -25,6 +29,7 @@ profile = ["nvtx==0.2.16"]
 
 [project.urls]
 Homepage = "https://github.com/Lincoln-Environmental/floodwarp"
+Documentation = "https://github.com/Lincoln-Environmental/floodwarp/tree/main/docs"
 Repository = "https://github.com/Lincoln-Environmental/floodwarp"
 Issues = "https://github.com/Lincoln-Environmental/floodwarp/issues"
 
@@ -35,7 +40,7 @@ where = ["src"]
 floodwarp = ["ui_assets/*", "ui_assets/example/*", "ui_assets/viewer/*", "ui_assets/viewer/vendor/*", "_build_info.json", "solver_advisor/model.json", "solver_advisor/execution_policy.json", "solver_advisor/fidelity_evidence.json"]
 
 [tool.setuptools.data-files]
-"share/doc/floodwarp" = ["CHANGELOG.md", "CITATION.cff", "docs/INPUTS.md", "docs/UI.md", "docs/UI_SPATIAL.md", "docs/RUN_METRICS.md", "docs/FV1_STRUCTURES.md", "docs/HANCOCK_STRUCTURES.md", "docs/RELEASE_NOTES_v0.3.0.md"]
+"share/doc/floodwarp" = ["CHANGELOG.md", "CITATION.cff", "docs/quickstart.md", "docs/ui-orton-map.png", "docs/INPUTS.md", "docs/UI.md", "docs/UI_SPATIAL.md", "docs/RUN_METRICS.md", "docs/FV1_STRUCTURES.md", "docs/HANCOCK_STRUCTURES.md", "docs/RELEASE_NOTES_v0.3.0.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

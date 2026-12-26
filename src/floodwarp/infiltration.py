@@ -1,4 +1,4 @@
-"""Small, transparent infiltration formulations used by Overlander."""
+"""Exponential and Green–Ampt infiltration in SI units."""
 
 import numpy as np
 

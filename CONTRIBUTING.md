@@ -7,7 +7,8 @@ from release fixes. Do not rewrite published tags or historical evidence.
 Use Python 3.14 and the pinned numerical environment:
 
 ```bash
-python -m pip install '.[test,ui]'
+python -m pip install '.[test,ui,docs]'
+python -m sphinx -n -W --keep-going -b html docs docs/_build/html
 python -m pytest -q
 ```
 

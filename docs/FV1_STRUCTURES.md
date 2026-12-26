@@ -1,6 +1,10 @@
-# FV1 circular culverts (development branch)
+# FV1 circular culverts
 
-The FV1 solver now accepts **opt-in, disjoint circular culverts** using the implementation ported from Overlander's `dev` branch. The local-inertial hydraulic-structure implementation remains unchanged. This feature is available from the native Python interface and `create_overland_solver`/`create_model`; it is **not** yet exposed through the browser UI.
+The FV1 solver supports disjoint circular culverts. Supply the structure records
+to `create_model`, `create_overland_solver` or the native solver. For the raster
+runner, `RunConfig.culverts_json` accepts a JSON file containing `structures`,
+`vertical_datum` and `row_order` set to `south_to_north`. Select `solver_method="fv1"`.
+See the [Hancock guide](HANCOCK_STRUCTURES.md) for additional structure types.
 
 ## Example
 
@@ -37,6 +41,6 @@ print(solver.get_structure_diagnostics())
 - Accepted-step maximum depth includes the composed surface-plus-culvert state. Internal exchange does not create net water; cumulative directional volumes, last discharge, maximum absolute discharge, head difference, and limiter counts are exposed by `get_structure_diagnostics()`.
 - Structure geometry and parameters are included in the numerical configuration and checkpoint integrity checks. A checkpoint without the same structures cannot be restored into a structure-enabled solver. Runs with `structures=()` preserve the previous configuration and execution path.
 - Endpoint inverts are **absolute elevations** in the DEM vertical datum; they must be provided explicitly and should come from surveyed or clearly qualified estimated data. Do not infer them from DEM levels without an explicit assumption.
-- This is a development-only port. It needs independent end-to-end site replay and GPU validation in FloodWarp before being included in a tagged release.
+- Treat this port as experimental. Independent site replay and GPU validation are still needed before relying on it for a project.
 
 Source: `Lincoln-Environmental/Overlander`, `dev`, `overland_flow/full_swe_culverts.py`, and the corresponding `test_fv1_culverts.py` regression suite.

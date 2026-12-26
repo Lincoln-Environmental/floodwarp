@@ -1,4 +1,4 @@
-"""Small direct-input orchestration layer; numerical operators stay in solvers."""
+"""Build, run and restart hydraulic models from direct inputs."""
 from dataclasses import dataclass
 import hashlib
 import json
@@ -19,6 +19,7 @@ from floodwarp.checkpoints import durable_checkpoint, restore_complete
 
 @dataclass
 class Model:
+    """A solver with its terrain, forcing, boundary series and restart identity."""
     solver: object
     terrain: Terrain
     rainfall: Hyetograph | None
@@ -54,6 +55,18 @@ def create_model(*, terrain: Terrain, solver_method=DEFAULT_SOLVER_METHOD, manni
                  infiltration=0., boundary_qx=None, boundary_qy=None,
                  stage_qx=0., stage_qy=0., stage_series_qx=None, stage_series_qy=None,
                  stage_datum=None, device="cpu", rainfall_end_behavior='require_coverage', **solver_options):
+    """Create a model on a prepared terrain. By default it starts dry with closed walls.
+
+    Use "fv1_hancock" for adaptive MUSCL–Hancock, "fv1" for first-order
+    finite volume or "li" for local inertia. Roughness, initial depth (m),
+    rainfall and infiltration (m/s) accept scalars or south-first cell arrays.
+    For a storm, pass rainfall_series as (seconds, rates in m/s) starting
+    at zero and leave constant rainfall at zero.
+
+    Boundary codes and stages are face arrays. Absolute stages require
+    a stage_datum matching the terrain. Extra solver options are forwarded
+    to the selected solver. The model stores the input identity for restart.
+    """
     solver_method = canonical_solver_method(method=solver_method)
     if rainfall_end_behavior not in ('require_coverage', 'finite_support'):
         raise ValueError('Rainfall end behavior must be require_coverage or finite_support')
@@ -136,10 +149,17 @@ def create_model(*, terrain: Terrain, solver_method=DEFAULT_SOLVER_METHOD, manni
 
 
 def model_time(*, model):
+    """Return the elapsed simulation time in seconds."""
     return model.solver.time if isinstance(model.solver, FullSWESolver) else model.solver.simulation_time
 
 
 def advance(*, model, end_time, use_cuda_graph=None):
+    """Advance in place to an absolute time in seconds, later than the current time.
+
+    Supply forcing through the target, including any zero-rain recession.
+    CUDA graph selection is automatic by default on supported devices.
+    Read the updated state from the model after the call.
+    """
     solver = model.solver
     start = model_time(model=model)
     if not np.isfinite(end_time) or end_time <= start:
@@ -178,6 +198,11 @@ def advance(*, model, end_time, use_cuda_graph=None):
 
 
 def diagnostics(*, model):
+    """Return current storage, cumulative volumes and balance residual in m³.
+
+    The residual is initial volume plus inputs minus losses, outflow and
+    current storage. The result also includes time_s and numerical settings.
+    """
     solver = model.solver
     ledger = solver.cumulative_accounting()
     storage = float(np.sum(solver.get_water_depth()[model.terrain.active])*model.terrain.dx*model.terrain.dy)
@@ -250,6 +275,11 @@ def validate_checkpoint_archive(*, path, identity):
 
 
 def load_checkpoint(*, model, path: Path):
+    """Restore a checkpoint into a matching model in place.
+
+    Build the model with the original terrain, inputs, solver and options.
+    A mismatched identity or damaged archive raises an error.
+    """
     if not validate_checkpoint_archive(path=path, identity=checkpoint_identity(model=model)):
         metadata = json.loads(path.with_suffix(path.suffix+'.json').read_text())
         if metadata['identity'] != checkpoint_identity(model=model) or metadata['checkpoint_sha256'] != hashlib.sha256(path.read_bytes()).hexdigest():

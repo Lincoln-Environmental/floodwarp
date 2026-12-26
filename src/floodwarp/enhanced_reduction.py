@@ -1,7 +1,6 @@
-"""Native D4 connectivity and passive four-port reductions used in preprocessing.
+"""Precompute four-neighbour connectivity and passive four-port reductions.
 
-Migrated without mathematical changes from the Phase 8/9 reference. No native
-network solve is used during a hydraulic timestep.
+The hydraulic timestep uses these tables without solving the native network.
 """
 from __future__ import annotations
 from dataclasses import dataclass

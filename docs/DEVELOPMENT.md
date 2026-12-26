@@ -1,6 +1,6 @@
 # Development
 
-New full-SWE factory models on dev select adaptive MUSCL–Hancock with FP32
+New full-SWE factory models select adaptive MUSCL–Hancock with FP32
 Manning depth power and FP64 state. New endpoint-HLL FV1 models use limited
 bed and water-surface traces with the verified sparse schedule. Their
 source-aware CFL envelope includes the dry-side fan, including when the
@@ -23,7 +23,7 @@ Work on dev. main receives ordinary validated merges/fast-forwards. This
 repository has independent history; do not change the original Overlander
 research checkout as part of FloodWarp maintenance.
 
-Use a fresh Python 3.14 environment with `pip install '.[test,raster,plot]'`.
+Use a fresh Python 3.14 environment with `pip install '.[test,ui,docs]'`.
 The numerical core pins the source baseline's NumPy 2.3.5, SciPy 1.16.3,
 Numba 0.67.0 and Warp 1.17.0. Do not upgrade them as housekeeping.
 

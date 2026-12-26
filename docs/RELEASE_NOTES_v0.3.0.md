@@ -18,6 +18,6 @@ Closing the server stops its active workers. Hydraulic results become available 
 
 ## Qualification cases
 
-On an RTX 4070 Ti SUPER, the retained 1000 × 1000 cell plain spatial storm reached eight hours in 11.00 s end to end (10.02 s hydraulic, 11,073 accepted steps). This case fixes tiled Hancock and FP64 Manning power in its historical configuration. The peak sampled process allocation was 660 MiB and the water-balance residual was −1.63 × 10⁻⁹ m³. [Case definition](../validation/hancock_long_storm_review/cases.json)
+On an RTX 4070 Ti SUPER, the retained 1000 × 1000 cell plain spatial storm reached eight hours in 11.00 s end to end (10.02 s hydraulic, 11,073 accepted steps). This case fixes tiled Hancock and FP64 Manning power in its historical configuration. The peak sampled process allocation was 660 MiB and the water-balance residual was −1.63 × 10⁻⁹ m³. [Case definition](https://github.com/Lincoln-Environmental/floodwarp/blob/main/validation/hancock_long_storm_review/cases.json)
 
 The NZ receiving-bay check used the v0.3.0 default Hancock arithmetic, a 10 m grid, HIRDS rainfall, spatial Manning roughness, FSL-derived exponential infiltration and 81 prescribed coastal stage faces. The six-hour CUDA run on 165,661 active cells closed to 1.72 × 10⁻⁹ m³. Its 13 recorded frames reopened in the browser. [Input and provenance guide](UI.md)
