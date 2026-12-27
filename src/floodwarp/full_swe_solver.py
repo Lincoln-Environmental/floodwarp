@@ -103,6 +103,10 @@ class FullSWESolver:
         self.steps = 0
         self._graph = None
         self.last_cuda_graph = None
+        self._transport_recording = False
+        self._transport_source_amounts = None
+        self._transport_after_sources = None
+        self._transport_rejected_trials = 0
         self._sparse_execution = None
         self._fields = {}
         shape = (self.ny, self.nx)
@@ -295,7 +299,21 @@ class FullSWESolver:
                 inputs=[self.q, f['active'], f['rain'], f['multiplier'], f['infil'], f['f0'], f['fd'],
                     f['conductivity'], f['soil'], f['bed'], f['types_x'], f['types_y'], f['stages_x'],
                     f['stages_y'], self.nx, self.ctrl, self.gravity, self.dry_depth], device=self.device)
-        if self._sparse_execution is not None and getattr(self._sparse_execution, '_fuse_activity', False):
+        if self._transport_recording:
+            wp.launch(kernels.apply_sources_recorded, dim=self.nx * self.ny,
+                inputs=[self.q, f["active"], f["rain"], f["multiplier"], f["infil"], f["f0"],
+                        f["fd"], f["conductivity"], f["soil"], f["rain_sum"], self.ctrl,
+                        self._transport_source_amounts, self._transport_after_sources],
+                device=self.device)
+            if self._sparse_execution is not None and self._sparse_execution._fuse_activity:
+                from floodwarp import sparse_fv1_kernels
+                execution = self._sparse_execution
+                execution.flags.zero_()
+                wp.launch(sparse_fv1_kernels.mark_tiles, dim=self.nx * self.ny,
+                    inputs=[self.q, f["active"], f["bed"], f["types_x"], f["types_y"],
+                            f["stages_x"], f["stages_y"], execution.flags, self.nx,
+                            execution.tile_size, execution.tiles_x], device=self.device)
+        elif self._sparse_execution is not None and getattr(self._sparse_execution, '_fuse_activity', False):
             self._sparse_execution.enqueue_sources(solver=self)
         else:
             wp.launch(kernels.apply_sources, dim=self.nx * self.ny,
@@ -451,6 +469,84 @@ class FullSWESolver:
 
     def get_conservative_state(self):
         return self.q.numpy().reshape(self.ny, self.nx, 3).copy()
+
+    def transport_geometry(self):
+        """Return the public coarse-grid geometry needed by a receipt consumer.
+
+        Enhanced geometry and structure links require their own accepted
+        transfers and are rejected by ``step_with_receipt`` in API version 1.
+        """
+        from floodwarp.transport_receipts import TRANSPORT_RECEIPT_API, TRANSPORT_SOURCE_REVISION
+
+        return dict(api_version=TRANSPORT_RECEIPT_API, source_revision=TRANSPORT_SOURCE_REVISION,
+                    method=self.numerical_configuration()["solver_method"], nx=self.nx, ny=self.ny,
+                    dx=self.dx, dy=self.dy, active_mask=self._active.copy(),
+                    hydraulic_geometry="coarse", row_order="south_to_north")
+
+    def _validate_transport_receipts(self):
+        if self.numerical_configuration()["solver_method"] not in ("fv1", "fv2"):
+            raise ValueError("Water receipt API version 1 supports FV1 and FV2 only.")
+        if self._culverts is not None or getattr(self, "_structures", None) is not None:
+            raise ValueError("Structure exchanges need separate accepted transport links.")
+        if self._transport_recording:
+            raise RuntimeError("A native transport receipt step is already active.")
+
+    def _enable_transport_receipts(self):
+        self._graph = None
+        if self._transport_source_amounts is None:
+            self._transport_source_amounts = wp.zeros(self.q.size, dtype=wp.vec2d, device=self.device)
+            self._transport_after_sources = wp.zeros_like(self.q)
+        self._transport_recording = True
+        self._transport_rejected_trials = 0
+
+    def _transport_stage_receipts(self, *, start_time, duration, before, after):
+        from floodwarp.transport_receipts import AcceptedHydraulicStage, AcceptedSourceStage
+
+        amounts = self._transport_source_amounts.numpy().reshape(self.ny, self.nx, 2)
+        source_depth = self._transport_after_sources.numpy().reshape(self.ny, self.nx, 3)[..., 0]
+        stages = (AcceptedHydraulicStage(
+            index=0, evaluation_time=start_time, quadrature_weight=1.0,
+            water_depth_start=source_depth, water_depth_end=after,
+            qx_volume=duration * self.dy * self.get_qx(),
+            qy_volume=duration * self.dx * self.get_qy()),)
+        sources = (AcceptedSourceStage("before_fluxes", duration, amounts[..., 0], amounts[..., 1]),)
+        return stages, sources
+
+    def step_with_receipt(self, *, remaining_time=None, fixed_dt=None):
+        """Take one actual accepted native step and return immutable water receipts.
+
+        This explicit host coupling path records the native limited face fluxes
+        and exact availability-limited source increments. It restores the full
+        native state if stepping or receipt construction fails. Source and FV2
+        quadrature stages remain visible; they must not be interpreted as
+        consecutive physical intervals or silently netted across reversals.
+
+        :param remaining_time: Optional upper bound from a coupled target time.
+        :param fixed_dt: Optional timestep cap; native stability can reduce it.
+        """
+        from floodwarp.transport_receipts import AcceptedHydraulicStep
+
+        self._validate_transport_receipts()
+        checkpoint = self.capture_state()
+        start_time = self.time
+        before = checkpoint["arrays"]["q"].reshape(self.ny, self.nx, 3)[..., 0]
+        self._enable_transport_receipts()
+        try:
+            duration = self.step(remaining_time=remaining_time, fixed_dt=fixed_dt)
+            after = self.get_water_depth()
+            stages, sources = self._transport_stage_receipts(
+                start_time=start_time, duration=duration, before=before, after=after)
+            return AcceptedHydraulicStep(
+                method=self.numerical_configuration()["solver_method"],
+                start_time=start_time, end_time=self.time, step_index=self.steps,
+                water_depth_start=before, water_depth_end=after, stages=stages, sources=sources,
+                native_rejected_trials=self._transport_rejected_trials)
+        except BaseException:
+            self.restore_state(state=checkpoint)
+            raise
+        finally:
+            self._transport_recording = False
+            self._graph = None
 
     def get_water_depth(self):
         return self.get_conservative_state()[..., 0]
