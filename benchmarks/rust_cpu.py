@@ -35,26 +35,28 @@ def continuous():
     np.testing.assert_allclose(integrated, volumes, atol=1.e-5, rtol=1.e-9)
 
 
-def refined(*, base_only):
+def refined(*, base_only, method="explicit", compare=False):
     started = perf_counter()
     case, table = flood.read_case(CASE)
     assert case.grid.n == 304552
     phases = hydrograph(table)
     ready = perf_counter()
     cpu = runtime()
-    solver = case.solver("rust:cpu", integration="explicit")
+    solver = case.solver("rust:cpu", integration=method)
     built = perf_counter()
     expected_inlet = expected_rain = elapsed = 0.
     area = case.grid.areas.sum()
     with solver:
         solver.prepare()
         prepared = perf_counter()
-        print("refined setup", json.dumps(dict(identity=flood.input_id(CASE), cells=case.grid.n,
+        print("refined setup", json.dumps(dict(identity=flood.input_id(CASE), method=method, cells=case.grid.n,
               loading_s=ready-started, construction_s=built-ready, prepare_s=prepared-built)), flush=True)
         for name, seconds, flow, rain in phases:
             start = perf_counter()
             _forcing(solver, case, (0, 0, flow, rain))
-            result = solver.run_device_loop(duration=seconds, sparse=rain == 0.)
+            result = solver.run_device_loop(duration=seconds, sparse=method == "explicit" and rain == 0.)
+            if "pressure_max_residual_ratio" in result:
+                assert result["pressure_max_residual_ratio"]**2 <= 1.01
             elapsed += seconds
             expected_inlet += flow*seconds
             expected_rain += area*rain*seconds/3.6e6
@@ -68,30 +70,32 @@ def refined(*, base_only):
             print("refined", json.dumps(dict(phase=name, seconds=seconds, q=flow, rain_mm_h=rain,
                   stats=result, budget=budget, extent_m2=float(case.grid.areas[q[:, 0]>=.05].sum()),
                   peak_m=float(q[:, 0].max()), read_s=perf_counter()-read, total_s=perf_counter()-start)), flush=True)
-            if name == "base":
+            if name == "base" and (compare or method == "explicit"):
                 # Same mesh, prepared forcing and full 15-minute baseflow.
-                original = case.solver("cpu", integration="explicit")
+                original = case.solver("cpu", integration=method)
                 _forcing(original, case, (0, 0, flow, rain))
-                original.run_device_loop(duration=1., sparse=True)
+                original.run_device_loop(duration=1., sparse=method == "explicit")
                 original._restore_previous_state(0., 0)
                 then = perf_counter()
-                direct = original.run_device_loop(duration=seconds, sparse=True)
+                direct = original.run_device_loop(duration=seconds, sparse=method == "explicit")
                 wall = perf_counter()-then
                 delta = abs(q-original.get_conservative_state())
                 print("base comparison", json.dumps(dict(warp=direct, wall_s=wall,
                       budget=original.cumulative_accounting(), maximum=delta.max(axis=0).tolist(),
                       mean=delta.mean(axis=0).tolist())), flush=True)
                 np.testing.assert_allclose(q, original.get_conservative_state(), atol=1.e-6, rtol=1.e-6)
-                if base_only:
-                    break
+            if base_only:
+                break
     print("refined worker CPU seconds", runtime()-cpu, flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=("weekly", "base", "switching"))
+    parser.add_argument("--method", choices=flood.INTEGRATIONS, default="explicit")
+    parser.add_argument("--compare", action="store_true", help="time Warp baseflow for this method too")
     args = parser.parse_args()
     if args.case == "weekly":
         continuous()
     else:
-        refined(base_only=args.case == "base")
+        refined(base_only=args.case == "base", method=args.method, compare=args.compare)

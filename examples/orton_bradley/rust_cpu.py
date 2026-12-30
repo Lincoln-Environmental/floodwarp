@@ -47,7 +47,8 @@ def run(directory, seconds, threads, mode, output):
         row["settings"] = solver.prepare()
         row["prepare_s"] = perf_counter()-begin
     try:
-        for target in (seconds/3., 2.*seconds/3., float(seconds)):
+        interval = 10 if seconds == 30 else 60
+        for target in range(interval, seconds+1, interval):
             report = advance(model=model, end_time=target, use_cuda_graph=False)
             begin = perf_counter()
             ledger = diagnostics(model=model)
@@ -101,7 +102,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("output", type=Path, help="fresh directory for timings and comparison arrays")
-    parser.add_argument("--seconds", type=int, choices=(30, 180), nargs="+", default=[30, 180])
+    parser.add_argument("--seconds", type=int, choices=(30, 180, 600), nargs="+", default=[30, 180])
     parser.add_argument("--threads", type=int, nargs="+", default=[4, 1, 2, 0],
                         help="zero selects original Warp CPU")
     args = parser.parse_args()

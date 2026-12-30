@@ -114,8 +114,6 @@ class RustLocalHancock(_NativeLocalHancock):
 
     def __init__(self, grid, *, device, threads=4, implicit_gravity=False,
                  subcycle_mask=None, **options):
-        if implicit_gravity or subcycle_mask is not None:
-            raise NotImplementedError("Rust local grids currently require single-rate explicit Hancock")
         try:
             from gpu_execution.leaf_cpu import LeafSurface
         except ImportError as exc:
@@ -123,14 +121,22 @@ class RustLocalHancock(_NativeLocalHancock):
         self.threads = operator.index(threads)
         if isinstance(threads, bool) or not 1 <= self.threads <= 256:
             raise ValueError("threads must be between 1 and 256")
+        if (implicit_gravity or subcycle_mask is not None) and not hasattr(LeafSurface, "bind_pressure"):
+            raise RuntimeError("Update GPU Execution to the release with local Rust CPU pressure and subcycles")
         self._surface = LeafSurface
-        super().__init__(grid, **options)
+        super().__init__(grid, implicit_gravity=implicit_gravity, subcycle_mask=subcycle_mask, **options)
+
+    def run_device_loop(self, *, duration, max_steps=1000000, sparse=False):
+        if sparse and (self.implicit_gravity or self._subcycle is not None):
+            raise ValueError("sparse=True requires single-rate explicit Hancock")
+        return self._run(duration, max_steps, sparse=sparse)
 
     def prepare(self):
         if self._closed:
             raise RuntimeError("Rust CPU worker is closed")
         if self._plan is None:
             self._plan = self._surface.from_floodwarp(self, threads=self.threads)
+            self._mirror = np.column_stack((self.cells.q.numpy(), self.cells.totals.numpy()))
         elif self.threads != self._plan.threads:
             raise RuntimeError("Select threads before preparing a resident worker")
         return dict(backend=self.backend, threads=self.threads, cells=self.graph.n,

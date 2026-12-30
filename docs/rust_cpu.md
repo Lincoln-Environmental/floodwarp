@@ -105,7 +105,23 @@ The local solver mirrors accepted cell state and cumulative quantities
 to FloodWarp at the end of each interval so existing checkpoint and
 transport workflows can use them. The loop_seconds field excludes this
 transfer. The returned interval_seconds includes input binding, backup
-and host synchronization. Local subcycle and pressure masks require Warp.
+and host synchronization. Use `implicit_gravity=True` and `pressure_mask=mask` for selected pressure
+rows. The default packed preconditioner uses FloodWarp's static aggregates
+and a native symmetric V-cycle. Set `pressure_preconditioner="diagonal"`
+for Jacobi PCG. The worker verifies the true residual in volume units.
+
+A boolean `subcycle_mask` selects fast cells. The pressure mask must lie
+inside this region. Fast steps own crossing faces. Each slow donor has a
+volume budget that includes its outer faces, and a rejected outer step
+restores the complete fast state. The interval face volumes include
+accepted fast contributions. The one-step transport receipt uses the
+synchronised single-rate update as in Warp.
+
+With `auto_switch=True` and gravity enabled the prepared model can return
+to compact explicit updates. FloodWarp's thresholds apply to the wet and
+forced stencil including two neighbour rings. The interval report lists
+switches, substeps, pressure work and residuals. The separate `sparse`
+flag is reserved for manually selected single-rate explicit runs.
 
 Run the full 15-minute base case and the shortened flood and recession
 with the prepared six-week inputs. The separate weekly command compares
@@ -115,6 +131,7 @@ six weeks on the reduced uniform channel.
 python -m pip install '.[grid]'
 python -m benchmarks.rust_cpu base
 python -m benchmarks.rust_cpu switching
+python -m benchmarks.rust_cpu switching --method auto --compare
 python -m benchmarks.rust_cpu weekly
 ```
 

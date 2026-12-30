@@ -196,3 +196,44 @@ def test_resident_tangent_and_reverse():
         dot = sum(np.sum(reverse[key]*d) for key, d in direction.items())
         np.testing.assert_allclose(tangent @ seed, dot, rtol=1.e-11, atol=1.e-12)
         np.testing.assert_array_equal(state, solver.get_conservative_state())
+
+
+@installed
+@pytest.mark.parametrize("height,initial", [(20, "implicit"), (48, "compact")])
+def test_local_pressure_and_subcycling(height, initial):
+    from floodwarp import LocalGrid, create_local_solver
+
+    leaves = [(x, y, 2, 2) for y in range(0, height, 2) for x in range(0, 24, 2)]
+    leaves += [(x, y, 1, 1) for y in range(height) for x in range(24, 72)]
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 2, "quadtree")
+    x, y = grid.centres.T
+    bed = np.where(y > 3., 1., 0.)
+    options = dict(implicit_gravity=True, subcycle_mask=x > 24., auto_switch=True,
+                   bed_elevation=bed, manning_n=.028, maximum_dt=1.)
+    model = create_local_solver(grid, device="cpu", **options)
+    with create_local_solver(grid, device="rust:cpu", threads=4, **options) as rust:
+        for solver in (rust, model):
+            solver.set_water_depth(np.where(y < 1., .15+.001*np.cos(x/3.), 0.))
+        for rain in (0., 2.e-5):
+            for solver in (rust, model):
+                solver.set_source_rates(rain=rain)
+            prev = rust.get_conservative_state().copy()
+            reference = model.run_device_loop(duration=3.)
+            result = rust.run_device_loop(duration=3.)
+            expected = "implicit" if rain else initial
+            assert result["schedules"][0]["mode"] == reference["schedules"][0]["mode"] == expected
+            assert result["schedules"][0]["list_cells"] == reference["schedules"][0]["list_cells"]
+            assert result["steps"] == reference["steps"]
+            assert result["substeps"] == reference["substeps"]
+            if rain:
+                assert result["substeps"] and result["pressure_solves"]
+                assert result["pressure_max_residual_ratio"]**2 <= 1.01
+            q = rust.get_conservative_state()
+            np.testing.assert_allclose(q, model.get_conservative_state(), atol=1.e-10, rtol=1.e-7)
+            volumes = rust.get_interval_face_volumes()
+            change = grid.areas*(q[:, 0]-prev[:, 0]-rain*3.)
+            for sign, cells in ((1., rust.faces.conn.left), (-1., rust.faces.conn.right)):
+                ids = cells.numpy()
+                np.add.at(change, ids[ids>=0], sign*volumes[ids>=0])
+            np.testing.assert_allclose(change, 0., atol=1.e-12)
+            assert abs(rust.cumulative_accounting()["residual"]) < 1.e-9
