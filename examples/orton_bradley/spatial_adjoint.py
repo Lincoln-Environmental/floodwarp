@@ -5,6 +5,7 @@ This is a conditional short-window inverse problem. The wet initial state
 is shared by all evaluations. Targets are simulated, not survey data.
 The forward worker and its checkpoints remain open throughout the fit.
 """
+from contextlib import ExitStack
 from time import perf_counter
 
 import numpy as np
@@ -36,7 +37,7 @@ def rms(error):
 
 
 def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, windows=1, checkpoint_budget=2,
-            spinup=30., maximum_dt=.18, interval=.68):
+            spinup=30., maximum_dt=.18, interval=.68, fixed_clock=False):
     """Fit Manning and initial infiltration capacity using Model Optimizers."""
     if type(windows) is not int or windows < 1:
         raise ValueError("Expected a positive number of observation windows")
@@ -51,8 +52,8 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
     start = perf_counter()
     model = build_model(directory=directory, method="hancock", device=device, maximum_dt=maximum_dt,
                         rainfall_start_s=86250., timestep_predictor="damped")
-    with model.solver as solver:
-        receipt = dict(construction_s=perf_counter()-start)
+    with model.solver as solver, ExitStack() as stack:
+        receipt = dict(fixed_clock=fixed_clock, construction_s=perf_counter()-start)
         setup = perf_counter()
         receipt["worker"] = solver.prepare(linearize=True)
         receipt["prepare_s"] = perf_counter()-setup
@@ -85,20 +86,27 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
                        withheld=len(test), evaluations=[])
         clock = None
 
-        def bind(log_values):
-            solver.restore_device_state(state=initial)
+        def fields_for_trial(log_values):
             factors = reference*np.exp(log_values)
             trial = base.copy()
             trial[:, active] = factors
             trial[1, active] += conductivity.ravel()[active]
-            solver.set_manning(manning_n=trial[0].reshape(shape))
-            solver.set_exponential_infiltration(f0=trial[1].reshape(shape), fd=fd, conductivity=conductivity)
-            return factors
+            return factors, dict(manning=trial[0].reshape(shape), f0=trial[1].reshape(shape),
+                                 fd=fd, conductivity=conductivity)
 
-        bind(truth)
-        with solver.record_trajectory(rows, checkpoint_budget=checkpoint_budget, linearize=True) as op:
-            clock = op.schedule.copy()
-            targets = op.predictions.copy()
+        def bind(controls):
+            solver.restore_device_state(state=initial)
+            solver.set_manning(manning_n=controls["manning"])
+            solver.set_exponential_infiltration(f0=controls["f0"], fd=fd, conductivity=conductivity)
+
+        bind(fields_for_trial(truth)[1])
+        design = stack.enter_context(solver.record_trajectory(rows, checkpoint_budget=checkpoint_budget, linearize=True))
+        clock = design.schedule.copy()
+        targets = design.predictions.copy()
+        if not fixed_clock:
+            stack.close()
+        else:
+            receipt["accepted_clock"] = clock.tolist()
         # Scales condition depth and momentum residuals. The held observations
         # have zero weight and are never used for optimisation or stopping.
         weights = np.zeros((3*windows, len(nodes)))
@@ -108,11 +116,18 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
             started = perf_counter()
             solver.take_transfers()
             log_values = (mapping @ parameters.reshape(2, count).T).T
-            factors = bind(log_values)
-            ready = perf_counter()
-            with solver.record_trajectory(rows, checkpoint_budget=checkpoint_budget, linearize=True) as op:
+            factors, controls = fields_for_trial(log_values)
+            if fixed_clock:
+                trial = design.linearized_trial(controls)
+                ready = perf_counter()
+            else:
+                bind(controls)
+                ready = perf_counter()
+                trial = solver.record_trajectory(rows, checkpoint_budget=checkpoint_budget, linearize=True)
+            with trial as op:
                 np.testing.assert_array_equal(op.schedule, clock)
                 forward = perf_counter()
+                ready += op.diagnostics.get("control_seconds", 0.)
                 residual = op.predictions-observed
                 seed = residual*weights**2
                 grad = op.vjp(seed, fields=["manning", "f0"])

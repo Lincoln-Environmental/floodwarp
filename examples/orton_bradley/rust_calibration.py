@@ -53,7 +53,8 @@ def main():
     print("gradient clock", clock, flush=True)
     print("gradient", json.dumps(gradient), flush=True)
     fit = recover(args.directory, device="rust:cpu", optimizer=optimizer, iterations=args.iterations,
-                  windows=args.windows, checkpoint_budget=args.checkpoints, interval=interval, **clock)
+                  windows=args.windows, checkpoint_budget=args.checkpoints, interval=interval,
+                  fixed_clock=args.wet, **clock)
     fit.update(gradient=gradient, optimizer=args.optimizer, interval_s=interval, clock=clock)
     assert fit["active_cells"] == 559985 and fit["control_nodes"] == 674
     assert fit["iterations"] > 0

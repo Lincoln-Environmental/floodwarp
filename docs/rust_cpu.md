@@ -436,6 +436,17 @@ the clock with `--repeats` or adjust the checkpoint budget with
 command. This selects a 180 s spin-up at a 45 ms cap and a fixed
 175 ms sampling interval.
 
+The [39.68 s record](../benchmarks/rust_longitudinal.json) repeats
+the prescribed four-window sampling pattern 16 times on the same river.
+The Xeon 6975P-C used four threads, 64 accepted single-rate diagonal
+pressure steps, nine checkpoints and 129 reconstructed steps per reverse.
+A forward evaluation averaged 0.358 s and a reverse 1.897 s. The fit
+took 33.89 s and the complete experiment took 42.50 s. At the 12-iteration
+limit, the returned solution reduced held-out depth RMS from 0.730 to
+0.000438 mm. The tangent and reverse products differed by 2.7e-13
+relative. The data are synthetic. The independent Orton adaptive-clock
+test later in that job failed its schedule equality check.
+
 ## CPU qualification results
 
 The [full-grid calibration](../examples/orton_bradley/rust_spatial.json)
