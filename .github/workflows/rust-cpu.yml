@@ -16,6 +16,7 @@ on:
       - validation/rust_cpu.py
       - examples/orton_bradley/rust_cpu.py
       - examples/orton_bradley/rust_coast.py
+      - examples/orton_bradley/rust_resolution.py
       - examples/orton_bradley/rust_calibration.py
       - tests/test_rust_hancock.py
       - tests/test_hancock_opening_adjoint.py
@@ -51,7 +52,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: pdurney93/Gpu-execution
-          ref: 6b2a9d71e603f9bd90d8c0dfd1cbb6d918c38ed2
+          ref: 2080a19036939d3f6ff5e8d1c5a10a544f1e0ffe
           persist-credentials: false
           path: peer
       - uses: actions/setup-python@v6
@@ -96,8 +97,9 @@ jobs:
           cd "$RUNNER_TEMP"
           PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_inverse --optimizer scipy --fixed-clock
       - name: Matched Orton Bradley qualification on request
-        if: inputs.orton || contains(github.event.head_commit.message, '[coast-cpu]') || contains(github.event.head_commit.message, '[orton-cpu]') || contains(github.event.head_commit.message, '[calibrate-cpu]') || contains(github.event.head_commit.message, '[extended-cpu]')
+        if: inputs.orton || contains(github.event.head_commit.message, '[resolution-cpu]') || contains(github.event.head_commit.message, '[coast-cpu]') || contains(github.event.head_commit.message, '[orton-cpu]') || contains(github.event.head_commit.message, '[calibrate-cpu]') || contains(github.event.head_commit.message, '[extended-cpu]')
         env:
+          RESOLUTION: ${{ contains(github.event.head_commit.message, '[resolution-cpu]') }}
           COAST: ${{ contains(github.event.head_commit.message, '[coast-cpu]') }}
           RESCALE: ${{ contains(github.event.head_commit.message, '[rescale-cpu]') }}
           EXTENDED: ${{ contains(github.event.head_commit.message, '[extended-cpu]') }}
@@ -113,6 +115,10 @@ jobs:
           tar -xzf orton_bradley_v0.1.0.tar.gz
           (cd orton_bradley_v0.1.0 && sha256sum -c SHA256SUMS)
           export PYTHONPATH="$GITHUB_WORKSPACE"
+          if [[ "$RESOLUTION" == true ]]; then
+            python -m examples.orton_bradley.rust_resolution orton_bradley_v0.1.0
+            exit 0
+          fi
           if [[ "$COAST" == true ]]; then
             python -m examples.orton_bradley.rust_coast orton_bradley_v0.1.0
             exit 0

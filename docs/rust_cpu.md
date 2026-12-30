@@ -140,6 +140,22 @@ Leave automatic switching and local subcycling off when recording.
 The pressure variant of the river check uses eight one-second windows.
 Run `python -m benchmarks.rust_local_actions --integration single-packed`.
 
+The [river pressure record](../benchmarks/rust_projected.json) used
+26,516 pressure rows, 512 depth and momentum gauges, and all normal
+outlets. On EPYC 9V45 the original full-face schedule took 157 ms in the
+eight-step forward loop, 504 ms for the tangent and 605 ms for the
+reverse. The transpose discrepancy was 1.36e-13. The explicit record in
+that file sampled every half second and covers four seconds.
+
+The [paired comparison](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/packed-river.json)
+on a separate EPYC 9V45 compared full and compact pressure support.
+Over 900 seconds at baseflow with 45 output times, the hydraulic loop
+fell from 10.06 to 2.87 s. Both used 495 accepted steps, five retries,
+451 solves and 3,608 PCG iterations. The compact run processed 15.26
+million cells and 27.59 million faces. A separate eight-step pressure
+record with a Manning direction took 216 ms for the tangent and 341 ms
+for the reverse, down from 563 and 700 ms on full support.
+
 The [river action check](../benchmarks/rust_local_actions.json) samples
 depth and x momentum at 512 wet cells and signed outlet volumes at
 eight times on the 304,552-leaf mesh. Run it with
@@ -275,7 +291,13 @@ With `auto_switch=True` and gravity enabled the prepared model can return
 to compact explicit updates. FloodWarp's thresholds apply to the wet and
 forced stencil including two neighbour rings. The interval report lists
 switches, substeps, pressure work and residuals. The separate `sparse`
-flag is reserved for manually selected single-rate explicit runs.
+flag is available for manually selected single-rate explicit and Rust CPU
+pressure runs. For sparse pressure, pass `sparse=True` to run_gauges or
+run_device_loop. The CPU worker includes every packed pressure row and
+all incident faces, even on dry ground. With a large pressure mask this
+can require the full mesh. Automatic switching keeps its usual occupancy
+thresholds. A fixed single-rate pressure trajectory uses compact support
+automatically.
 
 Run the full 15-minute base case and the shortened flood and recession
 with the prepared six-week inputs. The separate weekly command compares

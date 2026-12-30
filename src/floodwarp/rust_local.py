@@ -57,9 +57,15 @@ class _NativeLocalHancock(LocalHancockSolver):
         super()._restore_previous_state(time, steps)
         self._mirror = None
 
+    def _check_sparse(self):
+        if self._subcycle is not None or self.auto_switch:
+            raise ValueError("sparse=True requires a fixed single-rate method")
+        if self.implicit_gravity and not getattr(self._surface, "supports_sparse_pressure", False):
+            raise ValueError("sparse=True with pressure requires a compatible Rust CPU worker")
+
     def run_device_loop(self, *, duration, max_steps=1000000, sparse=False):
-        if sparse and (self.implicit_gravity or self._subcycle is not None):
-            raise ValueError("sparse=True requires single-rate explicit Hancock")
+        if sparse:
+            self._check_sparse()
         return self._run(duration, max_steps, sparse=sparse)
 
     def record_trajectory(self, observations, *, checkpoint_budget=1, linearize=True, max_steps=1000000):
@@ -148,8 +154,8 @@ class _NativeLocalHancock(LocalHancockSolver):
         ledgers use cell indices. Volume is signed face flow integrated in
         m³ since this call began. A failed window rolls back the entire call.
         """
-        if sparse and (self.implicit_gravity or self._subcycle is not None):
-            raise ValueError("sparse=True requires single-rate explicit Hancock")
+        if sparse:
+            self._check_sparse()
         if not hasattr(self._surface, "advance_gauges"):
             raise RuntimeError("Update GPU Execution for signed-grid gauge histories")
         clock = np.asarray(times)

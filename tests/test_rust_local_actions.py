@@ -212,3 +212,30 @@ def test_leaf_gravity_actions(monkeypatch, pc, device):
             with pytest.raises(RuntimeError, match="CFL"):
                 op.replay(controls={"q": fast})
             np.testing.assert_array_equal(op.predictions, op.replay())
+
+
+@pytest.mark.skipif(os.getenv("FLOODWARP_RUST_CPU") != "1", reason="Requires CPU wheel")
+def test_sparse_pressure_windows():
+    grid, inputs = local_case()
+    x, y = grid.centres.T
+    channel = x > 12
+    opts = dict(device="rust:cpu", bed_elevation=np.where(channel, inputs["bed"], 2.),
+                manning_n=inputs["manning"], maximum_dt=.12,
+                implicit_gravity=True, pressure_mask=channel)
+    with create_local_solver(grid, **opts) as full, create_local_solver(grid, **opts) as compact:
+        for solver in (full, compact):
+            solver.set_water_depth(np.where(channel, 1.-inputs["bed"], 0.))
+        gauges = [("depth", np.arange(grid.n)), ("volume", np.arange(full.faces.axis.size))]
+        for t, rain in ((0., 0.), (.48, np.where((y > 5) & (x < 4), .002, 0.))):
+            for solver in (full, compact):
+                solver.set_source_rates(rain=rain)
+            times = t+np.array([.24, .48])
+            ref = full.run_gauges(times=times, gauges=gauges)
+            report = compact.run_gauges(times=times, gauges=gauges, sparse=True)
+            assert report["pressure_solves"] == ref["pressure_solves"] > 0
+            assert report["cells"] < ref["cells"]
+            np.testing.assert_array_equal(report["gauges"], ref["gauges"])
+            np.testing.assert_array_equal(compact.get_conservative_state(), full.get_conservative_state())
+            np.testing.assert_array_equal(compact.get_interval_face_volumes(), full.get_interval_face_volumes())
+            assert abs(compact.cumulative_accounting()["residual"]) < 1.e-10
+        assert np.all(compact.get_conservative_state()[(y > 5) & (x < 4), 0] > 0.)
