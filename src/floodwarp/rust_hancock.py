@@ -57,16 +57,22 @@ class RustHancock(VulkanHancock):
         self._requested_mode = mode
         self.execution_mode = "compact" if mode in ("tiles", "sparse") else mode
 
-    def prepare(self):
+    def prepare(self, *, linearize=False):
         self._require_open()
+        if linearize and (self._gravity or self.execution_mode == "compact"):
+            raise ValueError("Rust hydraulic derivatives require dense explicit Hancock")
         if self._plan is None:
             state = dict(configuration=self._configuration(), time=self.time, steps=self.steps,
                          initial_volume=self.initial_volume, rain_times=self._times, rain_rates=self._rates,
                          arrays={key: field.numpy() for key, field in self._fields.items()})
             options = dict(execution_mode=self.execution_mode, threads=self.threads)
+            if linearize:
+                options.update(linearize=True, execution_mode="dense")
             if self._gravity:
                 options.update(pressure_layout=self.pressure_layout, pressure_solver=self.pressure_solver)
             self._plan = self._surface.from_floodwarp(state, **options)
+        if linearize and not self._plan.settings.get("surface_hydraulic_actions"):
+            raise RuntimeError("Request linearize=True when first preparing the Rust CPU worker")
         return self._plan.settings
 
     def execution_diagnostics(self):
@@ -76,4 +82,6 @@ class RustHancock(VulkanHancock):
             report.update(pressure_solver=self.pressure_solver, pressure_layout=self.pressure_layout)
         if self._plan is not None:
             report.update(self._plan.metrics())
+            if self._plan.settings.get("surface_hydraulic_actions"):
+                report.update(linearize=True, execution="dense")
         return report

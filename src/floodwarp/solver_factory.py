@@ -37,8 +37,8 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
     """
     solver_method = canonical_solver_method(method=solver_method)
     rust_cpu = device == "rust:cpu"
-    if rust_cpu and (grid is not None or solver_method != "fv1_hancock"):
-        raise NotImplementedError("Rust CPU requires structured Hancock hydraulics")
+    if rust_cpu and solver_method != "fv1_hancock":
+        raise NotImplementedError("Rust CPU requires Hancock hydraulics")
     vulkan = str(device).startswith("vulkan")
     if vulkan:
         if device not in ("vulkan", "vulkan:0"):

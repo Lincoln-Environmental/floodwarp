@@ -793,4 +793,9 @@ def create_local_solver(grid, *, solver_method=DEFAULT_SOLVER_METHOD, **kwargs):
     cls = methods.get(canonical_solver_method(method=solver_method))
     if cls is None:
         raise ValueError("Local meshes support hancock, fv2, fv1_muscl_euler and fv1")
+    if kwargs.get("device") == "rust:cpu":
+        if cls is not LocalHancockSolver:
+            raise NotImplementedError("Rust CPU requires local Hancock hydraulics")
+        from .rust_local import RustLocalHancock
+        cls = RustLocalHancock
     return cls(grid, **kwargs)

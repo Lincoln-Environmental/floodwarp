@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""FloodWarp geometry, input setters and local water receipts for the Rust worker."""
+import math
+import operator
+from time import perf_counter
+
+import numpy as np
+import warp as wp
+
+from .local_fv2 import LocalHancockSolver
+
+
+class RustLocalHancock(LocalHancockSolver):
+    """Explicit Hancock on DIS, block and quadtree faces with resident CPU state.
+
+    The public local water API exposes host arrays for checkpointing and
+    coupled transport. The worker keeps the same state between intervals.
+    """
+
+    backend = "rust_cpu"
+
+    def __init__(self, grid, *, device, threads=4, implicit_gravity=False,
+                 subcycle_mask=None, **options):
+        if implicit_gravity or subcycle_mask is not None:
+            raise NotImplementedError("Rust local grids currently require single-rate explicit Hancock")
+        try:
+            from gpu_execution.leaf_cpu import LeafSurface
+        except ImportError as exc:
+            raise ImportError("Install the GPU Execution CPU wheel with local grid support") from exc
+        self.threads = operator.index(threads)
+        if isinstance(threads, bool) or not 1 <= self.threads <= 256:
+            raise ValueError("threads must be between 1 and 256")
+        self._surface = LeafSurface
+        self._plan = self._mirror = None
+        self._closed = False
+        super().__init__(grid, device="cpu", **options)
+
+    def prepare(self):
+        if self._closed:
+            raise RuntimeError("Rust CPU worker is closed")
+        if self._plan is None:
+            self._plan = self._surface.from_floodwarp(self, threads=self.threads)
+        elif self.threads != self._plan.threads:
+            raise RuntimeError("Select threads before preparing a resident worker")
+        return dict(backend=self.backend, threads=self.threads, cells=self.graph.n,
+                    faces=self.faces.axis.size)
+
+    def _discard(self):
+        if self._plan is not None:
+            self._plan.close()
+        self._plan = self._mirror = None
+
+    def close(self):
+        self._discard()
+        self._closed = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def __del__(self):
+        if getattr(self, "_plan", None) is not None:
+            self._discard()
+
+    def _restore_previous_state(self, time, steps):
+        super()._restore_previous_state(time, steps)
+        self._mirror = None
+
+    def run_device_loop(self, *, duration, max_steps=1000000, sparse=False):
+        return self._run(duration, max_steps, sparse=sparse)
+
+    def _run(self, duration, limit, one=False, fixed=False, *, sparse=False):
+        if (not math.isfinite(duration) or duration <= 0. or not math.isfinite(self.time+duration)
+                or self.time+duration <= self.time or isinstance(limit, bool)
+                or not isinstance(limit, (int, np.integer)) or limit < 1):
+            raise ValueError("Expected positive duration and step limit")
+        started = perf_counter()
+        new = self._plan is None
+        self.prepare()
+        c = self.cells
+        before = self.time, self.steps
+        for backup, field in zip(self._backup, (c.q, c.totals, c.returned), strict=True):
+            wp.copy(backup, field)
+        try:
+            if not new:
+                # Existing local checkpoints restore the host fields directly.
+                if (self._mirror is None or not np.array_equal(self._mirror[:, :3], c.q.numpy())
+                        or not np.array_equal(self._mirror[:, 3:], c.totals.numpy())):
+                    self._plan.set_state(c.q.numpy(), c.totals.numpy())
+                self._plan.bind_forcing(self)
+            ready = perf_counter()
+            stats, fields, exchange = self._plan.advance(duration, limit, sparse=sparse, one=one, fixed=fixed)
+            if self.time+stats["duration_s"] <= self.time:
+                raise ArithmeticError("Flow interval cannot advance the clock")
+            if one:
+                rain, loss, inward, outward = exchange.T
+                c.start.assign(c.q.numpy()[:, 0]*self.grid.areas)
+                c.end.assign(fields[:, 0]*self.grid.areas)
+                c.precipitation.assign(rain.copy())
+                c.transfer.assign(loss.copy())
+                c.incoming.assign(inward+rain)
+                c.outgoing.assign(outward+loss)
+                self.faces.volume.assign(self._plan.face_volumes())
+            c.q.assign(np.ascontiguousarray(fields[:, :3]))
+            c.totals.assign(np.ascontiguousarray(fields[:, 3:]))
+            self._mirror = fields
+            self.steps += stats["steps"]
+            self.time += stats["duration_s"]
+            stats.update(setup_seconds=ready-started, interval_seconds=perf_counter()-started)
+            return stats
+        except BaseException:
+            self._restore_previous_state(*before)
+            self._discard()
+            raise
+
+    def get_interval_face_volumes(self):
+        """Return signed m³ on all local faces for the last successful interval."""
+        if self._mirror is None:
+            raise RuntimeError("Run a local interval first")
+        return self._plan.face_volumes()

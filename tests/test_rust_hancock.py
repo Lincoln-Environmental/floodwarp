@@ -102,3 +102,93 @@ def test_pressure_local_subcycles_and_transpose():
         solver.restore_device_state(state=before)
         with pytest.raises(RuntimeError, match="projected"):
             solver.pressure_system()
+
+
+@installed
+def test_split_interface_receipt_and_retry():
+    from floodwarp import LocalGrid, create_local_solver
+
+    leaves = [(x, y, 2, 2) for y in range(0, 12, 2) for x in range(0, 8, 2)]
+    leaves.extend((x, y, 1, 1) for y in range(12) for x in range(8, 28))
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 2, "quadtree")
+    x, y = grid.centres.T
+    options = dict(bed_elevation=.015*(28.-x), manning_n=.023+.001*y)
+    reference = create_local_solver(grid, device="cpu", maximum_dt=.25, **options)
+    with create_overland_solver(grid=grid, device="rust:cpu", threads=4,
+                                explicit_maximum_dt=.25, **options) as solver:
+        for s in (solver, reference):
+            s.set_boundary_inflow(side="west", discharge_m3_s=.32)
+            s.set_boundary_normal_depth(side="east", friction_slope=.015)
+            s.set_source_rates(rain=2.e-5, infil=1.e-5)
+            s.set_water_depth(np.where(y<5., .15, 0.))
+        before = solver.get_conservative_state().copy()
+        with pytest.raises(RuntimeError, match="step limit"):
+            solver.run_device_loop(duration=1., max_steps=1)
+        np.testing.assert_array_equal(solver.get_conservative_state(), before)
+        assert solver.time == solver.steps == 0
+        expected = reference.step_with_receipt(remaining_time=.4)
+        actual = solver.step_with_receipt(remaining_time=.4)
+        assert actual.duration_s == pytest.approx(expected.duration_s, abs=1.e-13)
+        for key in ("water_start", "water_end", "face_volumes", "injection", "extraction",
+                    "interface_m3", "rainfall_m3"):
+            np.testing.assert_allclose(getattr(actual, key).numpy(), getattr(expected, key).numpy(),
+                                       atol=1.e-12, rtol=1.e-12)
+        for s in (solver, reference):
+            s.set_source_rates(infil=1.e-5)
+            s.run_device_loop(duration=1., sparse=True)
+        np.testing.assert_allclose(solver.get_conservative_state(), reference.get_conservative_state(),
+                                   atol=1.e-11)
+        assert abs(solver.cumulative_accounting()["residual"]) < 1.e-10
+        assert solver.get_interval_face_volumes().shape == (solver.faces.axis.size,)
+
+
+def wet_storm(device):
+    y, x = np.indices((8, 29))
+    terrain = terrain_from_array(elevation=.002*(x+y), dx=1.1, dy=1.5,
+                                 row_order="south_to_north", vertical_datum="local")
+    west = np.zeros((8, 30), dtype=int)
+    west[:, 0] = 3
+    west[:, -1] = 1
+    solver = create_model(terrain=terrain, device=device, timestep_predictor="damped",
+                          rainfall_series=([0., .3, .9], [0., .001, 0.]),
+                          rainfall_end_behavior="finite_support", stage_datum="local", boundary_qx=west,
+                          stage_series_qx=([0., .5, 2.], [.2, .4, .2]), explicit_maximum_dt=.25,
+                          manning_precision="fp64").solver
+    solver.set_exponential_infiltration(f0=1.e-4, fd=.002, conductivity=2.e-5)
+    solver.set_rainfall_spatial_multiplier(multiplier=.5+.01*x)
+    rng = np.random.default_rng(3214)
+    solver.set_water_depth(depth=rng.uniform(.14, .18, x.shape))
+    solver.set_momentum(hu=rng.normal(size=x.shape)*.01, hv=rng.normal(size=x.shape)*.01)
+    return solver
+
+
+@installed
+def test_resident_tangent_and_reverse():
+    from floodwarp.hydraulic_adjoint import HydraulicLinearization, Observation
+
+    ids = [0, 1, 31, 61]
+    rows = [Observation(.2, np.arange(7)), Observation(.45, ids, "flux_x"),
+            Observation(.45, ids, "volume_x"), Observation(.6, ids, "soil"),
+            Observation(.6, ids, "q", 1)]
+    reference = HydraulicLinearization(wet_storm("cpu"), rows, checkpoint_budget=2, device_loop=True)
+    rng = np.random.default_rng(416)
+    scales = dict(manning=.01, multiplier=.2, f0=2.e-5, fd=.001, conductivity=1.e-5)
+    direction = {key: scale*rng.normal(size=8*29) for key, scale in scales.items()}
+    direction.update(q=rng.normal(size=(8*29, 3))*.005,
+                     levels_x=np.array([.04, -.02, .01]), rain_rates=np.array([0., .0003, 0.]))
+    expected = reference.jvp(direction)
+    seed = rng.normal(size=expected.size)
+    transpose = reference.vjp(seed, fields=direction)
+    with wet_storm("rust:cpu") as solver, solver.record_trajectory(rows, linearize=True,
+                                                                   checkpoint_budget=3) as op:
+        state = solver.get_conservative_state()
+        np.testing.assert_allclose(op.schedule, reference.schedule, atol=1.e-8)
+        np.testing.assert_allclose(op.predictions, reference.predictions, atol=1.e-8)
+        tangent = op.jvp(direction)
+        reverse = op.vjp(seed, fields=direction)
+        np.testing.assert_allclose(tangent, expected, rtol=1.e-7, atol=1.e-9)
+        for key in direction:
+            np.testing.assert_allclose(reverse[key], transpose[key], rtol=1.e-6, atol=1.e-8, err_msg=key)
+        dot = sum(np.sum(reverse[key]*d) for key, d in direction.items())
+        np.testing.assert_allclose(tangent @ seed, dot, rtol=1.e-11, atol=1.e-12)
+        np.testing.assert_array_equal(state, solver.get_conservative_state())

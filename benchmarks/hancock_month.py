@@ -89,7 +89,7 @@ def weekly_forward(device, weeks=6):
     report = dict(construct=perf_counter()-start, stats=[], budget=[])
     fields, volumes = [], []
     try:
-        if device.startswith("vulkan"):
+        if device.startswith("vulkan") or device == "rust:cpu":
             report["settings"] = solver.prepare()
         report["prepare"] = perf_counter()-start-report["construct"]
         for _ in range(weeks):
@@ -102,5 +102,5 @@ def weekly_forward(device, weeks=6):
             stats["extraction"] = perf_counter()-sampling
         return report, np.array(fields), np.array(volumes), solver.get_max_water_depth()
     finally:
-        if device.startswith("vulkan"):
+        if device.startswith("vulkan") or device == "rust:cpu":
             solver.close()

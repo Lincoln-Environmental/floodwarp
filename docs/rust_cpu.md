@@ -37,8 +37,27 @@ The work counters include rejected trials. Use capture_device_state and
 restore_device_state for a resident checkpoint or save_checkpoint and
 load_checkpoint for an external restart. Restore after an interval error.
 Accepted-clock replay, gauges and control rebinding use the shared resident
-trajectory interface. Local meshes, structures and full trajectory derivatives
-are outside this release.
+trajectory interface. Structures and routed contact losses are unsupported.
+
+## Fixed-clock derivatives
+
+For dense explicit runs, request linearization when first preparing the
+worker. The automatic layout uses dense execution when recording
+derivatives. Pass FloodWarp Observation rows and use the accepted
+trajectory directly.
+
+```python
+with solver.record_trajectory(rows, linearize=True, checkpoint_budget=3) as op:
+    predicted = op.predictions
+    tangent = op.jvp(direction)
+    gradients = op.vjp(seed, fields=direction)
+```
+
+The native tangent and reverse actions hold the timestep schedule and
+hydraulic branch decisions fixed. They cover initial state, roughness,
+spatial rainfall multipliers, rain and stage series and exponential
+losses. The checkpoint budget controls reverse replay. Forward steps use
+the configured worker pool and derivative accumulation runs serially.
 
 ## Semi-implicit gravity
 
@@ -69,4 +88,32 @@ and rasterio. Each duration starts from the original dry terrain.
 
 ```sh
 python -m examples.orton_bradley.rust_cpu orton_bradley_v0.1.0 cpu-results
+```
+
+## Refined meshes
+
+Use `create_local_solver(grid, device="rust:cpu", threads=4)` for single-rate
+explicit Hancock on a rectilinear grid, block mesh or quadtree. The
+existing set_boundary_inflow and set_boundary_normal_depth methods use
+the signed local face order. Pass `sparse=True` to run_device_loop between
+storms. The worker covers all wet and forced cells and their receiving
+neighbours. It expands the list before the next trial if water enters a new
+cell. Use get_interval_face_volumes for the last interval, or the standard
+step_with_receipt for coupling one accepted water step.
+
+The local solver mirrors accepted cell state and cumulative quantities
+to FloodWarp at the end of each interval so existing checkpoint and
+transport workflows can use them. The loop_seconds field excludes this
+transfer. The returned interval_seconds includes input binding, backup
+and host synchronization. Local subcycle and pressure masks require Warp.
+
+Run the full 15-minute base case and the shortened flood and recession
+with the prepared six-week inputs. The separate weekly command compares
+six weeks on the reduced uniform channel.
+
+```sh
+python -m pip install '.[grid]'
+python -m benchmarks.rust_cpu base
+python -m benchmarks.rust_cpu switching
+python -m benchmarks.rust_cpu weekly
 ```
