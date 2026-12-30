@@ -329,7 +329,8 @@ def test_measured_cpu_switch_conserves_each_cell():
 @installed
 @pytest.mark.parametrize("local,shape,targets", [(False, (7, 11), (.39, 8.19)),
                                                 (True, (39, 97), (.48, .96))])
-def test_pressure_clock_jvp_and_pullback(local, shape, targets):
+@pytest.mark.parametrize("include_bed", [False, True])
+def test_pressure_clock_jvp_and_pullback(local, shape, targets, include_bed):
     """Use the reflected-wave and compact pulse of the direct worker qualification."""
     from floodwarp.hydraulic_adjoint import Observation
 
@@ -356,8 +357,9 @@ def test_pressure_clock_jvp_and_pullback(local, shape, targets):
     base = dict(q=initial, manning=np.full(n,.023), rain=np.full(n,.0001), infil=np.full(n,.00001))
     direction = dict(q=.001*rng.normal(size=initial.shape), manning=.01*rng.normal(size=n),
                      rain=.0002*rng.normal(size=n), infil=.00001*rng.normal(size=n))
-    base["bed"] = (.00005*np.cos(x+y)).ravel()
-    direction["bed"] = .0002*rng.normal(size=n)
+    if include_bed:
+        base["bed"] = (.00005*np.cos(x+y)).ravel()
+        direction["bed"] = .0002*rng.normal(size=n)
     with model, model.record_trajectory(rows, linearize=True, checkpoint_budget=1) as op:
         assert 0 < op.diagnostics["pressure_steps"] < len(op.schedule)
         assert bool(op.diagnostics["local_steps"]) == local
@@ -368,17 +370,20 @@ def test_pressure_clock_jvp_and_pullback(local, shape, targets):
         gradient = op.vjp(seeds, fields=direction)
         dot = sum(np.sum(gradient[key]*d) for key,d in direction.items())
         np.testing.assert_allclose(tangent @ seeds, dot, rtol=1.e-7, atol=1.e-10)
-        # The bed direction changes the reconstructed slopes. On the
-        # global wave 1e-5 gives a 7.99e-7 error, while 3e-6 and 1e-6
-        # agree with the tangent to 1.76e-9 and 4.05e-9 respectively.
-        eps = 3.e-7 if local else 3.e-6
-        values = []
-        for amount in (eps,-eps):
-            parameters = {key: (base[key]+amount*d).reshape((n,3) if key=="q" else shape)
-                          for key,d in direction.items()}
-            values.append(op.replay(controls=parameters))
-        difference = (values[0]-values[1])/(2.*eps)
-        np.testing.assert_allclose(tangent, difference, rtol=1.e-5, atol=5.e-8)
+        # On the global trajectory with bed motion, -1e-5 switches
+        # the MC y-slope of u at (5, 3) on step 95. Test two increments
+        # inside that branch and retain the original fixed-bed probe.
+        # The upstream combined probes at 3e-6 and 1e-6 gave errors
+        # of 1.76e-9 and 4.05e-9 respectively.
+        sizes = (3.e-7,) if local else ((3.e-6, 1.e-6) if include_bed else (1.e-5,))
+        for eps in sizes:
+            values = []
+            for amount in (eps,-eps):
+                parameters = {key: (base[key]+amount*d).reshape((n,3) if key=="q" else shape)
+                              for key,d in direction.items()}
+                values.append(op.replay(controls=parameters))
+            difference = (values[0]-values[1])/(2.*eps)
+            np.testing.assert_allclose(tangent, difference, rtol=1.e-5, atol=5.e-8)
         np.testing.assert_array_equal(endpoint,model.get_conservative_state())
         np.testing.assert_allclose(op.replay(controls={}), op.predictions, rtol=1.e-11, atol=1.e-12)
 
