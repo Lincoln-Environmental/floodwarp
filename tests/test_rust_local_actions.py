@@ -43,15 +43,21 @@ def sample(solver, ids):
     return np.concatenate((q[ids, 1], 2.*levels+3., q[ids, 0], solver.cells.totals.numpy()[ids, 1]))
 
 
-@pytest.mark.skipif(os.getenv("FLOODWARP_RUST_CPU") != "1", reason="requires CPU worker")
-def test_fixed_local_boundaries():
+@pytest.mark.parametrize("device", ["rust:cpu", "vulkan:0"])
+def test_fixed_local_boundaries(device):
+    flag = "FLOODWARP_VULKAN" if device == "vulkan:0" else "FLOODWARP_RUST_CPU"
+    if os.getenv(flag) != "1":
+        pytest.skip(f"Requires {flag}=1")
     grid, inputs = local_case()
     ids = np.r_[np.arange(grid.n), 0, 1]
     rows = [Observation(.059, ids, "q", 1), Observation(.021, ids, "stage", scale=2., offset=3.),
             Observation(.059, ids), Observation(.059, ids, "infiltration")]
     rng = np.random.default_rng(31)
-    with build(grid, inputs, "rust:cpu") as solver:
+    with build(grid, inputs, device) as solver:
         with solver.record_trajectory(rows, checkpoint_budget=3) as op:
+            if device == "vulkan:0":
+                assert op.diagnostics["backend"] == "direct_vulkan"
+                assert op.diagnostics["adapter"]
             np.testing.assert_array_equal(op.predictions, op.replay())
             reference = sample(build(grid, inputs, "cpu"), ids)
             np.testing.assert_allclose(op.predictions, reference, rtol=1.e-9, atol=1.e-11)
@@ -86,3 +92,46 @@ def test_fixed_local_boundaries():
             np.testing.assert_array_equal(op.predictions, op.replay())
         assert solver.steps == 0 and solver.time == 0.
         np.testing.assert_array_equal(solver.get_conservative_state(), inputs["q"])
+
+
+@pytest.mark.parametrize("device", ["rust:cpu", "vulkan:0"])
+def test_fixed_local_boundaries_dry_bank(device):
+    """Cross a split face and a batch boundary with frozen accepted steps."""
+    flag = "FLOODWARP_VULKAN" if device == "vulkan:0" else "FLOODWARP_RUST_CPU"
+    if os.getenv(flag) != "1":
+        pytest.skip(f"Requires {flag}=1")
+    grid, fields = local_case()
+    bank = grid.centres[:, 0] > 10.
+    fields["q"][bank] = 0.
+    fields["rain"][bank] = .0002
+    fields["infil"][bank] = .0003
+    rng = np.random.default_rng(431287)
+    direction = {}
+    for name, value in fields.items():
+        scale = .00002 if name in ("rain", "infil") else .002
+        direction[name] = scale*rng.normal(size=value.shape)
+    direction["q"][bank] = 0.
+    with build(grid, fields, device) as solver:
+        ids = np.arange(grid.n)
+        faces = np.arange(solver.faces.axis.size)
+        rows = []
+        for t in (.024, .145):
+            rows.extend([Observation(t, ids, "stage"), Observation(t, ids, "q", 1),
+                         Observation(t, ids, "q", 2), Observation(t, faces, "volume"),
+                         Observation(t, ids, "rain"), Observation(t, ids, "infiltration"),
+                         Observation(t, ids, "boundary_inflow"), Observation(t, ids, "boundary_outflow")])
+        with solver.record_trajectory(rows, checkpoint_budget=4, max_steps=100) as op:
+            assert len(op.schedule) == 13
+            seed = rng.normal(size=len(op.predictions))
+            direction["boundary"] = .001*rng.normal(size=op.boundary.shape)
+            tangent = op.jvp(direction)
+            gradient = op.vjp(seed)
+            dot = sum(np.vdot(v, gradient[k]) for k, v in direction.items())
+            np.testing.assert_allclose(seed @ tangent, dot, atol=1.e-12)
+            controls = dict(fields, boundary=op.boundary)
+            values = []
+            for eps in (-2.e-6, 2.e-6):
+                changed = {k: controls[k]+eps*v for k, v in direction.items()}
+                values.append(op.replay(controls=changed))
+            np.testing.assert_allclose(tangent, (values[1]-values[0])/4.e-6, atol=1.e-8, rtol=1.e-6)
+            np.testing.assert_array_equal(op.replay(), op.predictions)

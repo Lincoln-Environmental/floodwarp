@@ -10,11 +10,14 @@ from . import floodplain_six_weeks as flood
 from .floodplain_crest import CASE, _forcing
 
 
-def measure():
+def measure(device="rust:cpu", *, checkpoint_budget=4, before_run=None):
+    """Compare native signed-mesh workers on the same controls, samples and objective weights."""
+    if device not in ("rust:cpu", "vulkan:0"):
+        raise ValueError("Expected a native signed-mesh action backend")
     case, table = flood.read_case(CASE)
     assert case.grid.n == 304552
     started = perf_counter()
-    with case.solver("rust:cpu") as solver:
+    with case.solver(device) as solver:
         _forcing(solver, case, table[0])
         cells = np.flatnonzero(case.depth > .01)
         ids = cells[np.linspace(0, len(cells)-1, 512, dtype=int)]
@@ -24,8 +27,15 @@ def measure():
             rows.extend([Observation(t, ids), Observation(t, ids, "q", 1),
                          Observation(t, outlets, "volume")])
         built = perf_counter()
-        with solver.record_trajectory(rows, checkpoint_budget=4) as op:
-            assert op.diagnostics["threads"] == 4
+        if before_run:
+            before_run("record")
+        with solver.record_trajectory(rows, checkpoint_budget=checkpoint_budget) as op:
+            if device == "rust:cpu":
+                assert op.diagnostics["threads"] == 4
+            else:
+                assert op.diagnostics["backend"] == "direct_vulkan"
+            if before_run:
+                before_run("replay")
             np.testing.assert_array_equal(op.predictions, op.replay())
             rng = np.random.default_rng(2452)
             seed = rng.normal(size=op.predictions.size)
@@ -34,9 +44,14 @@ def measure():
             first, end = solver._boundary_ranges["west"]
             db[first:end] = table[0][2]*case.inlet_weights*.1
             direction = dict(manning=dm, boundary=db)
+            if before_run:
+                before_run("tangent")
             start = perf_counter()
             tangent = op.jvp(direction)
             middle = perf_counter()
+            if before_run:
+                before_run("reverse")
+            reverse = perf_counter()
             gradient = op.vjp(seed, fields=direction)
             finish = perf_counter()
             projected = gradient["manning"] @ dm + gradient["boundary"] @ db
@@ -45,7 +60,10 @@ def measure():
             assert np.linalg.norm(tangent) > 1.e-5
             return dict(diagnostics=op.diagnostics, seconds=4., gauges=op.predictions.size,
                         active=case.grid.n, wet_over_1cm=len(cells), identity=flood.input_id(CASE),
-                        construction_s=built-started, tangent_s=middle-start, adjoint_s=finish-middle,
+                        construction_s=built-started, tangent_s=middle-start, adjoint_s=finish-reverse,
+                        prediction_norm=float(np.linalg.norm(op.predictions)),
+                        forecast=float(seed @ op.predictions),
+                        gradient_norm={k: float(np.linalg.norm(v)) for k, v in gradient.items()},
                         tangent_norm=float(np.linalg.norm(tangent)),
                         direct=float(direct), projected=float(projected),
                         dot_error=float(abs(direct-projected)))

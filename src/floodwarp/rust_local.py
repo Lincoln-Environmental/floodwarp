@@ -62,6 +62,18 @@ class _NativeLocalHancock(LocalHancockSolver):
             raise ValueError("sparse=True requires single-rate explicit Hancock")
         return self._run(duration, max_steps, sparse=sparse)
 
+    def record_trajectory(self, observations, *, checkpoint_budget=1, linearize=True, max_steps=1000000):
+        """Record independent explicit signed-mesh observations at fixed forcing."""
+        from .rust_local_actions import LocalTrajectory
+
+        if self._closed:
+            raise RuntimeError("Native local worker is closed")
+        if self._subcycle is not None or self.implicit_gravity:
+            raise NotImplementedError("Local trajectories require explicit single-rate Hancock")
+        if linearize is not True:
+            raise ValueError("Use run_gauges for forward-only local observations")
+        return LocalTrajectory(self, observations, checkpoint_budget, max_steps)
+
     def _run(self, duration, limit, one=False, fixed=False, *, sparse=False, history=None):
         if (not math.isfinite(duration) or duration <= 0. or not math.isfinite(self.time+duration)
                 or self.time+duration <= self.time or isinstance(limit, bool)
@@ -177,18 +189,6 @@ class RustLocalHancock(_NativeLocalHancock):
         super().__init__(grid, implicit_gravity=implicit_gravity, subcycle_mask=subcycle_mask, **options)
         self.configure_cpu_schedule(cpu_policy=cpu_policy, subcycle_predictor=subcycle_predictor,
                                     warm_pressure=warm_pressure)
-
-    def record_trajectory(self, observations, *, checkpoint_budget=1, linearize=True, max_steps=1000000):
-        """Record independent explicit signed-mesh observations at fixed forcing."""
-        from .rust_local_actions import LocalTrajectory
-
-        if self._closed:
-            raise RuntimeError("Rust CPU worker is closed")
-        if self._subcycle is not None or self.implicit_gravity:
-            raise NotImplementedError("Local trajectories require explicit single-rate Hancock")
-        if linearize is not True:
-            raise ValueError("Use run_gauges for forward-only local observations")
-        return LocalTrajectory(self, observations, checkpoint_budget, max_steps)
 
     def configure_cpu_schedule(self, *, cpu_policy="hydraulic", subcycle_predictor="cell", warm_pressure=False):
         """Set the local scheduling and inner trial policy before preparing a worker."""

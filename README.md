@@ -78,6 +78,10 @@ select a CPU solver. To check the worker and CUDA restart on hardware, set
 `FLOODWARP_VULKAN=1 FLOODWARP_CUDA_RESTART=1` when running
 `python -m pytest tests/test_vulkan_hancock.py`.
 
+On a signed local mesh, use [Vulkan trajectory derivatives](HYDRAULIC_ADJOINT.md#signed-grid-vulkan-derivatives)
+for single-rate explicit Hancock. The local pressure and subcycle modes
+currently support forward simulation only.
+
 [Grid refinement](docs/grid_refinement.md) covers graded rectilinear grids,
 balanced blocks and quadtrees, active masks and conservative transfers.
 Use `create_overland_solver(grid=grid, solver_method="hancock")` for local

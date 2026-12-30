@@ -69,7 +69,7 @@ class LocalTrajectory:
         if type(budget) is not int or not 1 <= budget <= 33:
             raise ValueError("Use 1 to 33 checkpoints including the root")
         if not hasattr(solver._surface, "record_observations"):
-            raise RuntimeError("Update GPU Execution to the CPU wheel with local derivatives")
+            raise RuntimeError("Update GPU Execution for signed-grid derivatives")
         durations, groups, self._dest, self._scale, self._offset = _samples(solver, observations)
         self._budget = budget-1
         self._n = solver.graph.n
@@ -91,7 +91,13 @@ class LocalTrajectory:
         self.boundary = boundary
         self._controls = {}
         start = perf_counter()
-        self._plan = solver._surface.from_floodwarp(solver, threads=solver.threads)
+        if solver.backend == "direct_vulkan":
+            if not getattr(solver._surface, "supports_local_actions", False):
+                raise RuntimeError("Update the direct Vulkan worker for local derivatives")
+            options = dict(action_capacity=(limit, self._dest.size))
+        else:
+            options = dict(threads=solver.threads)
+        self._plan = solver._surface.from_floodwarp(solver, **options)
         try:
             ready = perf_counter()
             report = self._plan.record_observations(durations, groups, limit=limit)
@@ -100,7 +106,11 @@ class LocalTrajectory:
             dt = report.pop("clock")
             self.schedule = np.column_stack((solver.time+np.r_[0., np.cumsum(dt[:-1])], dt))
             self.diagnostics = dict(report, prepare_s=ready-start, record_s=perf_counter()-ready,
-                                    threads=solver.threads, checkpoints=budget)
+                                    backend=solver.backend, checkpoints=budget)
+            if solver.backend == "direct_vulkan":
+                self.diagnostics["adapter"] = self._plan.settings["device"]
+            else:
+                self.diagnostics["threads"] = solver.threads
         except BaseException:
             self.close()
             raise

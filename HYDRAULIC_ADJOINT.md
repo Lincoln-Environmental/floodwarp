@@ -780,3 +780,49 @@ is separate from synthetic target generation. The evaluation timings
 split control replacement, hydraulic forward and reverse, parameter
 projection and restoration of the prior. The adaptive mode remains
 available for comparison.
+
+## Signed-grid Vulkan derivatives
+
+For single-rate explicit Hancock on a local mesh, create the solver
+with `create_local_solver(grid, device="vulkan:0")`. Set the initial
+water and momentum, source rates and boundary conditions as usual.
+The direct release worker accepts the same physical controls and
+observation rows as the [Rust CPU implementation](docs/rust_cpu.md).
+Here `cells` and `faces` are integer arrays and `dn` is a perturbation
+in Manning n in leaf order.
+
+```python
+from floodwarp.hydraulic_adjoint import Observation
+
+rows = [Observation(0.5, cells, "stage"), Observation(1., faces, "volume")]
+with solver.record_trajectory(rows, checkpoint_budget=4) as op:
+    print(op.diagnostics["adapter"])
+    change = op.jvp({"manning": dn})
+    gradient = op.vjp(op.predictions - observed, fields=("manning",))
+    with op.linearized_trial({"manning": trial_n}) as trial:
+        trial_predictions = trial.predictions.copy()
+```
+
+Use `q` for an n by 3 initial state, `bed`, `manning`, `rain` and
+`infil` for leaf fields and `boundary` for physical exterior controls
+in `op.boundary` order. Stage is in metres, inlet discharge in m³/s per
+face and normal-depth slope dimensionless. A rating also changes with
+Manning n. Rain, infiltration, boundary inflow and outflow observations
+are cumulative cell volumes. Face volume is signed from left to right
+and accumulates across observation windows. Duplicate gauges add their
+reverse weights. Trial values replace absolute controls.
+
+Observation times and the accepted clock stay fixed. Wet/dry decisions,
+positivity branches and limiter selection use each trial's primal
+state. Gradients are local to those choices. A trial that violates CFL
+raises an error. Start a fresh adaptive trajectory outside the derivative
+call if a new clock is needed. The live model remains unchanged.
+The budget includes the root. A smaller budget increases recomputation.
+Use a realistic `max_steps` to limit clock allocation.
+Signed-grid pressure and subcycling currently support forward execution
+only. For derivatives of structured pressure see the sections above.
+
+Run `benchmarks.rust_local_actions.measure("vulkan:0")` on a physical
+adapter to check the prepared 304,552-leaf river. Use `"rust:cpu"`
+for the four-thread reference. The two devices must use the same
+outputs and forcing. The short check covers initial baseflow.
