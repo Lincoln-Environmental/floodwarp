@@ -280,3 +280,20 @@ def test_sparse_pressure_windows(device):
                 compact.run_device_loop(duration=.01, sparse=True)
                 assert compact._plan.take_transfers()["bulk_upload_bytes"] >= grid.n*7*8
         assert np.all(compact.get_conservative_state()[(y > 5) & (x < 4), 0] > 0.)
+        if device == "rust:cpu" and full._plan.settings.get("leaf_undo"):
+            worker = full._plan
+            state = full.get_conservative_state().copy()
+            totals = full.cells.totals.numpy().copy()
+            volume = full.get_interval_face_volumes().copy()
+            clock = full.time, full.steps
+            worker.take_transfers()
+            with pytest.raises(RuntimeError, match="step limit"):
+                full.run_device_loop(duration=.48, max_steps=1)
+            assert (full.time, full.steps) == clock
+            np.testing.assert_array_equal(state, full.get_conservative_state())
+            np.testing.assert_array_equal(totals, full.cells.totals.numpy())
+            np.testing.assert_array_equal(volume, full.get_interval_face_volumes())
+            full.run_device_loop(duration=.48)
+            assert full._plan is worker
+            assert worker.take_transfers()["bulk_upload_bytes"] == 0
+            assert abs(full.cumulative_accounting()["residual"]) < 1.e-10

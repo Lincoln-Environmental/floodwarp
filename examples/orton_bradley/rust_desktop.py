@@ -89,7 +89,7 @@ def run(state, threads, seconds):
     return result, arrays
 
 
-def qualify(path):
+def qualify(path, pair=None):
     import psutil
 
     logical = os.process_cpu_count() or 1
@@ -99,6 +99,22 @@ def qualify(path):
                                          physical=psutil.cpu_count(logical=False), logical=logical,
                                          memory=psutil.virtual_memory().total, load_s=perf_counter()-start)))
     n = min(4, logical)
+    if pair is not None:
+        for seconds in (30, 180):
+            binary = os.environ.get("SURFACE_CPU_BIN")
+            os.environ["SURFACE_CPU_BIN"] = str(pair.resolve(strict=True))
+            try:
+                base, expected = run(state, n, seconds)
+            finally:
+                if binary is None:
+                    del os.environ["SURFACE_CPU_BIN"]
+                else:
+                    os.environ["SURFACE_CPU_BIN"] = binary
+            current, arrays = run(state, n, seconds)
+            for a, b in zip(arrays, expected, strict=True):
+                np.testing.assert_array_equal(a, b)
+            print("desktop pair", json.dumps(dict(control=base, candidate=current)), flush=True)
+        return
     print("desktop result", json.dumps(run(state, n, 30)[0]), flush=True)
     reference = None
     for threads in dict.fromkeys([n, min(2, logical), 1, min(logical, psutil.cpu_count(logical=False) or n)]):
@@ -114,9 +130,10 @@ def qualify(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export", type=Path, metavar="RELEASE_DIRECTORY")
+    parser.add_argument("--pair", type=Path, metavar="CONTROL_WORKER")
     parser.add_argument("snapshot", type=Path)
     args = parser.parse_args()
     if args.export is None:
-        qualify(args.snapshot)
+        qualify(args.snapshot, args.pair)
     else:
         export_case(args.export, args.snapshot)

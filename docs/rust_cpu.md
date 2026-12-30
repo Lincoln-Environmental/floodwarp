@@ -279,6 +279,17 @@ one row per window under `gauges`. Volumes start at the beginning of
 the request, while the four cell ledgers remain cumulative across calls.
 The worker sends one final state. All windows share the step limit. A
 failed hydraulic window restores the starting state and previous ledger.
+With `leaf_undo` support the same guarantee applies to ordinary
+device-loop intervals. Changes to the public host state are detected
+before reuse. Restoring the previous accepted water state does not
+replace the caller's forcing for the next interval.
+
+On the [900 s channel](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/transactions.json),
+a four-thread Xeon 6975P-C returned 767.48 MB for 45 full output windows.
+Taking 128 samples each window and returning the final state once used
+17.11 MB. Wall time fell from 3.48 to 2.45 s. Both schedules agreed on
+the full final state, totals and samples. After a deliberate failure
+and retry, the last interval volumes matched the uninterrupted run.
 
 The local solver mirrors accepted cell state and cumulative quantities
 to FloodWarp at the end of each interval so existing checkpoint and
@@ -401,6 +412,34 @@ cut reverse time for 24 steps with eight slots from 14.55 to 11.59 s
 on a Xeon 6975P-C. The two-slot run took 14.53 s with identical gradients.
 All 93,816 forward samples matched exactly. Relative gradient errors
 against the full local Jacobians were at most 7.13e-15.
+
+### Wet initial conditions
+
+The [wet conditional fit](../examples/orton_bradley/rust_wet_fit.json)
+starts after 180 s of the storm with a 45 ms cap. The spin-up took
+151.14 s on four EPYC 7763 threads. Four outputs at 175 ms intervals
+provided training data at 4,096 sites and independent checks at 1,024.
+Changing Manning shifted a separately adapted step by up to 35 ns.
+We recorded the target clock once, then used `linearized_trial` for
+all 14 evaluations, retaining exact schedule and CFL checks. The
+19 accepted steps required 35 replay steps with eight checkpoints.
+
+| Binding s | Forward s | Reverse s | Gradient projection s | Fit s | Fit with preparation and spin-up s |
+|---:|---:|---:|---:|---:|---:|
+| 0.197 | 1.153 | 8.992 | 0.016 | 145.93 | 299.39 |
+
+The first four columns are means. The separate short tangent and
+transpose check matched to 2.1e-20. At the 12-iteration limit,
+held-out depth RMS fell from 6.74 to 0.85 micrometres. Log Manning
+RMS against the synthetic truth fell from 0.102 to 0.023. Log initial
+capacity excess RMS barely changed, from 0.176 to 0.169. A good match
+to this short record does not identify both distributed fields.
+The derivative holds the spin-up state fixed. Run the following
+command to reproduce both the independent gradient check and the fit.
+
+```sh
+python -m examples.orton_bradley.rust_calibration orton_bradley_v0.1.0 --optimizer scipy --wet --windows 4 --checkpoints 8
+```
 
 ## Regional calibration on the refined river
 

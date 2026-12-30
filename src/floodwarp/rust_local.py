@@ -153,12 +153,12 @@ class _NativeLocalHancock(LocalHancockSolver):
             stats.update(setup_seconds=ready-started, interval_seconds=perf_counter()-started)
             return stats
         except BaseException as error:
-            # The direct worker and transactional CPU observation histories
+            # Workers supporting transactional intervals and histories
             # restore their native checkpoint before reporting a step error.
             # Keep the last host mirror so its face ledger stays readable.
             super()._restore_previous_state(*before)
-            restored = history is not None and isinstance(error, RuntimeError) and str(error).startswith(
-                "local observation rolled back")
+            restored = isinstance(error, RuntimeError) and str(error).startswith(
+                ("local observation rolled back", "local interval rolled back"))
             if self._plan.closed or (self.backend == "rust_cpu" and not restored):
                 self._discard()
             raise
