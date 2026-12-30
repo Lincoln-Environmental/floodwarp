@@ -303,8 +303,8 @@ class FullSWESolver(NativeTransportAPI):
         if not np.isfinite(times).all() or not np.isfinite(rates).all() or times[0] > self.time or np.any(np.diff(times) <= 0) or np.any(rates < 0):
             raise ValueError("Finite, increasing forcing times and nonnegative rain required")
         self._times, self._rates = times.copy(), rates.copy()
-        self._rain_times = wp.array(times, dtype=wp.float64, device=self.device)
-        self._rain_rates = wp.array(rates, dtype=wp.float64, device=self.device)
+        self._rain_times = wp.array(times, dtype=wp.float64, device=self.q.device)
+        self._rain_rates = wp.array(rates, dtype=wp.float64, device=self.q.device)
         self._graph = None
 
     def set_exponential_infiltration(self, *, f0, fd, conductivity):
@@ -561,9 +561,10 @@ class FullSWESolver(NativeTransportAPI):
             graph=supported
         if graph and self._graph is None:
             began = perf_counter()
-            # Native compact Hancock preloads exactly the modules and tile
-            # sizes used by this graph. Avoid eagerly compiling unrelated models.
-            preload_all = not getattr(self, "compact_step", False)
+            # Both native Hancock schedules preload their own kernels and
+            # tile sizes. A custom step may still need additional modules.
+            from floodwarp.fv2_solver import HancockSolver
+            preload_all = type(self) is not HancockSolver and not getattr(self, "compact_step", False)
             if getattr(self, "_pressure", None) is not None:
                 # A graph containing the pressure iteration cannot be a child
                 # graph. Capture the two conditional loops inline instead.
@@ -858,7 +859,7 @@ class FullSWESolver(NativeTransportAPI):
         return dict(edges_s=edges, counts=self._fields["dt_histogram"].numpy().tolist())
 
     def cumulative_accounting(self):
-        if self.device.is_cuda:
+        if self.q.device.is_cuda:
             rain, soil, storage, incoming, outgoing, evaporation = readback.raster_totals(self)
         else:
             rain = self._integrate(self._fields["rain_sum"].numpy())

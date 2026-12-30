@@ -1,0 +1,265 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""FloodWarp's structured Hancock model with a resident direct Vulkan plan."""
+
+from time import perf_counter
+
+import numpy as np
+
+from floodwarp.fv2_solver import HancockSolver
+
+
+class VulkanHancock(HancockSolver):
+    """Reuse the native input validation, physical identity and restart codec.
+
+    The host fields hold inputs and explicit snapshots. The direct worker
+    owns the accepted state between output times. No Warp solver is launched.
+    """
+
+    backend = "direct_vulkan"
+
+    def __init__(self, *, device, structures=(), execution_mode="auto", **options):
+        try:
+            from gpu_execution.surface import Surface
+        except ImportError as exc:
+            raise ImportError("Install the GPU Execution direct Vulkan wheel alongside FloodWarp") from exc
+        if not hasattr(Surface, "step"):
+            raise RuntimeError("Update GPU Execution to the release with Hancock step and restart statistics")
+        if structures or options.get("implicit_gravity") or options.get("routed_contact_infiltration"):
+            raise NotImplementedError("Vulkan requires explicit Hancock without structures or routed contact losses")
+        if options.get("compact_step") is False:
+            raise NotImplementedError("The historical Warp step schedule is unavailable on Vulkan")
+        self._surface = Surface
+        self._plan = None
+        self._ledger = None
+        self._slots = {}
+        self._closed = False
+        self._restoring = False
+        # Only allocate native input/checkpoint arrays on the host. In
+        # particular there is no Warp reconstruction or flux workspace.
+        super().__init__(device="cpu", execution_mode=execution_mode, **options)
+        if (self.flux_scheme != "contact_hll" or self.free_boundary_reconstruction != "one_sided"
+                or self.stage_boundary_momentum != "velocity_extrapolation" or self._mixed_flux
+                or self._mixed_predictor):
+            raise NotImplementedError("Vulkan requires FP64 contact-HLL, one-sided free faces and velocity extrapolation")
+        self.device = "vulkan:0"
+
+    def _allocate_muscl_workspace(self, compact):
+        # Rust allocates the workspace once, after the last input setter.
+        pass
+
+    def configure_execution(self, *, mode, tile_size=8, dense_fraction=0.65):
+        if mode not in ("auto", "dense"):
+            raise NotImplementedError(f"Unsupported Vulkan execution mode {mode!r}")
+        self.execution_mode = "dense"
+        self._tiles = self._hybrid = None
+
+    def execution_diagnostics(self):
+        result = dict(backend=self.backend, device=str(self.device), execution=self.execution_mode)
+        if self._plan is not None:
+            result.update(adapter=self._plan.settings["device"], allocated_bytes=self._plan.settings["allocated_bytes"])
+        return result
+
+    def prepare(self):
+        """Upload the current inputs once. Further intervals reuse the same plan."""
+        if self._closed:
+            raise RuntimeError("Vulkan solver is closed")
+        if self._plan is None:
+            state = dict(configuration=self._configuration(), time=self.time, steps=self.steps,
+                         initial_volume=self.initial_volume, rain_times=self._times, rain_rates=self._rates,
+                         arrays={key: field.numpy() for key, field in self._fields.items()})
+            self._plan = self._surface.from_floodwarp(state)
+        return self._plan.settings
+
+    def _discard_plan(self):
+        self._slots.clear()
+        if self._plan is not None:
+            self._plan.close()
+            self._plan = None
+        self._ledger = None
+
+    def close(self):
+        self._discard_plan()
+        self._closed = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def _bind_inputs(self):
+        if self._plan is not None and not self._restoring:
+            if self.steps:
+                self._download()
+            self._discard_plan()
+
+    def set_water_depth(self, *, depth):
+        if not self.steps:
+            self._bind_inputs()
+        super().set_water_depth(depth=depth)
+
+    def set_momentum(self, *, hu, hv):
+        if not self.steps:
+            self._bind_inputs()
+        super().set_momentum(hu=hu, hv=hv)
+
+    def _boundary(self, *, axis, values, stage):
+        if not stage:
+            self._bind_inputs()
+        super()._boundary(axis=axis, values=values, stage=stage)
+        if stage and self._plan is not None:
+            self._plan.set_stages(stage_x=self._fields["stages_x"].numpy().reshape(self._plan.x_faces),
+                                  stage_y=self._fields["stages_y"].numpy().reshape(self._plan.y_faces))
+
+    def set_source_rates(self, *, rain=None, infil=None):
+        super().set_source_rates(rain=rain, infil=infil)
+        if self._plan is not None:
+            self._plan.set_source_rates(rain=self._fields["rain"].numpy().reshape(self._shape),
+                                        infiltration=self._fields["infil"].numpy().reshape(self._shape))
+
+    def set_rainfall_spatial_multiplier(self, *, multiplier):
+        self._bind_inputs()
+        super().set_rainfall_spatial_multiplier(multiplier=multiplier)
+
+    def set_rainfall_hyetograph(self, *, times_s, rates_m_s):
+        self._bind_inputs()
+        super().set_rainfall_hyetograph(times_s=times_s, rates_m_s=rates_m_s)
+
+    def set_stage_series(self, *, axis, series):
+        self._bind_inputs()
+        super().set_stage_series(axis=axis, series=series)
+
+    def set_exponential_infiltration(self, *, f0, fd, conductivity):
+        self._bind_inputs()
+        super().set_exponential_infiltration(f0=f0, fd=fd, conductivity=conductivity)
+
+    def _advance(self, duration, max_steps, single):
+        setup = self._plan is None
+        start = perf_counter()
+        settings = self.prepare()
+        setup_seconds = perf_counter() - start if setup else 0.
+        if single:
+            report = self._plan.step(duration)
+        else:
+            report = self._plan.run(duration, max_steps=max_steps, statistics=True)
+        self.time = report["time_s"]
+        self.steps = report["total_steps"]
+        self.last_cuda_graph = False
+        self._fields["fv2_cfl_predictor"].fill_(report["next_dt"])
+        self._fields["dt_histogram"].numpy()[:] += report["dt_histogram"]
+        self._ledger = dict(rain=report["rain_m3"], infiltration=report["infiltration_m3"],
+                            boundary_inflow=report["boundary_inflow_m3"], boundary_outflow=report["boundary_outflow_m3"],
+                            storage=report["water_m3"], residual=-report["balance_error_m3"])
+        return dict(steps=report["steps"], time_s=self.time, loop_seconds=report["solve_s"],
+                    compilation_seconds=0., graph_capture_seconds=0., setup_seconds=setup_seconds,
+                    pipeline_seconds=settings["pipeline_s"] if setup else 0.,
+                    balance_check_seconds=report["balance_check_s"], dt_min_s=report["minimum_dt"],
+                    dt_max_s=report["maximum_dt"], dt_mean_s=report["elapsed"] / report["steps"],
+                    dt_rms_s=float(report["dt_rms_s"]), host_state_syncs=report["batches"],
+                    cuda_graph=False, cpu_graph=False, rejected_cfl_trials=report["rejected_cfl_trials"],
+                    backend=self.backend, adapter=settings["device"])
+
+    def run_device_loop(self, *, duration, use_cuda_graph=None, max_steps=10000000, track_flux=False,
+                        on_accepted_step=None, use_cpu_graph=False):
+        if use_cpu_graph or use_cuda_graph or track_flux or on_accepted_step is not None:
+            raise NotImplementedError("Vulkan uses recorded device batches without Warp graphs or host callbacks")
+        return self._advance(duration, max_steps, False)
+
+    def step(self, *, remaining_time=None, fixed_dt=None):
+        cap = self.maximum_dt if fixed_dt is None else float(fixed_dt)
+        if remaining_time is not None:
+            cap = min(cap, remaining_time)
+        return self._advance(cap, 1, True)["dt_mean_s"]
+
+    def get_conservative_state(self):
+        if self._plan is None:
+            return super().get_conservative_state()
+        return self._plan.get_conservative_state()
+
+    def get_water_depth(self):
+        if self._plan is None:
+            return super().get_water_depth()
+        return self._plan.get_water_depth()
+
+    def get_momentum(self):
+        state = self.get_conservative_state()
+        return state[..., 1], state[..., 2]
+
+    def get_qx(self):
+        return super().get_qx() if self._plan is None else self._plan.get_face_discharge()["qx"]
+
+    def get_qy(self):
+        return super().get_qy() if self._plan is None else self._plan.get_face_discharge()["qy"]
+
+    def get_max_water_depth(self):
+        return super().get_max_water_depth() if self._plan is None else self._plan.get_max_water_depth()
+
+    def cumulative_infiltration_m(self):
+        if self._plan is None:
+            return super().cumulative_infiltration_m()
+        return self._plan.get_infiltration_depth()
+
+    def cumulative_accounting(self):
+        if self._ledger is not None:
+            return self._ledger.copy()
+        return super().cumulative_accounting()
+
+    def get_cumulative_face_volumes(self):
+        if self._plan is None:
+            return super().get_cumulative_face_volumes()
+        return self._plan.get_cumulative_face_volumes()
+
+    def _download(self):
+        q, peak = self._plan.get_state_and_peak()
+        self.q.numpy()[:] = q.reshape(-1, 3)
+        self._fields["maximum"].numpy()[:] = peak.ravel()
+        for name, data in self._plan.get_water_ledger().items():
+            self._fields[name].numpy()[:] = data.ravel()
+        flux = self._plan.get_face_discharge()
+        volume = self._plan.get_cumulative_face_volumes()
+        for axis in ("x", "y"):
+            self._fields["flux_" + axis].numpy()[:, 0] = flux["q" + axis].ravel()
+            self._fields["volume_" + axis].numpy()[:] = volume["q" + axis].ravel()
+
+    def capture_state(self):
+        if self._plan is not None:
+            self._download()
+        return super().capture_state()
+
+    def restore_state(self, *, state):
+        self._restoring = True
+        try:
+            super().restore_state(state=state)
+        finally:
+            self._restoring = False
+        self._discard_plan()
+
+    def capture_device_state(self, *, slot=None):
+        self.prepare()
+        state = {} if slot is None else self._slots.setdefault(slot, {})
+        checkpoint = self._plan.checkpoint()
+        if state:
+            state["checkpoint"].release()
+        state.update(checkpoint=checkpoint, time=self.time, steps=self.steps, ledger=self._ledger,
+                     histogram=self._fields["dt_histogram"].numpy().copy(),
+                     proposal=self._fields["fv2_cfl_predictor"].numpy().copy(),
+                     forcing={key: self._fields[key].numpy().copy()
+                              for key in ("rain", "infil", "stages_x", "stages_y")})
+        return state
+
+    def restore_device_state(self, *, state):
+        if self._plan is None or state.get("checkpoint") is None:
+            raise ValueError("Device checkpoint requires the original Vulkan plan")
+        self._plan.restore(state["checkpoint"])
+        self.time, self.steps = state["time"], state["steps"]
+        self._fields["dt_histogram"].assign(state["histogram"])
+        self._fields["fv2_cfl_predictor"].assign(state["proposal"])
+        for name, values in state["forcing"].items():
+            self._fields[name].assign(values)
+        self._ledger = state["ledger"]
+
+    def _validate_transport_receipts(self):
+        raise NotImplementedError("Vulkan does not export per-stage transport receipts")
+
+    def _enqueue_step(self):
+        raise NotImplementedError("Use Vulkan step or run_device_loop")

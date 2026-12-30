@@ -1,0 +1,108 @@
+"""Set FLOODWARP_VULKAN=1 with an installed direct release worker."""
+
+import os
+
+import numpy as np
+import pytest
+
+from floodwarp import create_overland_solver
+from floodwarp.inputs import terrain_from_array
+from floodwarp.model import advance, create_model, diagnostics, load_checkpoint, save_checkpoint
+
+
+def test_unsupported_vulkan_methods_are_explicit():
+    for method in ("li", "fv1", "fv2"):
+        with pytest.raises(NotImplementedError, match="Hancock"):
+            create_overland_solver(solver_method=method, device="vulkan:0")
+
+
+hardware = pytest.mark.skipif(os.environ.get("FLOODWARP_VULKAN") != "1", reason="requires FP64 Vulkan")
+
+
+def storm(device):
+    y, x = np.indices((8, 29))
+    terrain = terrain_from_array(elevation=0.002 * (x + y), dx=1.1, dy=1.5,
+                                 row_order="south_to_north", vertical_datum="local")
+    west = np.zeros((8, 30), dtype=int)
+    west[:, 0] = 3
+    west[:, -1] = 1
+    model = create_model(terrain=terrain, device=device, initial_depth=np.where(x < 8, 0.2, 0.0),
+                         rainfall_series=([0., 0.3, 0.9], [0., 0.001, 0.]),
+                         rainfall_end_behavior="finite_support", stage_datum="local", boundary_qx=west,
+                         stage_series_qx=([0., 0.5, 2.], [0.2, 0.4, 0.2]), explicit_maximum_dt=0.25)
+    model.solver.set_exponential_infiltration(f0=1.e-4, fd=0.002, conductivity=2.e-5)
+    model.solver.set_rainfall_spatial_multiplier(multiplier=0.5 + 0.01*x)
+    return model
+
+
+@hardware
+def test_public_advance_and_rollback():
+    model = storm("vulkan:0")
+    with model.solver as solver:
+        dt = solver.step()
+        assert solver.steps == 1 and 0. < dt < 0.25
+        saved = solver.capture_device_state(slot="base")
+        result = advance(model=model, end_time=1.5)
+        assert result["backend"] == "direct_vulkan" and result["setup_seconds"] == 0.
+        expected = solver.get_conservative_state()
+        assert abs(diagnostics(model=model)["residual_m3"]) < 1.e-10
+        solver.set_source_rates(rain=0.005)
+        with pytest.raises(RuntimeError, match="step limit"):
+            solver.run_device_loop(duration=3., max_steps=1)
+        solver.restore_device_state(state=saved)
+        assert solver.time == dt
+        advance(model=model, end_time=1.5)
+        np.testing.assert_allclose(solver.get_conservative_state(), expected, atol=1.e-12)
+        assert sum(solver.get_timestep_histogram()["counts"]) == solver.steps
+        assert not solver.capture_state()["arrays"]["rain"].any()
+
+
+@hardware
+@pytest.mark.skipif(os.environ.get("FLOODWARP_CUDA_RESTART") != "1", reason="requires NVIDIA Warp")
+def test_cuda_vulkan_checkpoint_round_trip(tmp_path):
+    cuda = storm("cuda:0")
+    vk = storm("vulkan:0")
+    path = tmp_path / "storm.npz"
+    with vk.solver:
+        advance(model=cuda, end_time=0.4)
+        save_checkpoint(model=cuda, path=path)
+        load_checkpoint(model=vk, path=path)
+        advance(model=vk, end_time=0.95)
+        advance(model=cuda, end_time=0.95)
+        save_checkpoint(model=vk, path=path)
+        resumed = storm("cuda:0")
+        load_checkpoint(model=resumed, path=path)
+        for model in (cuda, resumed):
+            advance(model=model, end_time=1.5)
+        assert cuda.solver.steps == resumed.solver.steps
+        a, b = cuda.solver.capture_state(), resumed.solver.capture_state()
+        for name in ("q", "maximum", "inflow", "outflow", "soil", "rain_sum", "volume_x", "volume_y",
+                     "fv2_cfl_predictor", "dt_histogram"):
+            np.testing.assert_allclose(a["arrays"][name], b["arrays"][name], atol=1.e-7)
+        np.testing.assert_allclose(cuda.solver.get_qx(), resumed.solver.get_qx(), atol=1.e-7)
+
+
+@hardware
+def test_vulkan_raster_project(tmp_path):
+    pytest.importorskip("rasterio")
+    pytest.importorskip("matplotlib")
+    pytest.importorskip("pyproj")
+    pytest.importorskip("shapely")
+    pytest.importorskip("pyogrio")
+    import json
+    from pathlib import Path
+    import floodwarp
+    from floodwarp.ui_runner import RunConfig, execute_run
+
+    rain = tmp_path / "rain.csv"
+    rain.write_text("time_h,rainfall_mm_h\n0,360\n0.0002777777777777778,0\n")
+    dem = Path(floodwarp.__file__).parent / "ui_assets/example/dem.tif"
+    config = RunConfig(dem=str(dem), rainfall_csv=str(rain), output_parent=str(tmp_path),
+                       vertical_datum="local", device="vulkan:0", boundary="closed",
+                       duration_s=2., interval_s=1.)
+    output = tmp_path / "project"
+    execute_run(config=config, output=output)
+    saved = json.loads((output / "run_config.json").read_text())
+    assert saved["resolved"]["device"] == "vulkan:0"
+    assert saved["actual_final_time_s"] == 2.
+    assert (output / "checkpoint.npz").is_file()

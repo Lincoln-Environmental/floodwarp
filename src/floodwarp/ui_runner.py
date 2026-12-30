@@ -225,7 +225,14 @@ def boundary_preset(*, terrain, preset):
 
 def available_devices():
     import warp as wp
-    return [str(device) for device in wp.get_devices()]
+    devices = [str(device) for device in wp.get_devices()]
+    try:
+        from gpu_execution.finite_volume import executable
+    except ImportError:
+        return devices
+    if executable() is not None:
+        devices.append("vulkan:0")
+    return devices
 
 
 def resolve_device(*, requested):
@@ -301,7 +308,7 @@ def ui_cuda_graph(*, device):
     """
     import warp as wp
 
-    if not wp.get_device(device).is_cuda:
+    if device == "vulkan:0" or not wp.get_device(device).is_cuda:
         return False
     with wp.ScopedDevice(device=device):
         return wp.is_conditional_graph_supported()
@@ -535,6 +542,8 @@ def prepare_run(*, config):
         settings.update({name: options[name] for name in
                          ("bed_reconstruction", "cfl_depth_bound", "cfl_trace_revision")})
     device = resolve_device(requested=config.device)
+    if device == "vulkan:0" and (method != "fv1_hancock" or culverts or pumps):
+        raise ValueError("Direct Vulkan requires explicit Hancock without hydraulic structures")
     summary = dict(inputs=identities, solver=method, limiter=limiter, precision=precision,
         execution='sparse' if method == 'fv1' else 'dense',
         numerical_defaults=settings, numerical_profile=config.numerical_profile,

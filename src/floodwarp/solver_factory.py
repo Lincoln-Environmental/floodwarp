@@ -35,6 +35,12 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
     for the original whole-grid switch.
     """
     solver_method = canonical_solver_method(method=solver_method)
+    vulkan = str(device).startswith("vulkan")
+    if vulkan:
+        if device not in ("vulkan", "vulkan:0"):
+            raise ValueError("Use vulkan:0 for the direct FP64 worker")
+        if grid is not None or solver_method != "fv1_hancock":
+            raise NotImplementedError("Direct Vulkan requires structured explicit Hancock hydraulics")
     if explicit_minimum_dt is None:
         explicit_minimum_dt = 0. if grid is not None else 1.e-3
     if grid is not None:
@@ -63,6 +69,9 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
             methods = {"fv2": FV2Solver, "fv1_muscl_euler": MUSCLEulerSolver, "fv1_hancock": HancockSolver}
             if solver_method == "fv1_hancock":
                 options.setdefault("manning_precision", DEFAULT_HANCOCK_MANNING_PRECISION)
+            if vulkan:
+                from floodwarp.vulkan_hancock import VulkanHancock
+                return VulkanHancock(**common, structures=structures, **options)
             return methods[solver_method](**common, structures=structures, **options)
         if options.get("flux_scheme", DEFAULT_FULL_SWE_FLUX) in FV1_ENDPOINT_FLUXES:
             options.setdefault("bed_reconstruction", DEFAULT_FV1_BED_RECONSTRUCTION)

@@ -74,33 +74,8 @@ class FV2Solver(FullSWESolver):
         directional = getattr(self, "cfl_policy", "legacy") == "directional"
         control_size = k.DIRECTIONAL_CONTROL_SIZE if directional else k.LEGACY_CONTROL_SIZE
         self.ctrl = wp.zeros(control_size, dtype=wp.float64, device=self.device)
-        count = self.nx * self.ny
-        self._start = wp.zeros(count, dtype=wp.vec3d, device=self.device)
-        self._stage = wp.zeros(count, dtype=wp.vec3d, device=self.device)
-        # All neighbour reads finish in face kernels. The final Euler update
-        # only reads its own cell and can overwrite the first-stage state.
-        self._end = self._stage
-        if self.method_name == "fv1_hancock":
-            self._predicted = self._stage
-            self._fuse_prediction = True
-            self._predictor_fallback = wp.zeros(count, dtype=wp.uint8, device=self.device)
-        self._shock_flags = wp.zeros(
-            count if limiter == "adaptive" else 0, dtype=wp.int32, device=self.device
-        )
-        self._inverse = wp.empty(count, dtype=wp.float64, device=self.device)
-        # Once Hancock has reconstructed the midpoint, _inverse is dead
-        # until split_sources overwrites it on the next trial. Reuse those
-        # eight bytes per cell for a bounded (cell, outgoing faces) list.
-        self._donors = self._inverse.view(dtype=wp.vec2i)
         compact = int(getattr(self, "compact_step", False))
-        self._donor_count = wp.zeros(compact, dtype=wp.int32, device=self.device)
-        self._step_scale = wp.empty(compact, dtype=wp.vec2d, device=self.device)
-        self._slopes = [wp.zeros(count, dtype=wp.vec4d, device=self.device) for _ in range(2)]
-        self._amounts = wp.zeros(count, dtype=wp.vec2d, device=self.device)
-        self._flux = [
-            [wp.zeros_like(self._fields["flux_" + axis]) for axis in ("x", "y")]
-            for _ in range(2 if self.method_name == "fv2" else 1)
-        ]
+        self._allocate_muscl_workspace(compact)
         self._fields["fv2_cfl_predictor"] = wp.zeros(1, dtype=wp.float64, device=self.device)
         self._stage_series = {}
         self._stage_identity = {}
@@ -114,6 +89,34 @@ class FV2Solver(FullSWESolver):
             # previously occupied tiles to clear (zero fluxes, unit theta).
             # Reconfiguration and restore still force a full first sweep.
             self._tiles.previous.zero_()
+
+    def _allocate_muscl_workspace(self, compact):
+        count = self.nx * self.ny
+        self._start = wp.zeros(count, dtype=wp.vec3d, device=self.device)
+        self._stage = wp.zeros(count, dtype=wp.vec3d, device=self.device)
+        # All neighbour reads finish in face kernels. The final Euler update
+        # only reads its own cell and can overwrite the first-stage state.
+        self._end = self._stage
+        if self.method_name == "fv1_hancock":
+            self._predicted = self._stage
+            self._fuse_prediction = True
+            self._predictor_fallback = wp.zeros(count, dtype=wp.uint8, device=self.device)
+        self._shock_flags = wp.zeros(
+            count if self.limiter == "adaptive" else 0, dtype=wp.int32, device=self.device
+        )
+        self._inverse = wp.empty(count, dtype=wp.float64, device=self.device)
+        # Once Hancock has reconstructed the midpoint, _inverse is dead
+        # until split_sources overwrites it on the next trial. Reuse those
+        # eight bytes per cell for a bounded (cell, outgoing faces) list.
+        self._donors = self._inverse.view(dtype=wp.vec2i)
+        self._donor_count = wp.zeros(compact, dtype=wp.int32, device=self.device)
+        self._step_scale = wp.empty(compact, dtype=wp.vec2d, device=self.device)
+        self._slopes = [wp.zeros(count, dtype=wp.vec4d, device=self.device) for _ in range(2)]
+        self._amounts = wp.zeros(count, dtype=wp.vec2d, device=self.device)
+        self._flux = [
+            [wp.zeros_like(self._fields["flux_" + axis]) for axis in ("x", "y")]
+            for _ in range(2 if self.method_name == "fv2" else 1)
+        ]
 
     def configure_execution(self, *, mode, tile_size=8, dense_fraction=0.65):
         if self._pressure is not None and mode != "dense":
@@ -223,7 +226,7 @@ class FV2Solver(FullSWESolver):
                 raise ValueError("FV2 stage series requires increasing times and finite levels")
         self._stage_identity[axis] = [times.tolist(), levels.tolist()] if series is not None else None
         self._stage_series[axis] = [
-            wp.array(v, dtype=wp.float64, device=self.device) for v in (times, levels)
+            wp.array(v, dtype=wp.float64, device=self.q.device) for v in (times, levels)
         ]
         self._graph = None
 

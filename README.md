@@ -7,6 +7,41 @@ and limitations. They are excluded from the main release artifacts. See
 [development scope](docs/DEVELOPMENT.md), [static controls](validation/static_review/REPORT.md)
 and [reconstruction investigation](validation/static_reconstruction_review/REPORT.md).
 
+## Direct Vulkan on structured Hancock models
+
+Install the GPU Execution direct release wheel alongside FloodWarp. Build
+it from the GPU Execution checkout with
+`GPU_EXECUTION_NATIVE_WHEEL=direct python -m pip install .`.
+NVIDIA Warp and the direct worker coexist in the same environment.
+
+```python
+from floodwarp.model import advance, create_model, diagnostics
+
+model = create_model(terrain=terrain, device="vulkan:0", rainfall=1.e-5)
+with model.solver as solver:
+    solver.prepare()
+    print(solver.execution_diagnostics())
+    advance(model=model, end_time=60.)
+    print(diagnostics(model=model))
+```
+
+The same device works with `create_overland_solver` and raster projects
+using `RunConfig`. The worker starts on demand and stays resident between
+output times. Native input validation and portable checkpoint arrays use
+host memory. Read the accepted state through the public getters. Use
+`capture_device_state` and `restore_device_state` within one plan, or
+`save_checkpoint` and `load_checkpoint` for durable restarts across
+backends. Changing the forcing series or boundary types replaces the plan.
+
+This path supports explicit structured Hancock on uniform or graded grids,
+contact HLL, velocity-extrapolated stages, exponential infiltration and
+the standard limiter and timestep options. It rejects other equations,
+structures, local meshes and pressure projection. Hydraulic derivatives
+and transport stage receipts are unavailable on this device. Errors never
+select a CPU solver. To check the worker and CUDA restart on hardware, set
+`FLOODWARP_VULKAN=1 FLOODWARP_CUDA_RESTART=1` when running
+`python -m pytest tests/test_vulkan_hancock.py`.
+
 [Grid refinement](docs/grid_refinement.md) covers graded rectilinear grids,
 balanced blocks and quadtrees, active masks and conservative transfers.
 Use `create_overland_solver(grid=grid, solver_method="hancock")` for local
