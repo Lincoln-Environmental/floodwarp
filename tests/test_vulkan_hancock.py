@@ -586,9 +586,11 @@ def test_tiled_gravity_tracks_stage_rain_and_recession():
 
 
 @hardware
-def test_resident_control_trials_wetting_transpose_across_checkpoint_blocks():
+def test_resident_control_trials_wetting_transpose_across_checkpoint_blocks(monkeypatch):
     from floodwarp.hydraulic_adjoint import Observation
 
+    # Exercise recursive cuts and partial command windows with a bounded tape.
+    monkeypatch.setenv("DW_VK_SURFACE_TAPE_STEPS", "19")
     ids = [2, 3, 4, 4, 5, 6, 7, 8]
     rows = [Observation(1.85, ids, field) for field in ("q", "flux_y", "volume_x", "soil")]
     rng = np.random.default_rng(211)
@@ -799,6 +801,8 @@ def test_resident_control_trials_reverse_gauge_series(monkeypatch):
             jt = op.vjp(weights, fields=direction)
             assert op.diagnostics["reverse_intervals"] == 1
             assert op.diagnostics["reverse_replay_steps"] < 2*len(op.schedule)
+            if op.diagnostics["tape_steps"] >= len(op.schedule):
+                assert op.diagnostics["reverse_replay_steps"] == 0
             dot = sum(jt[field] @ vector for field, vector in direction.items())
             np.testing.assert_allclose(dot, op.jvp(direction) @ weights, atol=1.e-11)
             with op.linearized_trial({"manning": .025}) as trial:

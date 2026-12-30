@@ -668,8 +668,12 @@ On workers reporting `surface_retained_tape`, run the VJP immediately
 after forward recording to reuse accepted inputs. On a 7 × 11 software
 Vulkan check, the four-step and 16-step cases needed zero forward
 replays, while the corresponding VJPs following a tangent required
-four and 16. A 48-step example with two saved roots used 40 replays
-instead of 64. These were work counts. The reverse kernels still
+four and 16. With the earlier 16-state limit, 48 steps with two roots
+needed 40 replays and 214 steps with four roots needed 418. Both now
+fit the default history on this small grid and used zero replays.
+Gradients agreed with forced recomputation. With a deliberate 19-state
+limit the 43-step two-root case needed 26 replays, with a transpose
+difference of 2.8e-17. These are work counts. The reverse kernels still
 reconstruct fluxes, assess the pressure residual and apply the transpose.
 
 The tape belongs to its original checkpoint and accepted clock. Replacing
@@ -679,7 +683,9 @@ binomial checkpoint scheduler. The default tape budget is 64 MiB with
 a minimum of one state. For large cases, reserve more only when there
 is headroom for state, workspaces and checkpoints. Before preparation
 set `DW_VK_SURFACE_TAPE_MIB` and check the actual `surface_tape_steps`
-reported by the installed worker.
+reported by the installed worker. A reverse command still processes at
+most 16 states. The history can span up to 4,096 steps. Set
+`DW_VK_SURFACE_TAPE_STEPS` to a lower limit to exercise bounded replay.
 
 ### Fitting through a pressure solve
 
