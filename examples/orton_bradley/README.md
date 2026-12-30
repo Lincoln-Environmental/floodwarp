@@ -283,3 +283,85 @@ Depth and peak differed by at most 3.73e-10 m. Both peak masks agreed at
 Coastal outflow was 0.305021 m³ on each backend. The legacy predictor
 gave 0.288563 m³ in the recording above. This 5.7% early outflow change
 warrants a longer hydrograph comparison before changing defaults.
+
+### Continuous damping at the storm peak
+
+Use the 180 s snippet above with `timestep_predictor="damped"` in
+`build_model`. For the 30 s control experiment use
+`resident_trials(directory, timestep_predictor="damped")`. The
+[GTX 1050 receipt](damped_gtx1050.json) uses GPU Execution
+`b9166dfe536a953781ee90dfdd52f8bc11e9ac80` in release mode and the
+FloodWarp sources in this revision. Both implementations use the same
+midpoint acceptance test. The proposal is 0.90 times the geometric
+mean of the attempted duration and the resulting CFL limit. The first
+trial, forcing knots, outputs, maximum step and rollback rules are unchanged.
+
+**Why reject so often?** In a diagnostic 30 s run, every one of the
+127 rejected legacy proposals immediately followed an acceptance. In
+97 cases the duration increased by more than 20%. One 1 s trial gave
+a bound of 0.073 s. Its 0.0693 s retry gave a bound of 1.18 s, which
+sent the next proposal straight back to 1 s. The geometric option
+still takes 95% of the bound near equilibrium. Its 40 rejected trials
+overshot by a median of about 8%.
+
+With `DW_VK_PROFILE=1 DW_VK_PROFILE_TRIALS=1`, the 270 legacy trials
+spent 6.846 s on device, including 2.981 s on rejections. Source,
+midpoint prediction, flux, decision, donor and commit dispatches took
+1.019, 2.987, 1.985, 0.007, 0.118 and 0.723 s respectively.
+CFL reductions share prediction and flux work. Rejected trials write
+scratch fields and skip accepted updates, with no full rollback copy.
+Dense execution has no active-tile construction. Fenced wall time
+exceeded GPU time by 58 ms, including 11 ms in submission. Disable both
+profiling flags for the timings below.
+
+| 30 s recording and trials | Adaptive | Same controls | Manning × 1.01 |
+|---|---:|---:|---:|
+| Accepted / rejected | 110 / 1 | 110 / 0 | 110 / 0 |
+| Hydraulic loop, s | 3.093 | 3.049 | 3.004 |
+| Whole evaluation, s | 3.126 | 3.141 | 3.057 |
+| Gauge extraction, ms | 2.67 | 2.14 | 2.55 |
+
+The unchanged replay reproduced all 1,020 values exactly. Replacing
+roughness gave a maximum sampled change of 1.08e-5 m. The separate
+30 s public advance loops took 3.069 s on Vulkan and 3.426 s with
+CUDA graphs. Final depths differed by at most 3.54e-10 m.
+Fixed clocks still reject unstable trajectories. For forward trials
+only, `track.replay(controls=fields, adaptive_on_rejection=True)` can
+restore the initial checkpoint and recompute all outputs adaptively.
+Check `track.last_replay["adaptive_retry"]`. Keep the original strict
+clock for derivatives. These trials measure forward evaluation only.
+
+| 180 s matched public execution | Direct Vulkan | Warp CUDA graphs |
+|---|---:|---:|
+| Input and construction, s | 1.081 | 1.200 |
+| Vulkan setup, s | 0.329 | — |
+| CUDA module setup and graph capture, s | — | 33.578 + 0.059 |
+| Hydraulic loop, s | 24.498 | 23.705 |
+| Accepted / rejected | 745 / 1 | 745 / 1 |
+| ms per accepted step including retries | 32.88 | 31.82 |
+| Host progress reads | 47 | 3 |
+| Final readback, s | 0.099 | 0.008 |
+| Total including setup and readback, s | 26.072 | 58.840 |
+| Lowest sampled free memory, MiB | 3,221 | 3,139 |
+| Highest sampled temperature, °C | 89 | 90 |
+
+The sequential pair used the same three diagnostic calls and final
+fields. CUDA includes a cold module load despite cached Warp modules.
+Compare the loop rows for throughput. CUDA uploads are part of
+construction. Vulkan uploaded 178,037,348 bytes during setup. The
+receipt separates worker transfers and diagnostic times. Memory
+samples at one-second intervals cannot measure exact allocation peaks.
+The independent comparison of saved arrays took 0.156 s outside the totals.
+
+Maximum absolute water residual was 2.48e-10 m³ or smaller. Cumulative
+coastal outflow was 32.770958 and 32.771090 m³. Final depth RMS
+difference was 4.22e-6 m, maximum 1.34 mm. Maximum local differences in
+y discharge and cumulative volume were 0.0357 m²/s and 0.0964 m³.
+Three peak cells changed class at 1 mm, one at 10 mm and none at 100 mm.
+
+**Keep the predictor explicit.** Changing the clock from legacy to
+damped on Vulkan changed domain peak depth from 0.611695 to 0.580970 m,
+coastal volume by −1.2% and the number of cells at or above 100 mm
+from 245 to 233. Backend agreement alone cannot establish temporal
+accuracy. Check timestep refinement and local discharge sensitivity
+before changing an existing calibration.

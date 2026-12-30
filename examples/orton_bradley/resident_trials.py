@@ -8,17 +8,18 @@ from examples.orton_bradley.run_model import build_model
 from floodwarp.hydraulic_adjoint import Observation
 
 
-def resident_trials(directory):
+def resident_trials(directory, *, timestep_predictor="legacy"):
     """Evaluate one matched replay and one roughness perturbation, in sequence."""
     start = perf_counter()
     model = build_model(directory=directory, method="hancock", device="vulkan:0",
-                        maximum_dt=1., rainfall_start_s=86250.)
+                        maximum_dt=1., rainfall_start_s=86250., timestep_predictor=timestep_predictor)
     with model.solver as solver:
         construction = perf_counter() - start
         begin = perf_counter()
         settings = solver.prepare()
         setup = perf_counter() - begin
-        receipt = dict(construction_s=construction, setup_s=setup, device=settings["device"],
+        receipt = dict(timestep_predictor=timestep_predictor, construction_s=construction, setup_s=setup,
+                       device=settings["device"],
                        prepared_bytes=settings["allocated_bytes"], setup_transfers=solver.take_transfers())
         cells = np.flatnonzero(solver._fields["active"].numpy())
         gauges = cells[np.linspace(0, len(cells) - 1, 128, dtype=int)]

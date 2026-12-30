@@ -721,7 +721,8 @@ class HancockSolver(FV2Solver):
         """Use compact_step=False to replay the original face-by-face schedule.
 
         timestep_predictor="geometric" damps large changes in proposed step
-        duration. Both predictors use the same midpoint CFL acceptance test.
+        duration. "damped" continuously proposes 0.90 * sqrt(dt * bound).
+        All predictors use the same midpoint CFL acceptance test.
 
         implicit_gravity=True selects the experimental full-SWE pressure
         projection with explicit advection on a uniform square-cell raster.
@@ -742,9 +743,11 @@ class HancockSolver(FV2Solver):
         if cfl_policy not in ("legacy", "directional"):
             raise ValueError("Hancock CFL policy must be legacy or directional")
         self.cfl_policy = cfl_policy
-        if timestep_predictor not in ("legacy", "geometric"):
-            raise ValueError("Hancock timestep_predictor must be legacy or geometric")
-        self._geometric_timestep = int(timestep_predictor == "geometric")
+        predictors = ("legacy", "geometric", "damped")
+        if timestep_predictor not in predictors:
+            raise ValueError("Hancock timestep_predictor must be legacy, geometric or damped")
+        self._geometric_timestep = predictors.index(timestep_predictor)
+        self.timestep_predictor = timestep_predictor
         super().__init__(limiter=limiter, **options)
         if not isinstance(implicit_gravity, bool):
             raise ValueError("implicit_gravity must be a boolean")
@@ -808,7 +811,7 @@ class HancockSolver(FV2Solver):
         if self._routed_contact_infiltration:
             configuration["routed_contact_infiltration"] = True
         if self._geometric_timestep:
-            configuration["timestep_predictor"] = "geometric"
+            configuration["timestep_predictor"] = self.timestep_predictor
         return configuration
 
     def predictor_fallback_cells(self):

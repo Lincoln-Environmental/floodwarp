@@ -19,7 +19,7 @@ def test_unsupported_vulkan_methods_are_explicit():
 hardware = pytest.mark.skipif(os.environ.get("FLOODWARP_VULKAN") != "1", reason="requires FP64 Vulkan")
 
 
-def storm(device):
+def storm(device, *, timestep_predictor="legacy"):
     y, x = np.indices((8, 29))
     terrain = terrain_from_array(elevation=0.002 * (x + y), dx=1.1, dy=1.5,
                                  row_order="south_to_north", vertical_datum="local")
@@ -27,6 +27,7 @@ def storm(device):
     west[:, 0] = 3
     west[:, -1] = 1
     model = create_model(terrain=terrain, device=device, initial_depth=np.where(x < 8, 0.2, 0.0),
+                         timestep_predictor=timestep_predictor,
                          rainfall_series=([0., 0.3, 0.9], [0., 0.001, 0.]),
                          rainfall_end_behavior="finite_support", stage_datum="local", boundary_qx=west,
                          stage_series_qx=([0., 0.5, 2.], [0.2, 0.4, 0.2]), explicit_maximum_dt=0.25)
@@ -427,3 +428,30 @@ def test_stationary_front_initial_momentum_on_accepted_clock():
         np.testing.assert_allclose(lower, minus, atol=1.e-8)
         np.testing.assert_allclose((upper - lower) / (2 * epsilon),
                                    (plus - minus) / (2 * epsilon), atol=5.e-7)
+
+
+@hardware
+def test_cfl_violation_can_restart_a_forward_trial_without_changing_the_reference():
+    from floodwarp.hydraulic_adjoint import Observation
+    from gpu_execution.surface import ReplayCFLViolation
+
+    rows = [Observation(.2, [0, 8]), Observation(.4, [1, 8], "volume_x")]
+    with storm("vulkan:0", timestep_predictor="damped").solver as fresh:
+        fresh.set_water_depth(depth=4.)
+        q = fresh.get_conservative_state()
+        with fresh.record_trajectory(rows) as reference:
+            expected = reference.predictions.copy()
+            steps = fresh.steps
+    with storm("vulkan:0", timestep_predictor="damped").solver as solver, solver.record_trajectory(rows) as track:
+        before = solver.get_conservative_state()
+        with pytest.raises(ReplayCFLViolation):
+            track.replay(controls={"q": q})
+        assert track.last_replay is None
+        trial = track.replay(controls={"q": q}, adaptive_on_rejection=True)
+        assert track.last_replay["adaptive_retry"] and track.last_replay["steps"] == steps
+        np.testing.assert_array_equal(trial, expected)
+        np.testing.assert_array_equal(solver.get_conservative_state(), before)
+        np.testing.assert_array_equal(track.replay(), track.predictions)
+        with pytest.raises(ValueError, match="unprepared"):
+            track.replay(controls={"bed": 1.}, adaptive_on_rejection=True)
+        assert track.last_replay is None

@@ -209,9 +209,10 @@ def make_solver(*, device, mode, **options):
     return solver
 
 
-def test_geometric_dense_and_hybrid_match_through_rain_retries_and_restart(device):
+@pytest.mark.parametrize("predictor", ["geometric", "damped"])
+def test_geometric_dense_and_hybrid_match_through_rain_retries_and_restart(device, predictor):
     policy = 'directional'
-    options = dict(device=device, timestep_predictor="geometric", cfl_policy=policy)
+    options = dict(device=device, timestep_predictor=predictor, cfl_policy=policy)
     dense = make_solver(mode="dense", **options)
     hybrid = make_solver(mode="hybrid", **options)
     for end in (0.69, 1.2, 1.8):
@@ -222,7 +223,7 @@ def test_geometric_dense_and_hybrid_match_through_rain_retries_and_restart(devic
         assert fingerprint(dense) == fingerprint(hybrid)
         if end == 0.69:
             assert left["rejected_cfl_trials"] > 0
-            assert dense.numerical_configuration()["timestep_predictor"] == "geometric"
+            assert dense.numerical_configuration()["timestep_predictor"] == predictor
             hybrid = make_solver(mode="hybrid", **options)
             hybrid.restore_state(state=dense.capture_state())
     budget = dense.cumulative_accounting()

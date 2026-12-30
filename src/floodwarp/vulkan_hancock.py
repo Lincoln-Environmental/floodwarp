@@ -448,7 +448,8 @@ class VulkanTrajectory:
         self.times = {}
         self.last_replay = None
         self.diagnostics = dict(steps=0, rejected_cfl_trials=0, loop_seconds=0., balance_check_seconds=0.,
-                                host_state_syncs=0, replay_steps=0, gauge_bytes=self.predictions.nbytes)
+                                host_state_syncs=0, replay_steps=0, gauge_bytes=self.predictions.nbytes,
+                                maximum_balance_error_m3=0., gauge_seconds=0.)
         clocks = []
         try:
             for index, target in enumerate(self.targets):
@@ -459,7 +460,11 @@ class VulkanTrajectory:
                     self.diagnostics[key] += row[key]
                 clocks.append(row["schedule"])
                 self.times[target] = self.diagnostics["steps"]
+                self.diagnostics["maximum_balance_error_m3"] = max(
+                    self.diagnostics["maximum_balance_error_m3"], abs(solver._ledger["residual"]))
+                sampling = perf_counter()
                 _sample(solver._plan, self.rows[target], self.predictions)
+                self.diagnostics["gauge_seconds"] += perf_counter() - sampling
             self.schedule = np.concatenate(clocks)
             self.diagnostics.update(checkpoints=len(self.slots), schedule_bytes=self.schedule.nbytes)
         except BaseException:
@@ -517,12 +522,15 @@ class VulkanTrajectory:
                     fields[name] = solver._fields[name].numpy().reshape(solver._shape)
             solver.set_exponential_infiltration(**fields)
 
-    def replay(self, observations=None, *, controls=None):
+    def replay(self, observations=None, *, controls=None, adaptive_on_rejection=False):
         """Sample on the exact accepted clock, optionally with replacement fields.
 
         Trials start at the original initial state. A trial violating the
-        midpoint CFL limit fails. Always restore the live model on return.
+        midpoint CFL limit fails by default. For forward predictions only,
+        adaptive_on_rejection restarts from the initial slot on a CFL failure.
+        The retried clock is independent of the recorded derivative trajectory.
         """
+        self.last_replay = None
         if not self.slots:
             raise RuntimeError("Vulkan trajectory is closed")
         if observations is None:
@@ -532,38 +540,20 @@ class VulkanTrajectory:
             if not rows.keys() <= self.times.keys():
                 raise ValueError("Sampling must use existing output times")
         solver = self.solver
-        self.last_replay = None
         start_time = perf_counter()
-        timings = dict(steps=0, loop_seconds=0., balance_check_seconds=0., host_state_syncs=0,
-                       control_seconds=0., gauge_seconds=0., gauge_bytes=result.nbytes,
-                       maximum_balance_error_m3=0.)
         live = solver.capture_device_state()
         try:
-            first = self.targets.index(min(rows))
-            last = self.targets.index(max(rows))
-            start = 0 if controls else max(index for index in self.slots if index <= first)
-            solver.restore_device_state(state=self.slots[start])
-            if controls:
-                binding = perf_counter()
-                self._bind_trial(controls)
-                timings["control_seconds"] = perf_counter() - binding
-            for index in range(start, last + 1):
-                target = self.targets[index]
-                if not controls and index + 1 in self.slots:
-                    solver.restore_device_state(state=self.slots[index + 1])
-                else:
-                    begin = self.times[self.targets[index-1]] if index else 0
-                    clock = self.schedule[begin:self.times[target]]
-                    row = solver._advance(target-solver.time, len(clock), False, schedule=clock)
-                    self.diagnostics["replay_steps"] += row["steps"]
-                    for key in ("steps", "loop_seconds", "balance_check_seconds", "host_state_syncs"):
-                        timings[key] += row[key]
-                    timings["maximum_balance_error_m3"] = max(timings["maximum_balance_error_m3"],
-                                                              abs(solver._ledger["residual"]))
-                if target in rows:
-                    sampling = perf_counter()
-                    _sample(solver._plan, rows[target], result)
-                    timings["gauge_seconds"] += perf_counter() - sampling
+            if adaptive_on_rejection and controls:
+                from gpu_execution.surface import ReplayCFLViolation
+
+                try:
+                    timings = self._evaluate(rows, result, controls, adaptive=False)
+                except ReplayCFLViolation:
+                    failed = perf_counter() - start_time
+                    timings = self._evaluate(rows, result, controls, adaptive=True)
+                    timings["failed_replay_seconds"] = failed
+            else:
+                timings = self._evaluate(rows, result, controls, adaptive=False)
         finally:
             try:
                 solver.restore_device_state(state=live)
@@ -572,6 +562,43 @@ class VulkanTrajectory:
         timings["wall_seconds"] = perf_counter() - start_time
         self.last_replay = timings
         return result
+
+    def _evaluate(self, rows, result, controls, *, adaptive):
+        solver = self.solver
+        timings = dict(adaptive_retry=adaptive, rejected_cfl_trials=0,
+                       steps=0, loop_seconds=0., balance_check_seconds=0., host_state_syncs=0,
+                       control_seconds=0., gauge_seconds=0., gauge_bytes=result.nbytes,
+                       maximum_balance_error_m3=0.)
+        first = self.targets.index(min(rows))
+        last = self.targets.index(max(rows))
+        start = 0 if controls else max(index for index in self.slots if index <= first)
+        solver.restore_device_state(state=self.slots[start])
+        if controls:
+            binding = perf_counter()
+            self._bind_trial(controls)
+            timings["control_seconds"] = perf_counter() - binding
+        for index in range(start, last + 1):
+            target = self.targets[index]
+            if not controls and index + 1 in self.slots:
+                solver.restore_device_state(state=self.slots[index + 1])
+            else:
+                if adaptive:
+                    row = solver.run_device_loop(duration=target-solver.time)
+                    timings["rejected_cfl_trials"] += row["rejected_cfl_trials"]
+                else:
+                    begin = self.times[self.targets[index-1]] if index else 0
+                    clock = self.schedule[begin:self.times[target]]
+                    row = solver._advance(target-solver.time, len(clock), False, schedule=clock)
+                    self.diagnostics["replay_steps"] += row["steps"]
+                for key in ("steps", "loop_seconds", "balance_check_seconds", "host_state_syncs"):
+                    timings[key] += row[key]
+                timings["maximum_balance_error_m3"] = max(timings["maximum_balance_error_m3"],
+                                                          abs(solver._ledger["residual"]))
+            if target in rows:
+                sampling = perf_counter()
+                _sample(solver._plan, rows[target], result)
+                timings["gauge_seconds"] += perf_counter() - sampling
+        return timings
 
     def close(self):
         for state in self.slots.values():
