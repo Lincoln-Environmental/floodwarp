@@ -42,11 +42,14 @@ class VulkanHancock(HancockSolver):
         # Only allocate native input/checkpoint arrays on the host. In
         # particular there is no Warp reconstruction or flux workspace.
         super().__init__(device="cpu", execution_mode=execution_mode, **options)
+        self._validate_native_scheme()
+        self.device = "vulkan:0"
+
+    def _validate_native_scheme(self):
         if (self.flux_scheme != "contact_hll" or self.free_boundary_reconstruction != "one_sided"
                 or self.stage_boundary_momentum != "velocity_extrapolation" or self._mixed_flux
                 or self._mixed_predictor):
             raise NotImplementedError("Vulkan requires FP64 contact-HLL, one-sided free faces and velocity extrapolation")
-        self.device = "vulkan:0"
 
     def _allocate_pressure(self, local_switching):
         # The worker allocates shared pressure and band scratch after input binding.

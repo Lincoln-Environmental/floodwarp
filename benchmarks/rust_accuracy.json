@@ -1,0 +1,590 @@
+{
+  "floodwarp": "546847ca5f3d6a072c12ae6ea7c7a795ddfc53fc",
+  "gpu_execution": "6447df1d904e71877e645c060dbc6c6778087689",
+  "runner": "EPYC 7763 (4 SMT threads on two exposed cores), rustc 1.100.1",
+  "run": 52737375178,
+  "job": 163221749019,
+  "runs": [
+    {
+      "method": "packed",
+      "device": "rust:cpu",
+      "cap": null,
+      "predictor": "cell",
+      "policy": "hydraulic",
+      "wall_s": 9.636352493000004,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 15,
+        "rejected_cfl_trials": 0,
+        "cells": 37882120,
+        "faces": 76966702,
+        "rebuilds": 1,
+        "list_s": 0.003411796,
+        "loop_seconds": 9.582879727,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 270,
+        "pressure_iterations": 1623,
+        "pressure_max_residual_ratio": 0.9985662292568759,
+        "pressure_prepare_s": 1.910521950999998,
+        "pressure_s": 1.2815143179999993,
+        "correction_s": 0.044784158000000004,
+        "subcycle_predictor": "cell",
+        "subcycle_cells": 62620,
+        "substeps": 281,
+        "rejected_substeps": 266,
+        "setup_seconds": 0.01895390300001054,
+        "interval_seconds": 9.636314392999992
+      },
+      "budget": {
+        "storage": 233003.35660213497,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14400,
+        "boundary_outflow": 903.8942759396715,
+        "residual": 1.1420343071222305e-7
+      },
+      "error_vs_50ms": {
+        "max_depth_error_m": 0.0718798731985249,
+        "mean_abs_depth_error_m": 0.0000022868588238251082,
+        "channel_mean_abs_depth_error_m": 0.00027788073281439786,
+        "flooded_plain_mean_abs_depth_error_m": 0.0016934330336631474,
+        "relative_l1_h_hu_hv": [
+          0.000981470510218169,
+          0.0034434871592887955,
+          0.040447646493832895
+        ],
+        "floodplain_over_5cm_m2": 850,
+        "extent_disagreement_m2": 50,
+        "rms_depth_m": 0.00039214067146374265
+      }
+    },
+    {
+      "method": "packed",
+      "device": "cpu",
+      "cap": null,
+      "predictor": "cell",
+      "policy": "hydraulic",
+      "wall_s": 25.130392718000024,
+      "stats": {
+        "steps": 15,
+        "duration_s": 120,
+        "cuda_graph": false,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 270,
+        "pressure_iterations": 1623,
+        "pressure_max_residual_ratio": 0.998566224627239,
+        "substeps": 281,
+        "subcycle_cells": 62620
+      },
+      "budget": {
+        "storage": 233003.35660213497,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14400,
+        "boundary_outflow": 903.8942759396716,
+        "residual": 1.1420343071222305e-7
+      },
+      "error_vs_50ms": {
+        "max_depth_error_m": 0.07187987319852424,
+        "mean_abs_depth_error_m": 0.0000022868588238251095,
+        "channel_mean_abs_depth_error_m": 0.00027788073281439563,
+        "flooded_plain_mean_abs_depth_error_m": 0.0016934330336631361,
+        "relative_l1_h_hu_hv": [
+          0.0009814705102181656,
+          0.0034434871592887843,
+          0.04044764649383225
+        ],
+        "floodplain_over_5cm_m2": 850,
+        "extent_disagreement_m2": 50,
+        "rms_depth_m": 0.00039214067146374037
+      }
+    },
+    {
+      "method": "explicit",
+      "device": "rust:cpu",
+      "cap": null,
+      "predictor": "cell",
+      "policy": "hydraulic",
+      "wall_s": 30.197096627999997,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 433,
+        "rejected_cfl_trials": 4,
+        "cells": 133089224,
+        "faces": 267329506,
+        "rebuilds": 1,
+        "list_s": 0.003444183,
+        "loop_seconds": 30.147463176,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "setup_seconds": 0.01514365899998893,
+        "interval_seconds": 30.19707411600001
+      },
+      "budget": {
+        "storage": 233003.31938140202,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14399.999999999996,
+        "boundary_outflow": 903.9314966722361,
+        "residual": 1.1458178050816059e-7
+      },
+      "error_vs_50ms": {
+        "max_depth_error_m": 0.01129860400056698,
+        "mean_abs_depth_error_m": 4.163803220258215e-7,
+        "channel_mean_abs_depth_error_m": 0.00009216062142093549,
+        "flooded_plain_mean_abs_depth_error_m": 0.00028626305675787664,
+        "relative_l1_h_hu_hv": [
+          0.0001787014584572932,
+          0.0009896039004073582,
+          0.015079223191608699
+        ],
+        "floodplain_over_5cm_m2": 900,
+        "extent_disagreement_m2": 0,
+        "rms_depth_m": 0.00007006642057662827
+      }
+    },
+    {
+      "method": "subcycled",
+      "device": "rust:cpu",
+      "cap": null,
+      "predictor": "cell",
+      "policy": "hydraulic",
+      "wall_s": 7.398812177999986,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 15,
+        "rejected_cfl_trials": 0,
+        "cells": 31369640,
+        "faces": 63714398,
+        "rebuilds": 1,
+        "list_s": 0.003440779,
+        "loop_seconds": 7.349417986,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 0,
+        "pressure_levels": 0,
+        "pressure_solves": 0,
+        "pressure_iterations": 0,
+        "pressure_max_residual_ratio": 0,
+        "pressure_prepare_s": 0,
+        "pressure_s": 0,
+        "correction_s": 0,
+        "subcycle_predictor": "cell",
+        "subcycle_cells": 62620,
+        "substeps": 439,
+        "rejected_substeps": 4,
+        "setup_seconds": 0.015117817999993122,
+        "interval_seconds": 7.398792901999997
+      },
+      "budget": {
+        "storage": 233003.31796940198,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14399.999999999996,
+        "boundary_outflow": 903.9329086728263,
+        "residual": 1.1402880772948265e-7
+      },
+      "error_vs_50ms": {
+        "max_depth_error_m": 0.010907185230894179,
+        "mean_abs_depth_error_m": 0.0000014583505853584932,
+        "channel_mean_abs_depth_error_m": 0.00009098909002856021,
+        "flooded_plain_mean_abs_depth_error_m": 0.00028502716255984697,
+        "relative_l1_h_hu_hv": [
+          0.0006258926341131421,
+          0.001120915645312311,
+          0.020937422500376373
+        ],
+        "floodplain_over_5cm_m2": 900,
+        "extent_disagreement_m2": 0,
+        "rms_depth_m": 0.00006848790436388822
+      }
+    },
+    {
+      "method": "packed",
+      "device": "rust:cpu",
+      "cap": null,
+      "predictor": "face",
+      "policy": "hydraulic",
+      "wall_s": 7.678499501999994,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 15,
+        "rejected_cfl_trials": 0,
+        "cells": 25170260,
+        "faces": 51099224,
+        "rebuilds": 1,
+        "list_s": 0.00340303,
+        "loop_seconds": 7.628112962,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 277,
+        "pressure_iterations": 1647,
+        "pressure_max_residual_ratio": 0.9685621881654002,
+        "pressure_prepare_s": 1.3028488590000011,
+        "pressure_s": 1.3080359449999996,
+        "correction_s": 0.03601289800000003,
+        "subcycle_predictor": "face",
+        "subcycle_cells": 62620,
+        "substeps": 286,
+        "rejected_substeps": 58,
+        "setup_seconds": 0.01503293599998301,
+        "interval_seconds": 7.678481156999993
+      },
+      "budget": {
+        "storage": 233003.32693387603,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14399.99999999999,
+        "boundary_outflow": 903.9239441983968,
+        "residual": 1.1440715752542019e-7
+      },
+      "error_vs_50ms": {
+        "max_depth_error_m": 0.07329614336741275,
+        "mean_abs_depth_error_m": 0.0000022058799937017055,
+        "channel_mean_abs_depth_error_m": 0.00025885007005577425,
+        "flooded_plain_mean_abs_depth_error_m": 0.001665109320797502,
+        "relative_l1_h_hu_hv": [
+          0.0009467161419598118,
+          0.0032434770066101437,
+          0.03821625655190253
+        ],
+        "floodplain_over_5cm_m2": 850,
+        "extent_disagreement_m2": 50,
+        "rms_depth_m": 0.00041779298739390687
+      }
+    },
+    {
+      "method": "auto",
+      "device": "rust:cpu",
+      "cap": null,
+      "predictor": "face",
+      "policy": "measured",
+      "wall_s": 8.145453292000013,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 19,
+        "rejected_cfl_trials": 2,
+        "cells": 32633372,
+        "faces": 66237992,
+        "rebuilds": 5,
+        "list_s": 0.017493384,
+        "loop_seconds": 8.09226025,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 52,
+        "pressure_iterations": 297,
+        "pressure_max_residual_ratio": 0.9685621881654002,
+        "pressure_prepare_s": 0.28320121600000003,
+        "pressure_s": 0.23663299600000004,
+        "correction_s": 0.006071126,
+        "subcycle_predictor": "face",
+        "subcycle_cells": 62620,
+        "substeps": 429,
+        "rejected_substeps": 5,
+        "cpu_policy": "measured",
+        "schedules": [
+          {
+            "mode": "packed",
+            "step": 0,
+            "elapsed_s": 0,
+            "list_cells": 304552
+          },
+          {
+            "mode": "subcycled",
+            "step": 2,
+            "elapsed_s": 16,
+            "list_cells": 304552
+          },
+          {
+            "mode": "single-packed",
+            "step": 4,
+            "elapsed_s": 32,
+            "list_cells": 304552
+          },
+          {
+            "mode": "dense",
+            "step": 6,
+            "elapsed_s": 32.84836535556769,
+            "list_cells": 304552
+          },
+          {
+            "mode": "subcycled",
+            "step": 8,
+            "elapsed_s": 33.39999867451236,
+            "list_cells": 304552
+          }
+        ],
+        "setup_seconds": 0.018714864999992642,
+        "interval_seconds": 8.145435959999986
+      },
+      "budget": {
+        "storage": 233003.31787596166,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14400,
+        "boundary_outflow": 903.9330021133825,
+        "residual": 1.1379597708582878e-7
+      },
+      "error_vs_50ms": {
+        "max_depth_error_m": 0.009978832769166945,
+        "mean_abs_depth_error_m": 0.0000014345322874943542,
+        "channel_mean_abs_depth_error_m": 0.00009120058397470416,
+        "flooded_plain_mean_abs_depth_error_m": 0.0002979081353317654,
+        "relative_l1_h_hu_hv": [
+          0.000615670334112048,
+          0.001121204868685422,
+          0.020672122733203322
+        ],
+        "floodplain_over_5cm_m2": 900,
+        "extent_disagreement_m2": 0,
+        "rms_depth_m": 0.00006637792705571398
+      }
+    },
+    {
+      "method": "packed",
+      "device": "rust:cpu",
+      "cap": 2,
+      "predictor": "cell",
+      "policy": "hydraulic",
+      "wall_s": 12.260543475999953,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 60,
+        "rejected_cfl_trials": 0,
+        "cells": 48080240,
+        "faces": 97359056,
+        "rebuilds": 1,
+        "list_s": 0.003417946,
+        "loop_seconds": 12.210155441,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 270,
+        "pressure_iterations": 1626,
+        "pressure_max_residual_ratio": 0.9979803058407758,
+        "pressure_prepare_s": 1.9059822190000009,
+        "pressure_s": 1.2852536720000005,
+        "correction_s": 0.044120113,
+        "subcycle_predictor": "cell",
+        "subcycle_cells": 62620,
+        "substeps": 298,
+        "rejected_substeps": 238,
+        "setup_seconds": 0.015350581999996393,
+        "interval_seconds": 12.260524782000005
+      },
+      "budget": {
+        "storage": 233003.35442761713,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14399.999999999996,
+        "boundary_outflow": 903.8964504577672,
+        "residual": 1.1394149623811245e-7
+      },
+      "error_vs_50ms": {
+        "max_depth_error_m": 0.0693852819626048,
+        "mean_abs_depth_error_m": 0.0000015505363749178725,
+        "channel_mean_abs_depth_error_m": 0.0002987659866873988,
+        "flooded_plain_mean_abs_depth_error_m": 0.0016734573935421426,
+        "relative_l1_h_hu_hv": [
+          0.000665456787777117,
+          0.003553321173430782,
+          0.04213590940174607
+        ],
+        "floodplain_over_5cm_m2": 850,
+        "extent_disagreement_m2": 50,
+        "rms_depth_m": 0.00037542030254040235
+      }
+    },
+    {
+      "method": "explicit",
+      "device": "rust:cpu",
+      "cap": 0.1,
+      "predictor": "cell",
+      "policy": "hydraulic",
+      "wall_s": 84.25846447200001,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 1200,
+        "rejected_cfl_trials": 0,
+        "cells": 365462400,
+        "faces": 734085600,
+        "rebuilds": 1,
+        "list_s": 0.00332412,
+        "loop_seconds": 84.205563195,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "setup_seconds": 0.018224007000014808,
+        "interval_seconds": 84.25844658900002
+      },
+      "budget": {
+        "storage": 233003.31590516216,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14400,
+        "boundary_outflow": 903.9349729479749,
+        "residual": 7.869675755500793e-8
+      },
+      "error_vs_50ms": {
+        "max_depth_error_m": 0.002080472903558561,
+        "mean_abs_depth_error_m": 8.862970801860362e-8,
+        "channel_mean_abs_depth_error_m": 0.000019863497318432803,
+        "flooded_plain_mean_abs_depth_error_m": 0.00006257913916220038,
+        "relative_l1_h_hu_hv": [
+          0.000038037960123837546,
+          0.0002273494149731391,
+          0.0032299307396813476
+        ],
+        "floodplain_over_5cm_m2": 900,
+        "extent_disagreement_m2": 0,
+        "rms_depth_m": 0.000014690037030081087
+      }
+    },
+    {
+      "method": "explicit",
+      "device": "rust:cpu",
+      "cap": 0.05,
+      "predictor": "cell",
+      "policy": "hydraulic",
+      "wall_s": 166.09944819599997,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 2400,
+        "rejected_cfl_trials": 0,
+        "cells": 730924800,
+        "faces": 1468171200,
+        "rebuilds": 1,
+        "list_s": 0.003348675,
+        "loop_seconds": 166.046166322,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "setup_seconds": 0.018459430999996584,
+        "interval_seconds": 166.09943032299998
+      },
+      "budget": {
+        "storage": 233003.31492555985,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14400,
+        "boundary_outflow": 903.935952550442,
+        "residual": 7.855123840272427e-8
+      },
+      "error_vs_50ms": {
+        "max_depth_error_m": 0,
+        "mean_abs_depth_error_m": 0,
+        "channel_mean_abs_depth_error_m": 0,
+        "flooded_plain_mean_abs_depth_error_m": 0,
+        "relative_l1_h_hu_hv": [
+          0,
+          0,
+          0
+        ],
+        "floodplain_over_5cm_m2": 900,
+        "extent_disagreement_m2": 0,
+        "rms_depth_m": 0
+      }
+    }
+  ],
+  "focus": {
+    "index": 152638,
+    "xy": [
+      442.5,
+      5017.5
+    ],
+    "cell_m": [
+      5,
+      5
+    ],
+    "z": 4.042590714425522,
+    "roughness": 0.035,
+    "initial": [
+      0.367771290105687,
+      0.10330637463101959,
+      0.005290155344026135
+    ],
+    "final": [
+      [
+        0.5217132252372738,
+        0.48807328693155355,
+        0.06891112687117043
+      ],
+      [
+        0.521713225237275,
+        0.4880732869315559,
+        0.06891112687117128
+      ],
+      [
+        0.5869228995277543,
+        0.6840902661267172,
+        0.0704924133004262
+      ],
+      [
+        0.5865999670191332,
+        0.6834852566234539,
+        0.07006399179246459
+      ],
+      [
+        0.5193548188515752,
+        0.4816307569812068,
+        0.06557616817062802
+      ],
+      [
+        0.5871631515069451,
+        0.6850905825306745,
+        0.07006119976256478
+      ],
+      [
+        0.5271624391382366,
+        0.5054502323891806,
+        0.06896473224668288
+      ],
+      [
+        0.5841503897549974,
+        0.6731853359455741,
+        0.06709454755032945
+      ],
+      [
+        0.5833002305464252,
+        0.6696973897164746,
+        0.06634918436250499
+      ]
+    ]
+  },
+  "difference": {
+    "maximum": [
+      1.2212453270876722e-15,
+      5.773159728050814e-15,
+      9.146410842250652e-15
+    ],
+    "rms": [
+      4.513044708129182e-17,
+      8.928943523058956e-17,
+      1.0801480511902061e-16
+    ]
+  }
+}

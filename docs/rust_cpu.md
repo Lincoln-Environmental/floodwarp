@@ -31,7 +31,11 @@ point SURFACE_CPU_BIN at a locked release build in a source installation.
 Structured explicit Hancock uses FP64 state, contact HLL, adaptive, MC or
 minmod slopes, one-sided free outflow, velocity-extrapolated stage curves,
 spatial Manning, rainfall, exponential losses and the standard donor and
-CFL gates. Uniform and graded spacing are supported. Use dense or compact
+CFL gates. Explicit alternatives include `flux_scheme="low_froude_hll"`,
+`free_boundary_reconstruction="constant"` and `stage_boundary_momentum`
+set to `"discharge_extrapolation"` or `"characteristic"`. Characteristic
+data alone cannot prescribe a supercritical inflow or inundate dry land.
+The worker rejects these states. Use one-sided contact HLL with gravity. Uniform and graded spacing are supported. Use dense or compact
 to pin the schedule. Auto chooses between these schedules at trial boundaries.
 The work counters include rejected trials. Use capture_device_state and
 restore_device_state for a resident checkpoint or save_checkpoint and
@@ -64,10 +68,14 @@ with solver.record_trajectory(rows, linearize=True, checkpoint_budget=3) as op:
 ```
 
 The native tangent and reverse actions hold the timestep schedule and
-hydraulic branch decisions fixed. They cover initial state, roughness,
+hydraulic branch decisions fixed. They cover initial state, bed heights, roughness,
 spatial rainfall multipliers, rain and stage series and exponential
-losses. The checkpoint budget controls reverse replay. Forward steps use
-the configured worker pool and derivative accumulation runs serially.
+losses. The checkpoint budget controls reverse replay. Large explicit
+reverse passes use the same worker pool as the forward solve. They
+accumulate overlapping contributions in a fixed order. Direction uploads
+send only selected planes. On a derivative plan, `op.replay(controls={"bed": z})`
+tests a new bed at fixed depth and momentum. The caller’s bed and water
+state are restored after replay.
 
 With implicit gravity, replay differentiates the accepted links, both
 sides of the pressure equation, velocity and hydrostatic corrections.
@@ -282,3 +290,23 @@ steps in 88.58 s, or 94.79 s with inputs, model, checkpoints, host transfers
 and output. A fresh worker restored the 20,700 s checkpoint and reproduced
 the state, totals, sampled peaks and last interval volumes exactly. The
 water residual was 1.66e-9 m³. The first six hours cover baseflow alone.
+
+### Separating backend error from integration error
+
+Run `python -m benchmarks.rust_cpu accuracy` to reproduce the
+[time refinement study](../benchmarks/rust_accuracy.json). On the 120 s
+crest, Rust and Warp packed pressure took 9.64 s and 25.13 s respectively
+including interval transfers. Both used 15 outer steps, 281 accepted fast
+steps and 270 pressure solves. The maximum depth difference was 1.23e-15 m
+and both momentum differences stayed below 1e-14 m²/s.
+
+The 0.05 s explicit solution provides a time refinement reference on this
+mesh. Halving the explicit limit from 0.1 to 0.05 s still changed local
+depths by up to 2.08 mm. Relative to 0.05 s, maximum differences were
+11.30 mm for adaptive explicit, 10.91 mm for explicit subcycling and
+71.88 mm for packed pressure. The packed depth RMS was 0.39 mm and
+the area classified differently above 5 cm on the floodplain was 50 m².
+Reducing the packed outer cap from 8 to 2 s left a 69.39 mm maximum.
+At cell 152638 the pressure and reference depths were 0.522 and 0.583 m.
+Treat local values near the crest with care. Pressure convergence and an
+accurate global ledger alone cannot establish local temporal accuracy.

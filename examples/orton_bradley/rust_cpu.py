@@ -24,7 +24,9 @@ def usage():
     return value
 
 
-def run(directory, seconds, threads, mode, output):
+def run(directory, seconds, threads, mode, output, *, cpu_graph=False):
+    if cpu_graph and threads:
+        raise ValueError("Warp CPU graphs require a Warp comparator")
     device = "rust:cpu" if threads else "cpu"
     started = perf_counter()
     cpu = usage()
@@ -39,7 +41,7 @@ def run(directory, seconds, threads, mode, output):
     assert solver.limiter == "adaptive" and solver.timestep_predictor == "damped"
     coast = np.flatnonzero(solver._fields["types_y"].numpy() == 3)
     assert coast.size == 212
-    row = dict(device=device, threads=threads, mode=mode, seconds=seconds, active=active,
+    row = dict(device=device, threads=threads, mode=mode, seconds=seconds, active=active, cpu_graph=cpu_graph,
                construction_s=perf_counter()-started, intervals=[])
     if threads:
         solver.threads = threads
@@ -49,12 +51,18 @@ def run(directory, seconds, threads, mode, output):
     try:
         interval = 10 if seconds == 30 else 60
         for target in range(interval, seconds+1, interval):
-            report = advance(model=model, end_time=target, use_cuda_graph=False)
+            if cpu_graph:
+                report = solver.run_device_loop(duration=target-solver.time, use_cuda_graph=False, use_cpu_graph=True)
+                assert report["cpu_graph"] and solver.time == target
+            else:
+                report = advance(model=model, end_time=target, use_cuda_graph=False)
             begin = perf_counter()
             ledger = diagnostics(model=model)
             item = dict(target=target, steps=report["steps"], rejected=report["rejected_cfl_trials"],
                         loop_s=report["loop_seconds"], residual=ledger["residual_m3"],
                         diagnostics_s=perf_counter()-begin, balance_s=report.get("balance_check_seconds"),
+                        storage_m3=ledger["storage_m3"], cumulative_in_m3=ledger["boundary_inflow"],
+                        cumulative_out_m3=ledger["boundary_outflow"], capture_s=report.get("graph_capture_seconds"),
                         compile_s=report.get("compilation_seconds"))
             if threads:
                 item.update(solver.execution_diagnostics())
@@ -64,6 +72,8 @@ def run(directory, seconds, threads, mode, output):
         read = perf_counter()
         depth = solver.get_water_depth()
         peak = solver.get_max_water_depth()
+        q = solver.get_conservative_state()
+        qx = solver.get_qx()
         qy = solver.get_qy()
         volume = solver.get_cumulative_face_volumes()
         row["coast_m3"] = float(volume["qy"].ravel()[coast].sum())
@@ -80,7 +90,8 @@ def run(directory, seconds, threads, mode, output):
         row["matched_work"] = (row["steps"], row["rejected"]) == ({30: 110, 180: 745}.get(seconds), 1)
         assert np.isfinite(depth).all() and depth.min() >= 0.
         path = output / f"reference-{seconds}.npz"
-        fields = dict(depth=depth, peak=peak, qy=qy, vx=volume["qx"], vy=volume["qy"])
+        fields = dict(depth=depth, peak=peak, hu=q[..., 1], hv=q[..., 2],
+                      qx=qx, qy=qy, vx=volume["qx"], vy=volume["qy"])
         if path.exists():
             with np.load(path) as control:
                 row["max_error"] = {k: float(np.max(abs(v-control[k]))) for k, v in fields.items()}
@@ -104,21 +115,24 @@ def qualify(directory, output):
     short = run(directory, 30, 4, "dense", output)
     assert short["matched_work"]
     times = {}
-    for mode in ("dense", "sparse", "dynamic", "tiles", "hybrid"):
-        row = run(directory, 30, 0, mode, output)
-        assert row["matched_work"]
-        assert row["max_error"]["depth"] < 1.e-6
-        times[mode] = row["loop_s"]
-        gc.collect()
+    for graph in (False, True):
+        for mode in ("dense", "sparse", "dynamic", "tiles", "hybrid"):
+            row = run(directory, 30, 0, mode, output, cpu_graph=graph)
+            assert row["matched_work"]
+            assert row["max_error"]["depth"] < 1.e-6
+            times[mode + ("-graph" if graph else "")] = row["loop_s"]
+            gc.collect()
     best = min(times, key=times.get)
     print("screen", json.dumps(dict(warp_s=times, selected=best)), flush=True)
     for threads in (4, 2, 1, 0):
-        row = run(directory, 180, threads, "dense" if threads else best, output)
+        row = run(directory, 180, threads, "dense" if threads else best.removesuffix("-graph"),
+                  output, cpu_graph=not threads and best.endswith("-graph"))
         assert row["matched_work"]
         if threads in (1, 2):
             assert max(row["max_error"].values()) == 0.
         if threads == 0:
             assert row["max_error"]["depth"] < 1.e-6 and row["max_error"]["peak"] < 1.e-6
+            assert max(row["max_error"][k] for k in ("qx", "qy", "hu", "hv")) < 1.e-5
             assert max(row["max_error"]["vx"], row["max_error"]["vy"]) < 1.e-5
         gc.collect()
 
@@ -130,7 +144,7 @@ def main():
     parser.add_argument("--seconds", type=int, choices=(30, 180, 600), nargs="+", default=[30, 180])
     parser.add_argument("--threads", type=int, nargs="+", default=[4, 1, 2, 0],
                         help="zero selects original Warp CPU")
-    parser.add_argument("--qualify", action="store_true", help="screen five Warp modes and scale the full window")
+    parser.add_argument("--qualify", action="store_true", help="screen five Warp modes with and without graph capture and scale the full window")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     print(platform.platform(), os.cpu_count(), platform.python_version(), np.__version__, flush=True)

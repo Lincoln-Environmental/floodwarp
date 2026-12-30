@@ -356,6 +356,8 @@ def test_pressure_clock_jvp_and_pullback(local, shape, targets):
     base = dict(q=initial, manning=np.full(n,.023), rain=np.full(n,.0001), infil=np.full(n,.00001))
     direction = dict(q=.001*rng.normal(size=initial.shape), manning=.01*rng.normal(size=n),
                      rain=.0002*rng.normal(size=n), infil=.00001*rng.normal(size=n))
+    base["bed"] = (.00005*np.cos(x+y)).ravel()
+    direction["bed"] = .0002*rng.normal(size=n)
     with model, model.record_trajectory(rows, linearize=True, checkpoint_budget=1) as op:
         assert 0 < op.diagnostics["pressure_steps"] < len(op.schedule)
         assert bool(op.diagnostics["local_steps"]) == local
@@ -375,3 +377,54 @@ def test_pressure_clock_jvp_and_pullback(local, shape, targets):
         difference = (values[0]-values[1])/(2.*eps)
         np.testing.assert_allclose(tangent, difference, rtol=1.e-5, atol=5.e-8)
         np.testing.assert_array_equal(endpoint,model.get_conservative_state())
+        np.testing.assert_allclose(op.replay(controls={}), op.predictions, rtol=1.e-11, atol=1.e-12)
+
+
+@installed
+@pytest.mark.parametrize("momentum,scheme", [
+    ("discharge_extrapolation", "low_froude_hll"),
+    ("characteristic", "contact_hll"),
+])
+def test_cpu_face_options(momentum, scheme):
+    y, x = np.indices((9, 43))
+    levels = np.full((9, 44), .77)
+    edges = np.zeros_like(levels, dtype=np.int32)
+    edges[:, 0] = 2
+    edges[:, -1] = 3
+    geometry = dict(ny=9, nx=43, dx=2., dy=2., bed_elevation=.001*(x+y),
+                    active_mask=x >= 0, manning_precision="fp64", explicit_maximum_dt=.05)
+    options = dict(stage_boundary_momentum=momentum, free_boundary_reconstruction="constant",
+                   flux_scheme=scheme)
+    reference = create_overland_solver(device="cpu", **geometry, **options)
+    with create_overland_solver(device="rust:cpu", execution_mode="compact", **geometry, **options) as solver:
+        for model in (reference, solver):
+            model.set_water_depth(depth=.75+.002*x)
+            model.set_momentum(hu=.04+.0008*x, hv=.003*y)
+            model.set_boundary_type_qx(boundary_type=edges)
+            model.set_boundary_stage_qx(stage=levels)
+            model.run_device_loop(duration=.4, use_cuda_graph=False)
+        for key, value in options.items():
+            assert solver.prepare()[key] == value
+        np.testing.assert_allclose(solver.get_conservative_state(),
+                                   reference.get_conservative_state(), atol=1.e-11, rtol=1.e-10)
+        for axis, volumes in solver.get_cumulative_face_volumes().items():
+            np.testing.assert_allclose(volumes, reference.get_cumulative_face_volumes()[axis],
+                                       atol=1.e-11, rtol=1.e-10)
+
+
+@installed
+def test_characteristic_requires_incoming_momentum():
+    shape = (3, 5)
+    edges = np.zeros((3, 6), dtype=np.int32)
+    edges[:, 0] = 3
+    with create_overland_solver(device="rust:cpu", nx=5, ny=3, dx=1., dy=1.,
+                                bed_elevation=np.zeros(shape), active_mask=np.ones(shape, bool),
+                                stage_boundary_momentum="characteristic") as solver:
+        solver.set_boundary_type_qx(boundary_type=edges)
+        solver.set_boundary_stage_qx(stage=np.full(edges.shape, .15))
+        initial = solver.capture_device_state()
+        with pytest.raises(RuntimeError):
+            solver.run_device_loop(duration=.05, use_cuda_graph=False)
+        solver.restore_device_state(state=initial)
+        assert solver.time == 0.
+        np.testing.assert_array_equal(solver.get_water_depth(), np.zeros(shape))

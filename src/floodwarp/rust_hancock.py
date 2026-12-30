@@ -36,6 +36,8 @@ class RustHancock(VulkanHancock):
             raise ValueError("routed_contact_infiltration must be boolean")
         if routed and not getattr(CpuSurface, "supports_routed_contact", False):
             raise RuntimeError("Update GPU Execution for routed contact losses")
+        if options.get("compact_step") is False:
+            raise NotImplementedError("Rust CPU requires the compact Hancock step")
         options.setdefault("compact_step", True)
         super().__init__(device=device, execution_mode=execution_mode, **options)
         self._routed_contact_infiltration = routed
@@ -47,6 +49,15 @@ class RustHancock(VulkanHancock):
                 raise RuntimeError("Update GPU Execution for accepted endpoint diagnostics")
             for key in ("maximum_speed", "maximum_unit_discharge"):
                 self._fields[key] = wp.zeros_like(self._fields["maximum"])
+
+    def _validate_native_scheme(self):
+        if self._mixed_flux or self._mixed_predictor:
+            raise NotImplementedError("Rust CPU requires FP64 prediction and fluxes")
+        if (self.flux_scheme != "contact_hll" or self.free_boundary_reconstruction != "one_sided"
+                or self.stage_boundary_momentum != "velocity_extrapolation"):
+            from gpu_execution.surface_cpu import CpuSurface
+            if not getattr(CpuSurface, "supports_face_options", False):
+                raise RuntimeError("Update GPU Execution for the selected Hancock boundary or flux scheme")
 
     def _download(self):
         super()._download()
