@@ -420,6 +420,29 @@ Use the damped predictor for throughput studies and test timestep
 refinement for the intended output before interpreting flood thresholds.
 These first 30 seconds do not measure peak flooding or recession.
 
+### Steep-terrain time resolution diagnostic
+
+Call `slope_patch(directory)` from `time_resolution.py` with GPU Execution's
+Rust CPU worker installed. [The four-thread results](slope_patch.json)
+use GPU Execution d93e83c. Among fully active 41 by 41 windows, the centre
+at row 324, column 710 (zero-based) maximised 11 by 11 RMS final depth
+change between 180 ms and 22.5 ms caps. The diagnostic scores just that
+interior, with a 15-cell buffer. This deliberately selects an extreme
+location. It does not estimate typical catchment error.
+
+The patch and full Vulkan depths in that interior agreed within 2.2e-10 m
+at the first four caps. Maximum final depths were 5.684, 3.165, 1.822,
+1.305, 1.129, 1.090 and 1.079 mm as the cap halved from 180 to 2.8125 ms.
+Successive RMS changes fell from 361 to 202, 88, 33, 9.7 and 4.3 µm.
+The first halving still changed depth by 395 µm RMS with a 1e-8 m dry
+threshold. On a flat bed the change was below 1e-9 m, and reducing
+Manning roughness tenfold gave 187 µm. These artificial controls implicate
+the interaction of terrain-driven acceleration, drag and time integration.
+Lowering the dry threshold alone did not resolve the sensitivity. The
+isolated patch cannot test coastal discharge or propagation beyond its
+buffer. Each optional `reference_depths[cap]` is the full-model final
+depth array in the same raster orientation.
+
 ### Native spatial adjoint on the 5 m grid
 
 See [the timing and recovery record](spatial_gtx1050.json). A conditional

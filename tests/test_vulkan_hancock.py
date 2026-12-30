@@ -695,9 +695,11 @@ def test_gravity_trajectory_transpose_across_method_changes(local):
         if local:
             assert op.diagnostics["local_steps"] > 0
         accepted = model.get_conservative_state().copy()
-        tangent = op.jvp(direction)
-        seed = rng.normal(size=tangent.size)
+        seed = rng.normal(size=op.predictions.size)
         reverse = op.vjp(seed, fields=direction)
+        if local and model._plan.settings.get("surface_retained_tape"):
+            assert op.diagnostics["reverse_replay_steps"] == 0
+        tangent = op.jvp(direction)
         dot = sum(np.sum(reverse[k]*a) for k, a in direction.items())
         np.testing.assert_allclose(tangent @ seed, dot, rtol=1.e-7, atol=1.e-10)
 

@@ -646,3 +646,53 @@ The direct uniform worker also implements the routed contact option
 described above, including the derivative of unmet demand with respect
 to first uptake. Dry hyetograph knots are retained for timing and
 subsequent parameter updates. Keep forcing times fixed during replay.
+
+### Reusing accepted states
+
+On workers reporting `surface_retained_tape`, run the VJP immediately
+after forward recording to reuse accepted inputs. On a 7 × 11 software
+Vulkan check, the four-step and 16-step cases needed zero forward
+replays, while the corresponding VJPs following a tangent required
+four and 16. A 48-step example with two saved roots used 40 replays
+instead of 64. These were work counts. The reverse kernels still
+reconstruct fluxes, assess the pressure residual and apply the transpose.
+
+The tape belongs to its original checkpoint and accepted clock. Replacing
+the control fields and accepting the same dt sequence does not make an
+old tape valid. The worker replays missing blocks using the shared
+binomial checkpoint scheduler. The default tape budget is 64 MiB with
+a minimum of one state. For large cases, reserve more only when there
+is headroom for state, workspaces and checkpoints. Before preparation
+set `DW_VK_SURFACE_TAPE_MIB` and check the actual `surface_tape_steps`
+reported by the installed worker.
+
+### Fitting through a pressure solve
+
+Run the [pressure calibration](benchmarks/pressure_calibration.py) from
+the FloodWarp checkout with the same optional Model Optimizers module
+as the [Orton Bradley inverse problem](examples/orton_bradley/README.md).
+Use GPU Execution 87665bcbd235c3ca4af2883acc8c50797a1483bb or later.
+
+```python
+from benchmarks.pressure_calibration import fit_pool
+result = fit_pool("vulkan:0", iterations=30)
+```
+
+The target is a smooth circulating pool with 1,152 cells. All 12 accepted
+steps project gravity. A change to the clock or pressure count fails the
+experiment. Fit 15 log Manning and 15 log infiltration multipliers to
+three conservative components at 40 locations at 1.56 and 3.12 s. The
+24 other locations at 4.68 s have zero objective weight. A factor of
+10⁶ scales training residuals in their respective SI units. The target
+fields are continuous functions independent of the control mesh.
+
+Four-thread Rust CPU and software Vulkan reached a training sum of
+squares of 39.953 from 6,185.935 after 30 updates and 33 evaluations.
+Held depth RMS fell from 2.09 to 0.215 µm. RMS errors in the two log
+fields fell from 0.100 and 0.177 to 0.026 and 0.030 respectively. The
+largest water residual was 1.14e-12 m³. The four-thread fit took 4.52 s
+with median forward and reverse calls of 11.9 and 128.4 ms. One saved
+root required 78 reconstructed steps per CPU gradient and zero with
+the 16-state Vulkan tape. Both optimisations reached the iteration
+limit. Synthetic recovery on this short fixed trajectory leaves
+identifiability under field conditions open.
