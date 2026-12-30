@@ -721,3 +721,31 @@ in these operations. Elapsed optimisation was 141.6 s including
 deliberate cooling between evaluations. This result demonstrates
 tape reuse and gradient cost on a small problem. It cannot establish
 sustained optimisation throughput.
+
+### Gradients at replacement controls
+
+Use an accepted reference trajectory when multiple optimisation evaluations need
+the same observation times and timesteps. Supply physical values in the units
+of the model setters. Directions and adjoints use the same conventions as the
+reference trajectory.
+
+```python
+with solver.record_trajectory(rows, checkpoint_budget=2, linearize=True) as reference:
+    with reference.linearized_trial({"manning": trial_n}) as trial:
+        residual = trial.predictions - measured
+        gradient = trial.vjp(weights**2 * residual, fields=["manning"])
+        prediction_direction = trial.jvp({"manning": direction})
+```
+
+The inner context owns fresh checkpoints at the replacement fields. It restores
+the live hydraulic state on exit, including exceptions. The original trajectory
+and its saved states remain available. Budget for both sets of checkpoints
+and the live state while a trial is open. A recent direct Vulkan worker also
+retains the trial's accepted states on the bounded reverse tape. Run the first
+VJP before other replays to reuse those states.
+
+Each trial recomputes the hydraulic branches for its own controls. It holds the
+accepted clock fixed. An unstable proposal fails the trial. For forward-only
+experiments, `reference.replay(controls=values, adaptive_on_rejection=True)`
+can instead recover adaptively. Record a new reference before differentiating
+on a changed clock.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """FloodWarp's structured Hancock model with a resident direct Vulkan plan."""
 
+from contextlib import contextmanager
 from time import perf_counter
 
 import numpy as np
@@ -267,7 +268,10 @@ class VulkanHancock(HancockSolver):
         if schedule is not None:
             if not hasattr(self._plan, "replay_steps"):
                 raise RuntimeError("Update GPU Execution for accepted-step replay")
-            report = self._plan.replay_steps(schedule)
+            if record_clock and settings.get("surface_record_replay"):
+                report = self._plan.replay_steps(schedule, retain=True)
+            else:
+                report = self._plan.replay_steps(schedule)
         elif single:
             report = self._plan.step(duration)
         elif record_clock:
@@ -303,7 +307,7 @@ class VulkanHancock(HancockSolver):
             exported = self._pumps.records.numpy()[self._pumps.external, 1]
             self._ledger["pump_outflow"] = float(exported.sum())
         if record_clock:
-            result["schedule"] = report["schedule"]
+            result["schedule"] = report["schedule"] if schedule is None else schedule
         return result
 
     def run_device_loop(self, *, duration, use_cuda_graph=None, max_steps=10000000, track_flux=False,
@@ -540,7 +544,7 @@ def _sample(plan, group, result):
 class VulkanTrajectory:
     """Accepted-clock forward trajectory. Keep the owning solver open and inputs fixed."""
 
-    def __init__(self, solver, observations, checkpoint_budget):
+    def __init__(self, solver, observations, checkpoint_budget, *, fixed=None):
         from .hydraulic_adjoint import _frontier
 
         if type(checkpoint_budget) is not int or checkpoint_budget < 1:
@@ -548,7 +552,13 @@ class VulkanTrajectory:
         if not hasattr(solver._surface, "gauges"):
             raise RuntimeError("Update GPU Execution for accepted clocks and gauge reads")
         self.solver = solver
-        self.rows, self.predictions = _gauge_rows(solver, observations)
+        self._budget = checkpoint_budget
+        self._openings = {}
+        if fixed is None:
+            self.rows, self.predictions = _gauge_rows(solver, observations)
+        else:
+            self.rows = fixed.rows
+            self.predictions = np.empty_like(fixed.predictions)
         self.targets = sorted(self.rows)
         if self.targets[0] <= solver.time:
             raise ValueError("Each observation must follow the initial time")
@@ -578,7 +588,13 @@ class VulkanTrajectory:
             for index, target in enumerate(self.targets):
                 if index in cuts:
                     self.slots[index] = solver.capture_device_state()
-                row = solver.run_device_loop(duration=target-solver.time, record_clock=True)
+                if fixed is None:
+                    row = solver.run_device_loop(duration=target-solver.time, record_clock=True)
+                else:
+                    start = self.diagnostics["steps"]
+                    clock = fixed.schedule[start:fixed.times[target]]
+                    row = solver._advance(target-solver.time, len(clock), False, record_clock=True,
+                                          schedule=clock)
                 for key in ("steps", "rejected_cfl_trials", "loop_seconds", "balance_check_seconds", "host_state_syncs"):
                     self.diagnostics[key] += row[key]
                 if solver._gravity:
@@ -741,7 +757,7 @@ class VulkanTrajectory:
             replacement = {}
             for name in openings:
                 field = name.removeprefix("structure_")
-                replacement[name] = controls.get(name, reference[field])
+                replacement[name] = controls.get(name, self._openings.get(name, reference[field]))
             plan.set_structure_controls(replacement)
         if "bed" in controls:
             # A trajectory trial operates wholly on the worker. Its live
@@ -768,6 +784,35 @@ class VulkanTrajectory:
                 else:
                     fields[name] = solver._fields[name].numpy().reshape(solver._shape)
             solver.set_exponential_infiltration(**fields)
+
+    @contextmanager
+    def linearized_trial(self, controls):
+        """Differentiate replacement controls on the original accepted clock.
+
+        The trial owns its checkpoints until exit. Hydraulic branches are
+        evaluated at the trial state. No adaptive retry is permitted here.
+        """
+        if not self.slots:
+            raise RuntimeError("Vulkan trajectory is closed")
+        solver = self.solver
+        plan = solver._plan
+        if not plan.settings.get("surface_hydraulic_actions"):
+            raise RuntimeError("Record the reference with linearize=True")
+        live = solver.capture_device_state()
+        try:
+            solver.restore_device_state(state=self.slots[0])
+            self._bind_trial(controls)
+            with VulkanTrajectory(solver, None, self._budget, fixed=self) as trial:
+                trial._openings = self._openings.copy()
+                for name, value in controls.items():
+                    if name.startswith("structure_"):
+                        trial._openings[name] = np.array(value, copy=True)
+                yield trial
+        finally:
+            try:
+                solver.restore_device_state(state=live)
+            finally:
+                live["checkpoint"].release()
 
     def replay(self, observations=None, *, controls=None, adaptive_on_rejection=False):
         """Sample on the exact accepted clock, optionally with replacement fields.

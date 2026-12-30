@@ -164,3 +164,21 @@ def test_vulkan_structure_opening_actions():
             op.replay(controls={"structure_width": np.full(4, -1.)})
         np.testing.assert_allclose(op.replay(), op.predictions, atol=1.e-11)
         np.testing.assert_allclose(op.jvp(direction), jvp, atol=1.e-11)
+        # A new gradient must describe the trial geometry, not the original openings.
+        widths = solver._structures.openings.numpy()["width"].copy()
+        widths[1] *= 1.1
+        control = "structure_width"
+        change = geometry[control]
+        target = op.replay(controls={control: widths})
+        with op.linearized_trial({control: widths}) as trial:
+            np.testing.assert_array_equal(trial.schedule, op.schedule)
+            np.testing.assert_allclose(trial.predictions, target, atol=1.e-12)
+            updated = trial.vjp(seed, fields=[control])[control]
+            if device._plan.settings.get("surface_record_replay"):
+                assert trial.diagnostics["reverse_replay_steps"] == 0
+            assert abs(updated[1]-adjoint[control][1]) > 1.e-6
+            np.testing.assert_allclose(seed @ trial.jvp({control: change}), updated @ change, atol=1.e-11)
+        left = op.replay(controls={control: widths-eps*change})
+        right = op.replay(controls={control: widths+eps*change})
+        np.testing.assert_allclose(seed @ ((right-left)/(2*eps)), updated @ change, atol=1.e-9)
+        np.testing.assert_allclose(op.replay(), op.predictions, atol=1.e-11)

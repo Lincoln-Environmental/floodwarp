@@ -465,6 +465,14 @@ def test_cfl_violation_can_restart_a_forward_trial_without_changing_the_referenc
         with pytest.raises(ValueError, match="unprepared"):
             track.replay(controls={"bed": 1.}, adaptive_on_rejection=True)
         assert track.last_replay is None
+    with storm("vulkan:0", timestep_predictor="damped").solver as solver:
+        with solver.record_trajectory(rows, linearize=True) as track:
+            before = solver.get_conservative_state()
+            with pytest.raises(ReplayCFLViolation):
+                with track.linearized_trial({"q": q}):
+                    pytest.fail("An unstable calibration clock must be rejected")
+            np.testing.assert_array_equal(solver.get_conservative_state(), before)
+            np.testing.assert_array_equal(track.replay(), track.predictions)
 
 
 def gravity_pulse(device, *, local=True):
@@ -782,6 +790,15 @@ def test_resident_control_trials_reverse_gauge_series(monkeypatch):
             assert op.diagnostics["reverse_replay_steps"] < 2*len(op.schedule)
             dot = sum(jt[field] @ vector for field, vector in direction.items())
             np.testing.assert_allclose(dot, op.jvp(direction) @ weights, atol=1.e-11)
+            with op.linearized_trial({"manning": .025}) as trial:
+                assert len(trial.schedule) > 16
+                np.testing.assert_array_equal(trial.schedule, op.schedule)
+                trial_jt = trial.vjp(weights, fields=direction)
+                if solver._plan.settings.get("surface_record_replay"):
+                    assert trial.diagnostics["reverse_replay_steps"] == op.diagnostics["reverse_replay_steps"]
+                updated = sum(trial_jt[k] @ direction[k] for k in direction)
+                np.testing.assert_allclose(updated, trial.jvp(direction) @ weights, atol=1.e-11)
+            np.testing.assert_array_equal(live, solver.get_conservative_state())
             # Force multiple groups within one checkpoint, then the
             # single-output protocol used by older workers.
             for limit in (25, 0):
