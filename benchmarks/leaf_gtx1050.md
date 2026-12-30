@@ -294,3 +294,89 @@ forward and reverse times were 26.03 and 22.39 ms over five calls.
 There were no extra reverse replay steps and the largest budget error
 was 9.10e-13 m³ or less. Final held-out depth RMS was 1.372 µm. This
 short synthetic test checks clock reuse. Field identifiability remains open.
+
+### Regional channel inversion on the fixed clock
+
+[GTX 1050 receipt](leaf_river_fit_gtx1050.json) and
+[four-thread reference](rust_river_fit.json). Run
+`python -m benchmarks.rust_river_fit --device vulkan:0` with
+[Model Optimizers](../examples/orton_bradley/README.md) installed.
+Use `--device rust:cpu --optimizer scipy` for the reference driver.
+Both minimise half the weighted squared error plus half the quadratic
+prior. The Model Optimizers history reports both undivided terms.
+
+This is a synthetic inverse problem on the prepared river network.
+Use 51 longitudinal log Manning coefficients at 200 m spacing on
+13,822 initially wet leaves. The remaining leaves retain their roughness.
+Fit depth and x momentum at 512 sites, reserve 256 sites, and sample
+every 0.5 s over four seconds. The initial state and inlet are known.
+Explicit Hancock accepts eight steps. This experiment does not exercise
+pressure, switching or floodplain inundation.
+
+The objective fell from 10,932.59 to 0.05494 in 12 updates and 14
+evaluations. The optimiser reached its iteration limit. Withheld depth
+RMSE fell from 0.221 mm to 0.000093 mm and withheld momentum RMSE
+from 0.001147 to 0.00000301 m²/s. The RMS log parameter error fell
+from 0.0926 to 0.000557. Every fitted coefficient agreed with the
+reference within 2.3e-14. This tests implementation and short-record
+recoverability under identical, noiseless physics. It provides no
+evidence for parameter identifiability under unknown forcing.
+
+The Vulkan plan retained all eight states. Mean call costs were 1.04 ms
+for parameter mapping, 79.65 ms for forward evaluation, 206.58 ms for the
+reverse and 0.37 ms for the gradient projection. The optimiser used
+4.04 s of active time and 408.12 s of thermal waits. Wall time through
+optimisation was 460.69 s including construction, recording, target
+generation, the dot check and waits. The final restore check was separate.
+The EPYC reference ran on a different host and retained fewer states.
+Use it to check the fit, without inferring a same-machine speed ratio.
+
+### Regional pressure derivatives and fit
+
+[Four action runs](leaf_pressure_actions_gtx1050.json) and
+[pressure calibration](leaf_pressure_fit_gtx1050.json). Run
+`python -m benchmarks.rust_local_actions --device vulkan:0 --integration single-diagonal --short-clock`
+and repeat with `single-packed` and `rust:cpu`. The usual 0.5 s cadence
+does not activate pressure at baseflow. All four runs use four 0.62 s
+steps, 26,516 pressure rows, 24 primal PCG iterations, four checkpoints
+and 6,200 depth, momentum and signed face-volume samples. All residual
+checks passed. No trial was rejected. Timings are in milliseconds.
+
+| Release worker on the same laptop | Recorded loop | Fixed replay loop | Public tangent | Public reverse | Absolute transpose error |
+|---|---:|---:|---:|---:|---:|
+| Vulkan single-packed | 77.71 | 48.73 | 112.54 | 154.04 | 6.62e-13 |
+| Rust 4 threads single-packed | 153.47 | 176.35 | 589.58 | 614.25 | 6.59e-13 |
+| Vulkan single-diagonal | 40.20 | 32.65 | 88.37 | 130.76 | 5.45e-14 |
+| Rust 4 threads single-diagonal | 147.27 | 160.07 | 510.98 | 504.31 | 5.48e-14 |
+
+GPU timestamps identified 12.04 ms of restriction in the three-level
+tangent alone. Diagonal PCG used the same number of iterations and
+avoided this work. The largest diagonal reverse kernels were predictor
+and face transposes at 13.41 and 12.57 ms. The GPU retained all four
+steps. The CPU recomputed three. CPU measurements use a shared machine
+and predate CPU pressure packing optimisations. The receipt includes
+worker preparation, transfers, iteration counts and individual timings.
+
+**Conditional derivatives.** All four predictions agree within 1.81e-12
+in native units. The mixed Manning and inlet tangent agrees to 2.40e-13
+at step one, then differs by up to 1.28e-4. The last column tests each
+method against its own transpose. It cannot detect a change of limiter
+branch across methods. Applying the same small perturbation to the three
+initial conserved variables at wet sites reduces the largest tangent
+difference to 4.33e-13. This is consistent with tied branches. Use a
+single solver configuration throughout an inversion. The perturbation
+was a diagnostic only and was excluded from both fits.
+
+For the projection fit, run
+`python -m benchmarks.rust_river_fit --device vulkan:0 --integration single-packed`.
+Use the same synthetic parameters, split and prior as above. The clock
+covers only 2.48 s, so the two fits do not establish a speed ratio.
+Half the combined objective fell from 2,425.59 to 0.0160 and log
+parameter RMS error from 0.0926 to 0.000439. Withheld depth RMSE fell
+from 0.1384 to 0.000085 mm and x momentum RMSE from 7.55e-4 to
+1.71e-6 m²/s. The 12-update limit stopped the run after 14 evaluations.
+Mean costs were 1.05 ms binding, 53.76 ms forward, 148.56 ms reverse
+and 0.50 ms projection. Active optimisation took 2.87 s, deliberate
+cooling during optimisation 116.05 s and wall time through the fit
+135.94 s. All four steps were retained. The last reverse needed eight
+pressure solves and 48 iterations with zero extra steps.

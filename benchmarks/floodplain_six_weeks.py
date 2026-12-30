@@ -50,6 +50,7 @@ INTEGRATIONS = (
     "packed",
     "diagonal",
     "single-packed",
+    "single-diagonal",
     "wide-packed",
     "auto",
 )
@@ -115,11 +116,11 @@ class Floodplain:
                 raise ValueError("Measured switching requires native auto integration")
             options["cpu_policy" if device == "rust:cpu" else "switch_policy"] = switch_policy
         if subcycle_predictor != "cell":
-            if integration in ("explicit", "single-packed"):
+            if integration in ("explicit", "single-packed", "single-diagonal"):
                 raise ValueError("Face prediction requires subcycling")
             options["subcycle_predictor"] = subcycle_predictor
         refined = self.grid.widths[:, 0] <= 10.0
-        if integration not in ("explicit", "single-packed"):
+        if integration not in ("explicit", "single-packed", "single-diagonal"):
             # Substep the 5 m and 10 m leaves. The 20 m plain can take up
             # to eight seconds between synchronisations, subject to CFL.
             options.update(subcycle_mask=refined, maximum_dt=8.0)
@@ -134,7 +135,7 @@ class Floodplain:
                 auto_switch=integration == "auto",
                 pressure_mask=refined if integration == "wide-packed" else channel,
                 pressure_preconditioner="diagonal"
-                if integration == "diagonal"
+                if integration in ("diagonal", "single-diagonal")
                 else "packed",
             )
         model = create_local_solver(

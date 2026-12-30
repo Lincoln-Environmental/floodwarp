@@ -10,23 +10,29 @@ from . import floodplain_six_weeks as flood
 from .floodplain_crest import CASE, _forcing
 
 
-def measure(device="rust:cpu", *, checkpoint_budget=4, before_run=None, integration="explicit"):
+def observation_times(pressure):
+    # At baseflow the 0.5 s explicit clock does not select any pressure rows.
+    return .62*np.arange(1, 5) if pressure else .5*np.arange(1, 9)
+
+
+def measure(device="rust:cpu", *, checkpoint_budget=4, before_run=None, integration="explicit", short_clock=False):
     """Compare native signed-mesh workers on the same controls, samples and objective weights."""
     if device not in ("rust:cpu", "vulkan:0"):
         raise ValueError("Expected a native signed-mesh action backend")
     case, table = flood.read_case(CASE)
     assert case.grid.n == 304552
     started = perf_counter()
-    if integration not in ("explicit", "single-packed"):
-        raise ValueError("Use single-rate explicit or single-packed")
-    interval = 1. if integration == "single-packed" else .5
+    if integration not in ("explicit", "single-packed", "single-diagonal"):
+        raise ValueError("Select a single-rate integration")
+    pressure = integration != "explicit"
+    times = np.arange(1., 9.) if pressure and not short_clock else observation_times(pressure)
     with case.solver(device, integration=integration) as solver:
         _forcing(solver, case, table[0])
         cells = np.flatnonzero(case.depth > .01)
         ids = cells[np.linspace(0, len(cells)-1, 512, dtype=int)]
         outlets = np.flatnonzero(solver.faces.kind.numpy() == 5)
         rows = []
-        for t in np.arange(interval, 8*interval+.1, interval):
+        for t in times:
             rows.extend([Observation(t, ids), Observation(t, ids, "q", 1),
                          Observation(t, outlets, "volume")])
         built = perf_counter()
@@ -61,13 +67,13 @@ def measure(device="rust:cpu", *, checkpoint_budget=4, before_run=None, integrat
             direct = seed @ tangent
             np.testing.assert_allclose(direct, projected, atol=2.e-10, rtol=2.e-9)
             assert np.linalg.norm(tangent) > 1.e-5
-            if integration == "single-packed":
+            if pressure:
                 assert op.diagnostics["pressure_solves"] > 0
                 for key in ("replay", "reverse", "tangent"):
                     totals = op.diagnostics[key]
                     assert totals["pressure_max_residual_ratio"]**2 <= 1.01
                     assert totals["pressure_solves"] >= op.diagnostics["pressure_solves"]
-            return dict(diagnostics=op.diagnostics, seconds=8*interval, gauges=op.predictions.size,
+            return dict(diagnostics=op.diagnostics, seconds=float(times[-1]), times_s=times.tolist(), method=integration, gauges=op.predictions.size,
                         active=case.grid.n, wet_over_1cm=len(cells), identity=flood.input_id(CASE),
                         construction_s=built-started, tangent_s=middle-start, adjoint_s=finish-reverse,
                         prediction_norm=float(np.linalg.norm(op.predictions)),
@@ -81,6 +87,8 @@ def measure(device="rust:cpu", *, checkpoint_budget=4, before_run=None, integrat
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--integration", choices=["explicit", "single-packed"], default="explicit")
+    parser.add_argument("--integration", choices=["explicit", "single-packed", "single-diagonal"], default="explicit")
+    parser.add_argument("--short-clock", action="store_true", help="Sample four pressure steps of 0.62 s")
+    parser.add_argument("--device", choices=["rust:cpu", "vulkan:0"], default="rust:cpu")
     args = parser.parse_args()
-    print("river derivative", json.dumps(measure(integration=args.integration)), flush=True)
+    print("river derivative", json.dumps(measure(args.device, integration=args.integration, short_clock=args.short_clock)), flush=True)
