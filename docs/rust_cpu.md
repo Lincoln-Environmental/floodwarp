@@ -427,6 +427,38 @@ from time zero, hourly checkpoints and a separate worker replaying the
 last 15-minute interval. The example writes only to a temporary directory.
 
 
+### One hour with 20-second gauges
+
+Run `python -m benchmarks.rust_schedule` on the published mesh. The
+[eight schedules](../benchmarks/rust_schedule.json) used one EPYC 7763
+runner and four worker threads. Wall times cover the eight forcing
+changes, 180 windows and final field transfers in each phase. All cases
+used the same 512 depth and momentum sites and integrated all outlet face volumes.
+
+| Method | Predictor | Wall s | Hydraulic s | Outer steps | Largest gauge depth change, mm |
+|---|---|---:|---:|---:|---:|
+| Hydraulic auto | Cell | 41.94 | 41.70 | 5,616 | Reference |
+| Hydraulic auto | Face | 42.21 | 41.96 | 5,616 | 7.65 |
+| Measured auto | Face | 45.07 | 44.81 | 5,638 | 42.03 |
+| Subcycled explicit | Face | 80.97 | 80.72 | 540 | 112.75 |
+| Subcycled packed pressure | Face | 63.19 | 62.94 | 540 | 7.75 |
+| Subcycled diagonal pressure | Face | 55.58 | 55.33 | 540 | 7.75 |
+| Sparse explicit | Single rate | 139.90 | 139.65 | 7,999 | 113.03 |
+| Packed pressure | Single rate | 118.28 | 118.03 | 2,774 | 7.78 |
+
+Default auto used compact explicit stepping throughout baseflow and
+switched to two-rate pressure at the crest. It took 24.5% less time
+than the fastest fixed method. The face predictor reduced inner retries
+from 395 to 89 but took more accepted substeps. Timing-based selection
+spent 7.4% longer than default auto. It chose subcycled explicit for
+16 crest steps. Keep this option for profiling because its method
+sequence and hydraulic results can change with the host load.
+
+The largest absolute budget error across all cases was 1.22e-7 m³.
+Gauge differences are relative to the default adaptive trajectory.
+They include integration and clock effects. See the time refinement
+study below before choosing a pressure method for local depths.
+
 ## Paired timing and accuracy
 
 ### Current release with vectorised reconstruction and contact fluxes

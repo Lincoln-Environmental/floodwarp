@@ -1,0 +1,2972 @@
+{
+  "case": "floodplain_six_weeks",
+  "input_id": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+  "host": "AMD EPYC 7763, four hosted vCPUs",
+  "run": 52773636477,
+  "job": 163344468934,
+  "floodwarp": "a4907591fe0e64ab90be189dcd379b2bd4126faf",
+  "gpu_execution": "f5c0e30af45412260b0cbdca2e903a100f7e2dc7",
+  "duration_s": 3600,
+  "outputs": 180,
+  "gauge_cells": 512,
+  "reference": "auto, cell predictor, hydraulic policy",
+  "results": [
+    {
+      "method": "auto",
+      "policy": "hydraulic",
+      "predictor": "cell",
+      "settings": {
+        "backend": "rust_cpu",
+        "threads": 4,
+        "cpu_policy": "hydraulic",
+        "warm_pressure": false,
+        "subcycle_predictor": "cell",
+        "cells": 304552,
+        "faces": 611738
+      },
+      "build_s": 0.6612486660000059,
+      "prepare_s": 0.32318177999997033,
+      "phases": [
+        {
+          "phase": "base",
+          "wall_s": 3.2342856340000026,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 193159.42709038118,
+            "rain": 0,
+            "infiltration": 0,
+            "exfiltration": 0,
+            "boundary_inflow": 6585.365853658544,
+            "boundary_outflow": 6695.1832552440555,
+            "residual": 2.8230715543031693e-9
+          },
+          "max_abs": [
+            0,
+            0,
+            0
+          ],
+          "gauge_depth_max_m": 0,
+          "rms": [
+            0,
+            0,
+            0
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "compact": 1442
+          },
+          "max_pressure_ratio": 0,
+          "loop_seconds": 3.1850511260000007,
+          "steps": 1442,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 25827613,
+          "faces": 43213758,
+          "list_s": 0.03857267700000001
+        },
+        {
+          "phase": "crest",
+          "wall_s": 7.685114542000008,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233003.35648047974,
+            "rain": 32986.1111112167,
+            "infiltration": 6638.286666658225,
+            "exfiltration": 0,
+            "boundary_inflow": 20985.36585365855,
+            "boundary_outflow": 7599.078309589938,
+            "residual": 1.1685187928378582e-7
+          },
+          "max_abs": [
+            0,
+            0,
+            0
+          ],
+          "gauge_depth_max_m": 0,
+          "rms": [
+            0,
+            0,
+            0
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "implicit": 18
+          },
+          "max_pressure_ratio": 0.9777803103503391,
+          "loop_seconds": 7.646425786,
+          "steps": 18,
+          "rejected_cfl_trials": 0,
+          "substeps": 283,
+          "rejected_substeps": 265,
+          "pressure_solves": 270,
+          "pressure_iterations": 1626,
+          "pressure_prepare_s": 1.5916986079999995,
+          "pressure_s": 0.9775872689999998,
+          "correction_s": 0.035232360000000004,
+          "cells": 38670536,
+          "faces": 78547064,
+          "list_s": 0.011012569000000002
+        },
+        {
+          "phase": "high_river",
+          "wall_s": 7.514114661000008,
+          "duration_s": 240,
+          "windows": 12,
+          "budget": {
+            "storage": 246716.6084487373,
+            "rain": 32986.1111112167,
+            "infiltration": 19914.841132495352,
+            "exfiltration": 0,
+            "boundary_inflow": 49785.365853658564,
+            "boundary_outflow": 9409.271875558865,
+            "residual": 5.3230905905365944e-8
+          },
+          "max_abs": [
+            0,
+            0,
+            0
+          ],
+          "gauge_depth_max_m": 0,
+          "rms": [
+            0,
+            0,
+            0
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "implicit": 36
+          },
+          "max_pressure_ratio": 0.9845280387088484,
+          "loop_seconds": 7.488799091000001,
+          "steps": 36,
+          "rejected_cfl_trials": 0,
+          "substeps": 294,
+          "rejected_substeps": 54,
+          "pressure_solves": 290,
+          "pressure_iterations": 2010,
+          "pressure_prepare_s": 1.0893283110000005,
+          "pressure_s": 1.1863244499999983,
+          "correction_s": 0.19943335100000012,
+          "cells": 30501312,
+          "faces": 61779480,
+          "list_s": 0.010985856999999998
+        },
+        {
+          "phase": "recession",
+          "wall_s": 8.778761140000029,
+          "duration_s": 360,
+          "windows": 18,
+          "budget": {
+            "storage": 233731.06920371688,
+            "rain": 32986.1111112167,
+            "infiltration": 32820.19259071545,
+            "exfiltration": 0,
+            "boundary_inflow": 52419.51219512209,
+            "boundary_outflow": 12123.606003769624,
+            "residual": 1.0634539648890495e-7
+          },
+          "max_abs": [
+            0,
+            0,
+            0
+          ],
+          "gauge_depth_max_m": 0,
+          "rms": [
+            0,
+            0,
+            0
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "implicit": 51,
+            "compact": 49
+          },
+          "max_pressure_ratio": 0.8602534393180357,
+          "loop_seconds": 8.75762324,
+          "steps": 100,
+          "rejected_cfl_trials": 0,
+          "substeps": 349,
+          "rejected_substeps": 76,
+          "pressure_solves": 331,
+          "pressure_iterations": 2531,
+          "pressure_prepare_s": 1.2433908739999993,
+          "pressure_s": 1.4718444710000012,
+          "correction_s": 0.25620353400000007,
+          "cells": 40444687,
+          "faces": 81349331,
+          "list_s": 0.057888741
+        },
+        {
+          "phase": "after_flood",
+          "wall_s": 6.227245608999965,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233489.45914041583,
+            "rain": 32986.1111112167,
+            "infiltration": 32874.10891617391,
+            "exfiltration": 0,
+            "boundary_inflow": 59004.8780487807,
+            "boundary_outflow": 18896.665595267343,
+            "residual": 1.0977964848279953e-7
+          },
+          "max_abs": [
+            0,
+            0,
+            0
+          ],
+          "gauge_depth_max_m": 0,
+          "rms": [
+            0,
+            0,
+            0
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "compact": 2018
+          },
+          "max_pressure_ratio": 0,
+          "loop_seconds": 6.2047027109999995,
+          "steps": 2018,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 46545642,
+          "faces": 81039578,
+          "list_s": 0.15926707199999998
+        },
+        {
+          "phase": "shower",
+          "wall_s": 1.3044562459999725,
+          "duration_s": 60,
+          "windows": 3,
+          "budget": {
+            "storage": 236270.16049644924,
+            "rain": 39097.2222223392,
+            "infiltration": 36193.25224951027,
+            "exfiltration": 0,
+            "boundary_inflow": 59443.90243902459,
+            "boundary_outflow": 19346.95640725571,
+            "residual": 1.1807424016296864e-7
+          },
+          "max_abs": [
+            0,
+            0,
+            0
+          ],
+          "gauge_depth_max_m": 0,
+          "rms": [
+            0,
+            0,
+            0
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "implicit": 9
+          },
+          "max_pressure_ratio": 0.6556489351630583,
+          "loop_seconds": 1.265428872,
+          "steps": 9,
+          "rejected_cfl_trials": 0,
+          "substeps": 45,
+          "rejected_substeps": 0,
+          "pressure_solves": 39,
+          "pressure_iterations": 309,
+          "pressure_prepare_s": 0.14304015799999995,
+          "pressure_s": 0.17876491299999994,
+          "correction_s": 0.031283596,
+          "cells": 4995288,
+          "faces": 10092978,
+          "list_s": 0.004807907
+        },
+        {
+          "phase": "draining",
+          "wall_s": 1.5863123560000076,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233479.38196678716,
+            "rain": 39097.2222223392,
+            "infiltration": 38961.96710443285,
+            "exfiltration": 0,
+            "boundary_inflow": 60321.95121951243,
+            "boundary_outflow": 20247.068862482,
+            "residual": 1.1915108188986778e-7
+          },
+          "max_abs": [
+            0,
+            0,
+            0
+          ],
+          "gauge_depth_max_m": 0,
+          "rms": [
+            0,
+            0,
+            0
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "implicit": 9,
+            "compact": 126
+          },
+          "max_pressure_ratio": 0.5847603187083075,
+          "loop_seconds": 1.559988781,
+          "steps": 135,
+          "rejected_cfl_trials": 0,
+          "substeps": 45,
+          "rejected_substeps": 0,
+          "pressure_solves": 39,
+          "pressure_iterations": 309,
+          "pressure_prepare_s": 0.139778121,
+          "pressure_s": 0.18563428799999998,
+          "correction_s": 0.034548106999999995,
+          "cells": 7838688,
+          "faces": 15067332,
+          "list_s": 0.010701869
+        },
+        {
+          "phase": "after_shower",
+          "wall_s": 5.612607770000011,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233294.10912153934,
+            "rain": 39097.2222223392,
+            "infiltration": 38998.67446308847,
+            "exfiltration": 0,
+            "boundary_inflow": 66907.31707317101,
+            "boundary_outflow": 26981.000202730822,
+            "residual": 1.210719347000122e-7
+          },
+          "max_abs": [
+            0,
+            0,
+            0
+          ],
+          "gauge_depth_max_m": 0,
+          "rms": [
+            0,
+            0,
+            0
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "compact": 1858
+          },
+          "max_pressure_ratio": 0,
+          "loop_seconds": 5.588863342999998,
+          "steps": 1858,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 41769241,
+          "faces": 73020344,
+          "list_s": 0.151764454
+        }
+      ],
+      "wall_s": 41.942897958,
+      "loop_s": 41.696882949999996,
+      "steps": 5616,
+      "rejected_substeps": 395,
+      "maximum_depth_difference_m": 0,
+      "max_gauge_depth_difference_m": 0,
+      "maximum_ledger_error_m3": 1.210719347000122e-7
+    },
+    {
+      "method": "auto",
+      "policy": "hydraulic",
+      "predictor": "face",
+      "settings": {
+        "backend": "rust_cpu",
+        "threads": 4,
+        "cpu_policy": "hydraulic",
+        "warm_pressure": false,
+        "subcycle_predictor": "face",
+        "cells": 304552,
+        "faces": 611738
+      },
+      "build_s": 0.46545822600000974,
+      "prepare_s": 0.36007083200001944,
+      "phases": [
+        {
+          "phase": "base",
+          "wall_s": 3.2147975879999535,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 193159.42709038118,
+            "rain": 0,
+            "infiltration": 0,
+            "exfiltration": 0,
+            "boundary_inflow": 6585.365853658544,
+            "boundary_outflow": 6695.1832552440555,
+            "residual": 2.8230715543031693e-9
+          },
+          "max_abs": [
+            0,
+            0,
+            0
+          ],
+          "gauge_depth_max_m": 0,
+          "rms": [
+            0,
+            0,
+            0
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "compact": 1442
+          },
+          "max_pressure_ratio": 0,
+          "loop_seconds": 3.1685873660000006,
+          "steps": 1442,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 25827613,
+          "faces": 43213758,
+          "list_s": 0.04003785799999998
+        },
+        {
+          "phase": "crest",
+          "wall_s": 6.419654218000005,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233003.32595353771,
+            "rain": 32986.1111112167,
+            "infiltration": 6638.286666658225,
+            "exfiltration": 0,
+            "boundary_inflow": 20985.365853658535,
+            "boundary_outflow": 7599.108836531507,
+            "residual": 1.1728843674063683e-7
+          },
+          "max_abs": [
+            0.009466917028137178,
+            0.022281120547785083,
+            0.012942294122650036
+          ],
+          "gauge_depth_max_m": 0.00663536188200653,
+          "rms": [
+            0.00005619736434572539,
+            0.00019269026374515161,
+            0.00014591155248609329
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "implicit": 18
+          },
+          "max_pressure_ratio": 0.9685520246176867,
+          "loop_seconds": 6.379602409,
+          "steps": 18,
+          "rejected_cfl_trials": 0,
+          "substeps": 290,
+          "rejected_substeps": 55,
+          "pressure_solves": 277,
+          "pressure_iterations": 1650,
+          "pressure_prepare_s": 1.1387615460000005,
+          "pressure_s": 0.9950838389999996,
+          "correction_s": 0.03550750000000001,
+          "cells": 25958676,
+          "faces": 52679586,
+          "list_s": 0.011089361
+        },
+        {
+          "phase": "high_river",
+          "wall_s": 7.770469814000023,
+          "duration_s": 240,
+          "windows": 12,
+          "budget": {
+            "storage": 246716.46209638886,
+            "rain": 32986.1111112167,
+            "infiltration": 19914.840633313666,
+            "exfiltration": 0,
+            "boundary_inflow": 49785.365853658564,
+            "boundary_outflow": 9409.418727088701,
+            "residual": 5.352194420993328e-8
+          },
+          "max_abs": [
+            0.0004954379743436488,
+            0.001484590955207754,
+            0.007219672180290557
+          ],
+          "gauge_depth_max_m": 0.005700241676404483,
+          "rms": [
+            0.000007276403371219512,
+            0.00001769235621640554,
+            0.000021358670938831102
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "implicit": 36
+          },
+          "max_pressure_ratio": 0.9957106468537943,
+          "loop_seconds": 7.744930904,
+          "steps": 36,
+          "rejected_cfl_trials": 0,
+          "substeps": 306,
+          "rejected_substeps": 30,
+          "pressure_solves": 302,
+          "pressure_iterations": 2079,
+          "pressure_prepare_s": 1.1461192849999997,
+          "pressure_s": 1.2221937379999994,
+          "correction_s": 0.24715433299999992,
+          "cells": 29749872,
+          "faces": 60250368,
+          "list_s": 0.011522373999999998
+        },
+        {
+          "phase": "recession",
+          "wall_s": 8.998842018000005,
+          "duration_s": 360,
+          "windows": 18,
+          "budget": {
+            "storage": 233730.70106467808,
+            "rain": 32986.1111112167,
+            "infiltration": 32820.152610562785,
+            "exfiltration": 0,
+            "boundary_inflow": 52419.512195122,
+            "boundary_outflow": 12124.014122960903,
+            "residual": 1.0637450031936169e-7
+          },
+          "max_abs": [
+            0.0015113379789706838,
+            0.002523248000190853,
+            0.0027677487485738214
+          ],
+          "gauge_depth_max_m": 0.007651113570728674,
+          "rms": [
+            0.0000415770169412855,
+            0.00008568144457682301,
+            0.00008345669678552771
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "implicit": 51,
+            "compact": 49
+          },
+          "max_pressure_ratio": 0.9964000089065522,
+          "loop_seconds": 8.977112119000001,
+          "steps": 100,
+          "rejected_cfl_trials": 0,
+          "substeps": 382,
+          "rejected_substeps": 4,
+          "pressure_solves": 366,
+          "pressure_iterations": 2712,
+          "pressure_prepare_s": 1.2257702390000003,
+          "pressure_s": 1.6019740739999997,
+          "correction_s": 0.3056562670000002,
+          "cells": 38002627,
+          "faces": 76380055,
+          "list_s": 0.060637333
+        },
+        {
+          "phase": "after_flood",
+          "wall_s": 6.3816822160000015,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233488.48363436759,
+            "rain": 32986.1111112167,
+            "infiltration": 32874.19013178694,
+            "exfiltration": 0,
+            "boundary_inflow": 59004.878048780556,
+            "boundary_outflow": 18897.559885702347,
+            "residual": 1.09837856143713e-7
+          },
+          "max_abs": [
+            0.000444624925805992,
+            0.00036872207245247646,
+            0.0016853878644885883
+          ],
+          "gauge_depth_max_m": 0.00064575118825283,
+          "rms": [
+            0.00000491620538625222,
+            0.000005528355851338031,
+            0.000014508232286315172
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "compact": 2018
+          },
+          "max_pressure_ratio": 0,
+          "loop_seconds": 6.357879367999999,
+          "steps": 2018,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 46554556,
+          "faces": 81050672,
+          "list_s": 0.16530328699999997
+        },
+        {
+          "phase": "shower",
+          "wall_s": 1.6711359680000442,
+          "duration_s": 60,
+          "windows": 3,
+          "budget": {
+            "storage": 236269.14586146467,
+            "rain": 39097.2222223392,
+            "infiltration": 36193.333465123105,
+            "exfiltration": 0,
+            "boundary_inflow": 59443.902439024416,
+            "boundary_outflow": 19347.889826627124,
+            "residual": 1.182197593152523e-7
+          },
+          "max_abs": [
+            0.00321717915101416,
+            0.0053784405145445024,
+            0.009437967199694676
+          ],
+          "gauge_depth_max_m": 0.0028468611824548073,
+          "rms": [
+            0.00009856740476992212,
+            0.00015123063519570384,
+            0.00022435278895959032
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "implicit": 9
+          },
+          "max_pressure_ratio": 0.9746760507048252,
+          "loop_seconds": 1.630136565,
+          "steps": 9,
+          "rejected_cfl_trials": 0,
+          "substeps": 63,
+          "rejected_substeps": 0,
+          "pressure_solves": 54,
+          "pressure_iterations": 396,
+          "pressure_prepare_s": 0.22073940700000003,
+          "pressure_s": 0.23246967099999993,
+          "correction_s": 0.050742632999999995,
+          "cells": 6122448,
+          "faces": 12386646,
+          "list_s": 0.004708553000000001
+        },
+        {
+          "phase": "draining",
+          "wall_s": 1.9116032090000203,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233478.2935867852,
+            "rain": 39097.2222223392,
+            "infiltration": 38962.062709351216,
+            "exfiltration": 0,
+            "boundary_inflow": 60321.95121951219,
+            "boundary_outflow": 20248.0616375653,
+            "residual": 1.1918018572032452e-7
+          },
+          "max_abs": [
+            0.0006137766044647108,
+            0.001301805193173855,
+            0.002996540800995564
+          ],
+          "gauge_depth_max_m": 0.003440718819666566,
+          "rms": [
+            0.00001891926963561539,
+            0.000039661375326282835,
+            0.0000514499120032343
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "implicit": 9,
+            "compact": 126
+          },
+          "max_pressure_ratio": 0.9553104182368543,
+          "loop_seconds": 1.886426149,
+          "steps": 135,
+          "rejected_cfl_trials": 0,
+          "substeps": 63,
+          "rejected_substeps": 0,
+          "pressure_solves": 54,
+          "pressure_iterations": 396,
+          "pressure_prepare_s": 0.20672186500000006,
+          "pressure_s": 0.2330085600000001,
+          "correction_s": 0.050463306,
+          "cells": 8966016,
+          "faces": 17361168,
+          "list_s": 0.010659347
+        },
+        {
+          "phase": "after_shower",
+          "wall_s": 5.839551672000027,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233292.5775371577,
+            "rain": 39097.2222223392,
+            "infiltration": 38998.77245094138,
+            "exfiltration": 0,
+            "boundary_inflow": 66907.31707317084,
+            "boundary_outflow": 26982.433799259332,
+            "residual": 1.211592461913824e-7
+          },
+          "max_abs": [
+            0.0005530417559869161,
+            0.000564319643328981,
+            0.0025358227155822706
+          ],
+          "gauge_depth_max_m": 0.0006681689811898206,
+          "rms": [
+            0.000008218950827131205,
+            0.000009543039278508258,
+            0.00002530096164213655
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "compact": 1858
+          },
+          "max_pressure_ratio": 0,
+          "loop_seconds": 5.815647834,
+          "steps": 1858,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 41769396,
+          "faces": 73020751,
+          "list_s": 0.2412927299999999
+        }
+      ],
+      "wall_s": 42.20773670300008,
+      "loop_s": 41.960322714,
+      "steps": 5616,
+      "rejected_substeps": 89,
+      "maximum_depth_difference_m": 0.009466917028137178,
+      "max_gauge_depth_difference_m": 0.007651113570728674,
+      "maximum_ledger_error_m3": 1.211592461913824e-7
+    },
+    {
+      "method": "auto",
+      "policy": "measured",
+      "predictor": "face",
+      "settings": {
+        "backend": "rust_cpu",
+        "threads": 4,
+        "cpu_policy": "measured",
+        "warm_pressure": false,
+        "subcycle_predictor": "face",
+        "cells": 304552,
+        "faces": 611738
+      },
+      "build_s": 0.46455279299999575,
+      "prepare_s": 0.34970033800004785,
+      "phases": [
+        {
+          "phase": "base",
+          "wall_s": 3.257246820999967,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 193159.42709038118,
+            "rain": 0,
+            "infiltration": 0,
+            "exfiltration": 0,
+            "boundary_inflow": 6585.365853658544,
+            "boundary_outflow": 6695.1832552440555,
+            "residual": 2.8230715543031693e-9
+          },
+          "max_abs": [
+            0,
+            0,
+            0
+          ],
+          "gauge_depth_max_m": 0,
+          "rms": [
+            0,
+            0,
+            0
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "compact": 1442
+          },
+          "max_pressure_ratio": 0,
+          "loop_seconds": 3.2112783240000002,
+          "steps": 1442,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 25827613,
+          "faces": 43213758,
+          "list_s": 0.040906702000000024
+        },
+        {
+          "phase": "crest",
+          "wall_s": 7.187648862000003,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233003.3179404223,
+            "rain": 32986.1111112167,
+            "infiltration": 6638.286666658225,
+            "exfiltration": 0,
+            "boundary_inflow": 20985.365853658564,
+            "boundary_outflow": 7599.116849646566,
+            "residual": 1.1766678653657436e-7
+          },
+          "max_abs": [
+            0.06550856001381655,
+            0.20084707153341264,
+            0.04724312525127017
+          ],
+          "gauge_depth_max_m": 0.04203200053746681,
+          "rms": [
+            0.000362578551643899,
+            0.001201203916494797,
+            0.00045241194102653583
+          ],
+          "changed_area_m2": 50,
+          "mode_steps": {
+            "packed": 2,
+            "subcycled": 16,
+            "single-packed": 2,
+            "dense": 2
+          },
+          "max_pressure_ratio": 0.9685520246176867,
+          "loop_seconds": 7.147031114,
+          "steps": 22,
+          "rejected_cfl_trials": 2,
+          "substeps": 432,
+          "rejected_substeps": 5,
+          "pressure_solves": 52,
+          "pressure_iterations": 297,
+          "pressure_prepare_s": 0.258143633,
+          "pressure_s": 0.18110973799999994,
+          "correction_s": 0.008013127,
+          "cells": 33547028,
+          "faces": 68073206,
+          "list_s": 0.015543577999999999
+        },
+        {
+          "phase": "high_river",
+          "wall_s": 8.445876536000014,
+          "duration_s": 240,
+          "windows": 12,
+          "budget": {
+            "storage": 246716.33195624693,
+            "rain": 32986.1111112167,
+            "infiltration": 19914.839700286957,
+            "exfiltration": 0,
+            "boundary_inflow": 49785.365853658564,
+            "boundary_outflow": 9409.549800256544,
+            "residual": 5.430774763226509e-8
+          },
+          "max_abs": [
+            0.002578523016858014,
+            0.007122598683980075,
+            0.007285488235280701
+          ],
+          "gauge_depth_max_m": 0.031194907928483562,
+          "rms": [
+            0.000023190426012839873,
+            0.00005806305365646737,
+            0.00002702302811337993
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "packed": 34,
+            "subcycled": 2,
+            "single-packed": 2,
+            "dense": 2
+          },
+          "max_pressure_ratio": 0.9394048507853516,
+          "loop_seconds": 8.419661946,
+          "steps": 40,
+          "rejected_cfl_trials": 0,
+          "substeps": 335,
+          "rejected_substeps": 21,
+          "pressure_solves": 289,
+          "pressure_iterations": 1992,
+          "pressure_prepare_s": 1.1353195439999995,
+          "pressure_s": 1.179705458,
+          "correction_s": 0.273473561,
+          "cells": 32220480,
+          "faces": 65245840,
+          "list_s": 0.016358194000000003
+        },
+        {
+          "phase": "recession",
+          "wall_s": 9.709958873999994,
+          "duration_s": 360,
+          "windows": 18,
+          "budget": {
+            "storage": 233729.98935301998,
+            "rain": 32986.1111112167,
+            "infiltration": 32820.40029723284,
+            "exfiltration": 0,
+            "boundary_inflow": 52419.51219512191,
+            "boundary_outflow": 12124.478147949088,
+            "residual": 1.0617077350616455e-7
+          },
+          "max_abs": [
+            0.0032987513227841214,
+            0.002723684162984047,
+            0.004985943208293389
+          ],
+          "gauge_depth_max_m": 0.030146533967210676,
+          "rms": [
+            0.00004599101140775328,
+            0.00010358107827067017,
+            0.00009225676930522492
+          ],
+          "changed_area_m2": 100,
+          "mode_steps": {
+            "packed": 47,
+            "subcycled": 4,
+            "single-packed": 4,
+            "dense": 2,
+            "compact": 51
+          },
+          "max_pressure_ratio": 0.9526045614821854,
+          "loop_seconds": 9.686889983,
+          "steps": 108,
+          "rejected_cfl_trials": 2,
+          "substeps": 422,
+          "rejected_substeps": 3,
+          "pressure_solves": 338,
+          "pressure_iterations": 2506,
+          "pressure_prepare_s": 1.2037870040000003,
+          "pressure_s": 1.4735328269999988,
+          "correction_s": 0.30245919399999993,
+          "cells": 42953419,
+          "faces": 86362013,
+          "list_s": 0.094020812
+        },
+        {
+          "phase": "after_flood",
+          "wall_s": 6.636779805000003,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233487.33680888748,
+            "rain": 32986.1111112167,
+            "infiltration": 32874.459360491994,
+            "exfiltration": 0,
+            "boundary_inflow": 59004.87804878033,
+            "boundary_outflow": 18898.437482477533,
+            "residual": 1.0945950634777546e-7
+          },
+          "max_abs": [
+            0.0005677007742078133,
+            0.0013424793748990638,
+            0.0045502638966133085
+          ],
+          "gauge_depth_max_m": 0.0013852231208425492,
+          "rms": [
+            0.000008517177870392246,
+            0.000009901632380900562,
+            0.000015079719171545049
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "compact": 2017
+          },
+          "max_pressure_ratio": 0,
+          "loop_seconds": 6.612800771999998,
+          "steps": 2017,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 46542296,
+          "faces": 81023960,
+          "list_s": 0.29178918399999987
+        },
+        {
+          "phase": "shower",
+          "wall_s": 1.9636096799999905,
+          "duration_s": 60,
+          "windows": 3,
+          "budget": {
+            "storage": 236267.93417893237,
+            "rain": 39097.2222223392,
+            "infiltration": 36193.602693827976,
+            "exfiltration": 0,
+            "boundary_inflow": 59443.902439024205,
+            "boundary_outflow": 19348.832280454597,
+            "residual": 1.1798692867159843e-7
+          },
+          "max_abs": [
+            0.0043063003409768985,
+            0.009471005490907292,
+            0.013453983982861607
+          ],
+          "gauge_depth_max_m": 0.006927554988950035,
+          "rms": [
+            0.00011565153427346451,
+            0.0002280410727920949,
+            0.000325894824907
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "packed": 7,
+            "subcycled": 2,
+            "single-packed": 2,
+            "dense": 2
+          },
+          "max_pressure_ratio": 0.9948060212337116,
+          "loop_seconds": 1.922766576,
+          "steps": 13,
+          "rejected_cfl_trials": 0,
+          "substeps": 72,
+          "rejected_substeps": 0,
+          "pressure_solves": 41,
+          "pressure_iterations": 305,
+          "pressure_prepare_s": 0.189324979,
+          "pressure_s": 0.18025960400000005,
+          "correction_s": 0.03982697500000001,
+          "cells": 7904236,
+          "faces": 15980432,
+          "list_s": 0.00896263
+        },
+        {
+          "phase": "draining",
+          "wall_s": 2.0699614310000243,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233476.93607523578,
+            "rain": 39097.2222223392,
+            "infiltration": 38962.33745795463,
+            "exfiltration": 0,
+            "boundary_inflow": 60321.95121951195,
+            "boundary_outflow": 20249.144400510046,
+            "residual": 1.2022792361676693e-7
+          },
+          "max_abs": [
+            0.00117038290006714,
+            0.0018451513126068464,
+            0.002385540522372706
+          ],
+          "gauge_depth_max_m": 0.008630614923721192,
+          "rms": [
+            0.000033680849258583985,
+            0.0000613289381098291,
+            0.00008089360847687739
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "packed": 6,
+            "subcycled": 2,
+            "single-packed": 2,
+            "dense": 2,
+            "compact": 126
+          },
+          "max_pressure_ratio": 0.9481781909303586,
+          "loop_seconds": 2.043404919,
+          "steps": 138,
+          "rejected_cfl_trials": 0,
+          "substeps": 67,
+          "rejected_substeps": 0,
+          "pressure_solves": 39,
+          "pressure_iterations": 294,
+          "pressure_prepare_s": 0.15596398900000003,
+          "pressure_s": 0.172498227,
+          "correction_s": 0.036025558999999985,
+          "cells": 10192729,
+          "faces": 19833510,
+          "list_s": 0.016275812
+        },
+        {
+          "phase": "after_shower",
+          "wall_s": 5.794585663000021,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233290.80460913535,
+            "rain": 39097.2222223392,
+            "infiltration": 38999.05096503725,
+            "exfiltration": 0,
+            "boundary_inflow": 66907.31707317031,
+            "boundary_outflow": 26983.92821318459,
+            "residual": 1.2185773812234402e-7
+          },
+          "max_abs": [
+            0.0006861975748988086,
+            0.0003217744112512799,
+            0.001246031404442057
+          ],
+          "gauge_depth_max_m": 0.00046733336808812975,
+          "rms": [
+            0.000010417859724900592,
+            0.000008894153526561613,
+            0.000013461377635998251
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {
+            "compact": 1858
+          },
+          "max_pressure_ratio": 0,
+          "loop_seconds": 5.770212538,
+          "steps": 1858,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 41769886,
+          "faces": 73021960,
+          "list_s": 0.2151722
+        }
+      ],
+      "wall_s": 45.06566767200002,
+      "loop_s": 44.814046172,
+      "steps": 5638,
+      "rejected_substeps": 29,
+      "maximum_depth_difference_m": 0.06550856001381655,
+      "max_gauge_depth_difference_m": 0.04203200053746681,
+      "maximum_ledger_error_m3": 1.2185773812234402e-7
+    },
+    {
+      "method": "subcycled",
+      "policy": "hydraulic",
+      "predictor": "face",
+      "settings": {
+        "backend": "rust_cpu",
+        "threads": 4,
+        "cpu_policy": "hydraulic",
+        "warm_pressure": false,
+        "subcycle_predictor": "face",
+        "cells": 304552,
+        "faces": 611738
+      },
+      "build_s": 0.4056115530000852,
+      "prepare_s": 0.31196590000001834,
+      "phases": [
+        {
+          "phase": "base",
+          "wall_s": 11.526367758999982,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 193159.42663352634,
+            "rain": 0,
+            "infiltration": 0,
+            "exfiltration": 0,
+            "boundary_inflow": 6585.365853658541,
+            "boundary_outflow": 6695.183712098836,
+            "residual": 2.852175384759903e-9
+          },
+          "max_abs": [
+            0.0001675175671836393,
+            0.00022035260485064878,
+            0.0001953704033189549
+          ],
+          "gauge_depth_max_m": 0.0006113383230980513,
+          "rms": [
+            0.00000653815468687392,
+            0.000006748008201755146,
+            0.000009301961315206635
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 11.478681926,
+          "steps": 135,
+          "rejected_cfl_trials": 0,
+          "substeps": 1485,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 125651520,
+          "faces": 254609730,
+          "list_s": 0.0034344520000000015
+        },
+        {
+          "phase": "crest",
+          "wall_s": 6.652108159000022,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233003.31799540514,
+            "rain": 32986.1111112167,
+            "infiltration": 6638.286666658225,
+            "exfiltration": 0,
+            "boundary_inflow": 20985.365853658554,
+            "boundary_outflow": 7599.116794663606,
+            "residual": 1.177832018584013e-7
+          },
+          "max_abs": [
+            0.0648448913493328,
+            0.19892288309712203,
+            0.047235042281714074
+          ],
+          "gauge_depth_max_m": 0.03939599093448343,
+          "rms": [
+            0.00035809582747139794,
+            0.0011869047708593337,
+            0.000451576464163919
+          ],
+          "changed_area_m2": 50,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 6.604642245,
+          "steps": 18,
+          "rejected_cfl_trials": 0,
+          "substeps": 442,
+          "rejected_substeps": 1,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 32095436,
+          "faces": 65167334,
+          "list_s": 0.000003127
+        },
+        {
+          "phase": "high_river",
+          "wall_s": 12.962797639999962,
+          "duration_s": 240,
+          "windows": 12,
+          "budget": {
+            "storage": 246714.92998463675,
+            "rain": 32986.1111112167,
+            "infiltration": 19914.830397756497,
+            "exfiltration": 0,
+            "boundary_inflow": 49785.365853658484,
+            "boundary_outflow": 9410.96107439722,
+            "residual": 5.4191332310438156e-8
+          },
+          "max_abs": [
+            0.02143310064395354,
+            0.07816614885545925,
+            0.06768903267740195
+          ],
+          "gauge_depth_max_m": 0.04336595626528161,
+          "rms": [
+            0.00023886741938100578,
+            0.0011942599736753361,
+            0.0009398830009450986
+          ],
+          "changed_area_m2": 75,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 12.937573829000002,
+          "steps": 36,
+          "rejected_cfl_trials": 0,
+          "substeps": 876,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 63564672,
+          "faces": 129060408,
+          "list_s": 0.0000061010000000000005
+        },
+        {
+          "phase": "recession",
+          "wall_s": 13.275318248999952,
+          "duration_s": 360,
+          "windows": 18,
+          "budget": {
+            "storage": 233725.25344998075,
+            "rain": 32986.1111112167,
+            "infiltration": 32819.32947959689,
+            "exfiltration": 0,
+            "boundary_inflow": 52419.51219512182,
+            "boundary_outflow": 12130.284868624136,
+            "residual": 1.0619987733662128e-7
+          },
+          "max_abs": [
+            0.004553173640429918,
+            0.011787252502984735,
+            0.00622465945845125
+          ],
+          "gauge_depth_max_m": 0.1127546683690257,
+          "rms": [
+            0.00020717356211763963,
+            0.0005021055493494885,
+            0.0002574627516198167
+          ],
+          "changed_area_m2": 250,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 13.252402575999998,
+          "steps": 54,
+          "rejected_cfl_trials": 0,
+          "substeps": 1025,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 77249828,
+          "faces": 156764498,
+          "list_s": 0.000008986000000000003
+        },
+        {
+          "phase": "after_flood",
+          "wall_s": 16.202096813000026,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233474.7494140472,
+            "rain": 32986.1111112167,
+            "infiltration": 32874.94408258512,
+            "exfiltration": 0,
+            "boundary_inflow": 59004.87804878039,
+            "boundary_outflow": 18910.540155224513,
+            "residual": 1.097505446523428e-7
+          },
+          "max_abs": [
+            0.002536383750132376,
+            0.002931496563187891,
+            0.0070171831237451875
+          ],
+          "gauge_depth_max_m": 0.003266803580959876,
+          "rms": [
+            0.00007180645006104846,
+            0.00007490025934137774,
+            0.000039679536279176615
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 16.177225289,
+          "steps": 135,
+          "rejected_cfl_trials": 0,
+          "substeps": 2060,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 161658020,
+          "faces": 327879680,
+          "list_s": 0.000021794999999999994
+        },
+        {
+          "phase": "shower",
+          "wall_s": 2.1160028100000545,
+          "duration_s": 60,
+          "windows": 3,
+          "budget": {
+            "storage": 236254.95200867023,
+            "rain": 39097.2222223392,
+            "infiltration": 36194.087415920585,
+            "exfiltration": 0,
+            "boundary_inflow": 59443.902439024314,
+            "boundary_outflow": 19361.329728623023,
+            "residual": 1.1918018572032452e-7
+          },
+          "max_abs": [
+            0.005197368595051488,
+            0.025104097774680312,
+            0.035270537788701324
+          ],
+          "gauge_depth_max_m": 0.005194739096974765,
+          "rms": [
+            0.00018712508857265643,
+            0.0006749947050350666,
+            0.0008725222158198363
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 2.075656427,
+          "steps": 9,
+          "rejected_cfl_trials": 0,
+          "substeps": 129,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 10255368,
+          "faces": 20796762,
+          "list_s": 0.000001373
+        },
+        {
+          "phase": "draining",
+          "wall_s": 2.9215205130000186,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233463.0402596254,
+            "rain": 39097.2222223392,
+            "infiltration": 38962.8421399088,
+            "exfiltration": 0,
+            "boundary_inflow": 60321.951219512106,
+            "boundary_outflow": 20262.535534167007,
+            "residual": 1.1955853551626205e-7
+          },
+          "max_abs": [
+            0.0014799255255218613,
+            0.008545921117431965,
+            0.004191795160930337
+          ],
+          "gauge_depth_max_m": 0.004742636309977288,
+          "rms": [
+            0.00009304770736424333,
+            0.00019222595633629978,
+            0.00011308891952604127
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 2.894852675,
+          "steps": 18,
+          "rejected_cfl_trials": 0,
+          "substeps": 258,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 20510736,
+          "faces": 41593524,
+          "list_s": 0.0000028750000000000004
+        },
+        {
+          "phase": "after_shower",
+          "wall_s": 15.318252239999993,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233273.49222054472,
+            "rain": 39097.2222223392,
+            "infiltration": 38999.385291060586,
+            "exfiltration": 0,
+            "boundary_inflow": 66907.31707317087,
+            "boundary_outflow": 27000.906275752488,
+            "residual": 1.2179953046143055e-7
+          },
+          "max_abs": [
+            0.001345658947616033,
+            0.000994743175035534,
+            0.0035394461845353123
+          ],
+          "gauge_depth_max_m": 0.0014060634293792118,
+          "rms": [
+            0.00006093714022414282,
+            0.00005121869723004098,
+            0.00003308217710094274
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 15.295160251999999,
+          "steps": 135,
+          "rejected_cfl_trials": 0,
+          "substeps": 1935,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 153830520,
+          "faces": 311951430,
+          "list_s": 0.000022395000000000005
+        }
+      ],
+      "wall_s": 80.97446418300001,
+      "loop_s": 80.716195219,
+      "steps": 540,
+      "rejected_substeps": 1,
+      "maximum_depth_difference_m": 0.0648448913493328,
+      "max_gauge_depth_difference_m": 0.1127546683690257,
+      "maximum_ledger_error_m3": 1.2179953046143055e-7
+    },
+    {
+      "method": "packed",
+      "policy": "hydraulic",
+      "predictor": "face",
+      "settings": {
+        "backend": "rust_cpu",
+        "threads": 4,
+        "cpu_policy": "hydraulic",
+        "warm_pressure": false,
+        "subcycle_predictor": "face",
+        "cells": 304552,
+        "faces": 611738
+      },
+      "build_s": 0.4534365759999446,
+      "prepare_s": 0.37345367200009605,
+      "phases": [
+        {
+          "phase": "base",
+          "wall_s": 10.604251396999985,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 193172.940269021,
+            "rain": 0,
+            "infiltration": 0,
+            "exfiltration": 0,
+            "boundary_inflow": 6585.36585365853,
+            "boundary_outflow": 6681.670076604191,
+            "residual": 2.8230715543031693e-9
+          },
+          "max_abs": [
+            0.004512324266473133,
+            0.02013760114373357,
+            0.00960622284484277
+          ],
+          "gauge_depth_max_m": 0.007120027158817932,
+          "rms": [
+            0.00021414399373180463,
+            0.0006960944043914498,
+            0.00034695103190086424
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9956100590925223,
+          "loop_seconds": 10.555748174,
+          "steps": 135,
+          "rejected_cfl_trials": 0,
+          "substeps": 674,
+          "rejected_substeps": 1,
+          "pressure_solves": 586,
+          "pressure_iterations": 4458,
+          "pressure_prepare_s": 1.3820571039999996,
+          "pressure_s": 2.6090656939999968,
+          "correction_s": 0.5902630689999999,
+          "cells": 74929320,
+          "faces": 151394670,
+          "list_s": 0.003470756999999997
+        },
+        {
+          "phase": "crest",
+          "wall_s": 6.587516158999961,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233018.91604354506,
+            "rain": 32986.1111112167,
+            "infiltration": 6638.286666658225,
+            "exfiltration": 0,
+            "boundary_inflow": 20985.365853658535,
+            "boundary_outflow": 7583.518746524545,
+            "residual": 1.1688098311424255e-7
+          },
+          "max_abs": [
+            0.0100250410874142,
+            0.03341592479829125,
+            0.013133006326103092
+          ],
+          "gauge_depth_max_m": 0.004047705232293586,
+          "rms": [
+            0.0001465810366260713,
+            0.0002397264700245646,
+            0.00015313800891161573
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9661659822053765,
+          "loop_seconds": 6.547625906,
+          "steps": 18,
+          "rejected_cfl_trials": 0,
+          "substeps": 290,
+          "rejected_substeps": 53,
+          "pressure_solves": 277,
+          "pressure_iterations": 1651,
+          "pressure_prepare_s": 1.2183113369999994,
+          "pressure_s": 0.9942181200000001,
+          "correction_s": 0.05009319500000001,
+          "cells": 25833436,
+          "faces": 52424734,
+          "list_s": 0.000003377
+        },
+        {
+          "phase": "high_river",
+          "wall_s": 7.908869183999968,
+          "duration_s": 240,
+          "windows": 12,
+          "budget": {
+            "storage": 246735.065511883,
+            "rain": 32986.1111112167,
+            "infiltration": 19914.840517659308,
+            "exfiltration": 0,
+            "boundary_inflow": 49785.365853658535,
+            "boundary_outflow": 9390.81542724916,
+            "residual": 5.3230905905365944e-8
+          },
+          "max_abs": [
+            0.0024408791193469767,
+            0.005858911549611601,
+            0.007325002202417438
+          ],
+          "gauge_depth_max_m": 0.006047904884148081,
+          "rms": [
+            0.00009745385216715775,
+            0.0001086751895120472,
+            0.000026505212970354064
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9972929332564845,
+          "loop_seconds": 7.8822808779999995,
+          "steps": 36,
+          "rejected_cfl_trials": 0,
+          "substeps": 309,
+          "rejected_substeps": 28,
+          "pressure_solves": 305,
+          "pressure_iterations": 2098,
+          "pressure_prepare_s": 1.175877054999999,
+          "pressure_s": 1.234118706,
+          "correction_s": 0.272398294,
+          "cells": 29812492,
+          "faces": 60377794,
+          "list_s": 0.0000062010000000000004
+        },
+        {
+          "phase": "recession",
+          "wall_s": 9.21370987399996,
+          "duration_s": 360,
+          "windows": 18,
+          "budget": {
+            "storage": 233751.89022904326,
+            "rain": 32986.1111112167,
+            "infiltration": 32820.154924990245,
+            "exfiltration": 0,
+            "boundary_inflow": 52419.51219512199,
+            "boundary_outflow": 12102.822644168813,
+            "residual": 1.0585063137114048e-7
+          },
+          "max_abs": [
+            0.006692958763802298,
+            0.012844214249209812,
+            0.023977386090754303
+          ],
+          "gauge_depth_max_m": 0.007745910890298857,
+          "rms": [
+            0.00017682491828417045,
+            0.00048757659595411704,
+            0.000663918647595578
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9521626824531583,
+          "loop_seconds": 9.191689320000002,
+          "steps": 54,
+          "rejected_cfl_trials": 0,
+          "substeps": 402,
+          "rejected_substeps": 4,
+          "pressure_solves": 384,
+          "pressure_iterations": 2850,
+          "pressure_prepare_s": 1.3075277709999997,
+          "pressure_s": 1.669080987,
+          "correction_s": 0.3614911400000001,
+          "cells": 38488048,
+          "faces": 77887804,
+          "list_s": 0.000009537999999999997
+        },
+        {
+          "phase": "after_flood",
+          "wall_s": 12.506419729999948,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233523.2805648429,
+            "rain": 32986.1111112167,
+            "infiltration": 32874.20285669963,
+            "exfiltration": 0,
+            "boundary_inflow": 59004.87804878048,
+            "boundary_outflow": 18862.75023031481,
+            "residual": 1.0931398719549179e-7
+          },
+          "max_abs": [
+            0.00921362440545119,
+            0.02642706765643016,
+            0.030174270483106398
+          ],
+          "gauge_depth_max_m": 0.0069271769513540304,
+          "rms": [
+            0.0002506659011726985,
+            0.0007610795678904469,
+            0.0008484798931566983
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9966955006517695,
+          "loop_seconds": 12.482910149999995,
+          "steps": 135,
+          "rejected_cfl_trials": 0,
+          "substeps": 760,
+          "rejected_substeps": 0,
+          "pressure_solves": 741,
+          "pressure_iterations": 5669,
+          "pressure_prepare_s": 1.6531777049999987,
+          "pressure_s": 3.304531963,
+          "correction_s": 0.7201080690000004,
+          "cells": 80252020,
+          "faces": 162225880,
+          "list_s": 0.000025097
+        },
+        {
+          "phase": "shower",
+          "wall_s": 1.6697130659999857,
+          "duration_s": 60,
+          "windows": 3,
+          "budget": {
+            "storage": 236304.85827553956,
+            "rain": 39097.2222223392,
+            "infiltration": 36193.34619003595,
+            "exfiltration": 0,
+            "boundary_inflow": 59443.90243902438,
+            "boundary_outflow": 19312.164687639983,
+            "residual": 1.176085788756609e-7
+          },
+          "max_abs": [
+            0.004129518104537211,
+            0.008121721692857076,
+            0.011418174719762253
+          ],
+          "gauge_depth_max_m": 0.0033781770488299223,
+          "rms": [
+            0.00019118122528329553,
+            0.0002619228249328721,
+            0.0002547068186743145
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9688154061671116,
+          "loop_seconds": 1.630240152,
+          "steps": 9,
+          "rejected_cfl_trials": 0,
+          "substeps": 63,
+          "rejected_substeps": 0,
+          "pressure_solves": 55,
+          "pressure_iterations": 402,
+          "pressure_prepare_s": 0.220438851,
+          "pressure_s": 0.236657261,
+          "correction_s": 0.05093912099999999,
+          "cells": 6122448,
+          "faces": 12386646,
+          "list_s": 0.000001674
+        },
+        {
+          "phase": "draining",
+          "wall_s": 2.366149383999982,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233515.7402537404,
+            "rain": 39097.2222223392,
+            "infiltration": 38962.07366652609,
+            "exfiltration": 0,
+            "boundary_inflow": 60321.95121951225,
+            "boundary_outflow": 20210.6040134356,
+            "residual": 1.1886004358530045e-7
+          },
+          "max_abs": [
+            0.008816662158310451,
+            0.02639204446752927,
+            0.03269568210206944
+          ],
+          "gauge_depth_max_m": 0.0063039869062049,
+          "rms": [
+            0.00024452548307351933,
+            0.0007528093744373563,
+            0.0008657984395308652
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.959571597195794,
+          "loop_seconds": 2.340715892,
+          "steps": 18,
+          "rejected_cfl_trials": 0,
+          "substeps": 118,
+          "rejected_substeps": 0,
+          "pressure_solves": 104,
+          "pressure_iterations": 770,
+          "pressure_prepare_s": 0.3202933480000001,
+          "pressure_s": 0.4524675469999997,
+          "correction_s": 0.09504664799999997,
+          "cells": 11743936,
+          "faces": 23753884,
+          "list_s": 0.000003165
+        },
+        {
+          "phase": "after_shower",
+          "wall_s": 12.332181367999965,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233347.4003100919,
+            "rain": 39097.2222223392,
+            "infiltration": 38998.762461243685,
+            "exfiltration": 0,
+            "boundary_inflow": 66907.31707317075,
+            "boundary_outflow": 26927.62101602313,
+            "residual": 1.2075179256498814e-7
+          },
+          "max_abs": [
+            0.007568539302277133,
+            0.0267251586641859,
+            0.03194935602036501
+          ],
+          "gauge_depth_max_m": 0.006734149492275687,
+          "rms": [
+            0.00026381494457742763,
+            0.0008698861415916706,
+            0.0008972622243513409
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9020901973572484,
+          "loop_seconds": 12.308681796,
+          "steps": 135,
+          "rejected_cfl_trials": 0,
+          "substeps": 765,
+          "rejected_substeps": 0,
+          "pressure_solves": 720,
+          "pressure_iterations": 5445,
+          "pressure_prepare_s": 1.6513054819999997,
+          "pressure_s": 3.1840330919999995,
+          "correction_s": 0.6934975729999998,
+          "cells": 80565120,
+          "faces": 162863010,
+          "list_s": 0.000024399000000000005
+        }
+      ],
+      "wall_s": 63.188810161999754,
+      "loop_s": 62.939892267999994,
+      "steps": 540,
+      "rejected_substeps": 86,
+      "maximum_depth_difference_m": 0.0100250410874142,
+      "max_gauge_depth_difference_m": 0.007745910890298857,
+      "maximum_ledger_error_m3": 1.2075179256498814e-7
+    },
+    {
+      "method": "diagonal",
+      "policy": "hydraulic",
+      "predictor": "face",
+      "settings": {
+        "backend": "rust_cpu",
+        "threads": 4,
+        "cpu_policy": "hydraulic",
+        "warm_pressure": false,
+        "subcycle_predictor": "face",
+        "cells": 304552,
+        "faces": 611738
+      },
+      "build_s": 0.4456231990000106,
+      "prepare_s": 0.34101792299998124,
+      "phases": [
+        {
+          "phase": "base",
+          "wall_s": 9.15033344799997,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 193172.94026902108,
+            "rain": 0,
+            "infiltration": 0,
+            "exfiltration": 0,
+            "boundary_inflow": 6585.365853658537,
+            "boundary_outflow": 6681.670076604118,
+            "residual": 2.8230715543031693e-9
+          },
+          "max_abs": [
+            0.004512324266336465,
+            0.020137601143752126,
+            0.009606222844788674
+          ],
+          "gauge_depth_max_m": 0.007120027159543685,
+          "rms": [
+            0.00021414399373133222,
+            0.000696094404391213,
+            0.0003469510319012549
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9995651542888673,
+          "loop_seconds": 9.103660027999997,
+          "steps": 135,
+          "rejected_cfl_trials": 0,
+          "substeps": 674,
+          "rejected_substeps": 1,
+          "pressure_solves": 586,
+          "pressure_iterations": 7210,
+          "pressure_prepare_s": 1.36319185,
+          "pressure_s": 1.3496407670000004,
+          "correction_s": 0.49132479599999995,
+          "cells": 74929320,
+          "faces": 151394670,
+          "list_s": 0.0034517919999999995
+        },
+        {
+          "phase": "crest",
+          "wall_s": 5.833799035999959,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233018.91604354512,
+            "rain": 32986.1111112167,
+            "infiltration": 6638.286666658225,
+            "exfiltration": 0,
+            "boundary_inflow": 20985.36585365855,
+            "boundary_outflow": 7583.518746524511,
+            "residual": 1.1688098311424255e-7
+          },
+          "max_abs": [
+            0.010025041100025667,
+            0.03341592483436129,
+            0.01313300632433459
+          ],
+          "gauge_depth_max_m": 0.0040477052295194715,
+          "rms": [
+            0.00014658103663258887,
+            0.00023972647005732767,
+            0.0001531380089146043
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9926718540721791,
+          "loop_seconds": 5.793985328,
+          "steps": 18,
+          "rejected_cfl_trials": 0,
+          "substeps": 290,
+          "rejected_substeps": 53,
+          "pressure_solves": 277,
+          "pressure_iterations": 1767,
+          "pressure_prepare_s": 1.1638980159999994,
+          "pressure_s": 0.38074092300000006,
+          "correction_s": 0.03539466099999998,
+          "cells": 25833436,
+          "faces": 52424734,
+          "list_s": 0.000002523
+        },
+        {
+          "phase": "high_river",
+          "wall_s": 7.246517152000024,
+          "duration_s": 240,
+          "windows": 12,
+          "budget": {
+            "storage": 246735.065511883,
+            "rain": 32986.1111112167,
+            "infiltration": 19914.840517659308,
+            "exfiltration": 0,
+            "boundary_inflow": 49785.36585365852,
+            "boundary_outflow": 9390.815427249157,
+            "residual": 5.3230905905365944e-8
+          },
+          "max_abs": [
+            0.0024408791168751068,
+            0.005858911546126,
+            0.007325002202540096
+          ],
+          "gauge_depth_max_m": 0.006047904887676925,
+          "rms": [
+            0.00009745385216430246,
+            0.00010867518950381094,
+            0.00002650521296665727
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9956970804448869,
+          "loop_seconds": 7.215734385000001,
+          "steps": 36,
+          "rejected_cfl_trials": 0,
+          "substeps": 309,
+          "rejected_substeps": 28,
+          "pressure_solves": 305,
+          "pressure_iterations": 3260,
+          "pressure_prepare_s": 1.1497550220000003,
+          "pressure_s": 0.6237177570000004,
+          "correction_s": 0.23016348399999997,
+          "cells": 29812492,
+          "faces": 60377794,
+          "list_s": 0.0000048200000000000004
+        },
+        {
+          "phase": "recession",
+          "wall_s": 8.146194476999995,
+          "duration_s": 360,
+          "windows": 18,
+          "budget": {
+            "storage": 233751.89022904323,
+            "rain": 32986.1111112167,
+            "infiltration": 32820.15492499025,
+            "exfiltration": 0,
+            "boundary_inflow": 52419.51219512192,
+            "boundary_outflow": 12102.82264416882,
+            "residual": 1.0576331987977028e-7
+          },
+          "max_abs": [
+            0.006692958763545628,
+            0.01284421424901154,
+            0.023977386090919976
+          ],
+          "gauge_depth_max_m": 0.00774591088541321,
+          "rms": [
+            0.00017682491828450875,
+            0.000487576595950893,
+            0.0006639186476027823
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9974271883888016,
+          "loop_seconds": 8.124541151,
+          "steps": 54,
+          "rejected_cfl_trials": 0,
+          "substeps": 402,
+          "rejected_substeps": 4,
+          "pressure_solves": 384,
+          "pressure_iterations": 4383,
+          "pressure_prepare_s": 1.2545753629999998,
+          "pressure_s": 0.8277384649999996,
+          "correction_s": 0.2882924080000001,
+          "cells": 38488048,
+          "faces": 77887804,
+          "list_s": 0.000007733999999999999
+        },
+        {
+          "phase": "after_flood",
+          "wall_s": 10.739412775999995,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233523.2805648428,
+            "rain": 32986.1111112167,
+            "infiltration": 32874.20285669963,
+            "exfiltration": 0,
+            "boundary_inflow": 59004.878048780425,
+            "boundary_outflow": 18862.750230314814,
+            "residual": 1.0934309102594852e-7
+          },
+          "max_abs": [
+            0.009213624405412776,
+            0.02642706765688818,
+            0.030174270481033834
+          ],
+          "gauge_depth_max_m": 0.006927176951000896,
+          "rms": [
+            0.0002506659011712877,
+            0.0007610795678897852,
+            0.0008484798931582275
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9999799567201649,
+          "loop_seconds": 10.716285733,
+          "steps": 135,
+          "rejected_cfl_trials": 0,
+          "substeps": 760,
+          "rejected_substeps": 0,
+          "pressure_solves": 741,
+          "pressure_iterations": 9532,
+          "pressure_prepare_s": 1.6406878579999986,
+          "pressure_s": 1.7444827929999993,
+          "correction_s": 0.6139506340000007,
+          "cells": 80252020,
+          "faces": 162225880,
+          "list_s": 0.000020025
+        },
+        {
+          "phase": "shower",
+          "wall_s": 1.5550132179999991,
+          "duration_s": 60,
+          "windows": 3,
+          "budget": {
+            "storage": 236304.8582755395,
+            "rain": 39097.2222223392,
+            "infiltration": 36193.346190035954,
+            "exfiltration": 0,
+            "boundary_inflow": 59443.90243902433,
+            "boundary_outflow": 19312.164687639986,
+            "residual": 1.176085788756609e-7
+          },
+          "max_abs": [
+            0.0041295181052420915,
+            0.008121721692448403,
+            0.011418174719202243
+          ],
+          "gauge_depth_max_m": 0.0033781770487222307,
+          "rms": [
+            0.00019118122528287966,
+            0.0002619228249309953,
+            0.0002547068186832751
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9717950276051119,
+          "loop_seconds": 1.514502935,
+          "steps": 9,
+          "rejected_cfl_trials": 0,
+          "substeps": 63,
+          "rejected_substeps": 0,
+          "pressure_solves": 55,
+          "pressure_iterations": 617,
+          "pressure_prepare_s": 0.22123376599999997,
+          "pressure_s": 0.117050682,
+          "correction_s": 0.049234872000000006,
+          "cells": 6122448,
+          "faces": 12386646,
+          "list_s": 0.000001072
+        },
+        {
+          "phase": "draining",
+          "wall_s": 2.1438795640000308,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233515.7402537404,
+            "rain": 39097.2222223392,
+            "infiltration": 38962.07366652611,
+            "exfiltration": 0,
+            "boundary_inflow": 60321.95121951216,
+            "boundary_outflow": 20210.6040134356,
+            "residual": 1.1874362826347351e-7
+          },
+          "max_abs": [
+            0.008816662158520089,
+            0.026392044468412562,
+            0.03269568210029755
+          ],
+          "gauge_depth_max_m": 0.006303986906076975,
+          "rms": [
+            0.0002445254830713099,
+            0.0007528093744389948,
+            0.0008657984395262406
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9974808222218607,
+          "loop_seconds": 2.118717013,
+          "steps": 18,
+          "rejected_cfl_trials": 0,
+          "substeps": 118,
+          "rejected_substeps": 0,
+          "pressure_solves": 104,
+          "pressure_iterations": 1213,
+          "pressure_prepare_s": 0.32366011599999983,
+          "pressure_s": 0.22917130700000002,
+          "correction_s": 0.08779350199999997,
+          "cells": 11743936,
+          "faces": 23753884,
+          "list_s": 0.0000022940000000000004
+        },
+        {
+          "phase": "after_shower",
+          "wall_s": 10.768389656999943,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233347.40031009202,
+            "rain": 39097.2222223392,
+            "infiltration": 38998.76246124369,
+            "exfiltration": 0,
+            "boundary_inflow": 66907.31707317072,
+            "boundary_outflow": 26927.621016023128,
+            "residual": 1.2057716958224773e-7
+          },
+          "max_abs": [
+            0.007568539302131555,
+            0.026725158664035964,
+            0.031949356019929945
+          ],
+          "gauge_depth_max_m": 0.006734149492311825,
+          "rms": [
+            0.00026381494457737673,
+            0.0008698861415928553,
+            0.0008972622243480473
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9927390089141647,
+          "loop_seconds": 10.744656789999997,
+          "steps": 135,
+          "rejected_cfl_trials": 0,
+          "substeps": 765,
+          "rejected_substeps": 0,
+          "pressure_solves": 720,
+          "pressure_iterations": 8991,
+          "pressure_prepare_s": 1.667382027000002,
+          "pressure_s": 1.659972012,
+          "correction_s": 0.6262525140000004,
+          "cells": 80565120,
+          "faces": 162863010,
+          "list_s": 0.000019586999999999997
+        }
+      ],
+      "wall_s": 55.583539327999915,
+      "loop_s": 55.332083362999995,
+      "steps": 540,
+      "rejected_substeps": 86,
+      "maximum_depth_difference_m": 0.010025041100025667,
+      "max_gauge_depth_difference_m": 0.00774591088541321,
+      "maximum_ledger_error_m3": 1.2057716958224773e-7
+    },
+    {
+      "method": "explicit",
+      "policy": "hydraulic",
+      "predictor": "cell",
+      "settings": {
+        "backend": "rust_cpu",
+        "threads": 4,
+        "cpu_policy": "hydraulic",
+        "warm_pressure": false,
+        "subcycle_predictor": "cell",
+        "cells": 304552,
+        "faces": 611738
+      },
+      "build_s": 0.39530268900000465,
+      "prepare_s": 0.29434929500007456,
+      "phases": [
+        {
+          "phase": "base",
+          "wall_s": 3.333359678000079,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 193159.42709038118,
+            "rain": 0,
+            "infiltration": 0,
+            "exfiltration": 0,
+            "boundary_inflow": 6585.365853658544,
+            "boundary_outflow": 6695.1832552440555,
+            "residual": 2.8230715543031693e-9
+          },
+          "max_abs": [
+            0,
+            0,
+            0
+          ],
+          "gauge_depth_max_m": 0,
+          "rms": [
+            0,
+            0,
+            0
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 3.283416989,
+          "steps": 1442,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 25827613,
+          "faces": 43213758,
+          "list_s": 0.03612480999999999
+        },
+        {
+          "phase": "crest",
+          "wall_s": 24.19351856000003,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233003.31920400637,
+            "rain": 32986.1111112167,
+            "infiltration": 6638.286666658225,
+            "exfiltration": 0,
+            "boundary_inflow": 20985.365853658535,
+            "boundary_outflow": 7599.115586062948,
+            "residual": 1.1717202141880989e-7
+          },
+          "max_abs": [
+            0.06488033551015482,
+            0.19904157480087936,
+            0.04733025511941366
+          ],
+          "gauge_depth_max_m": 0.03935269407337472,
+          "rms": [
+            0.00035774721421658935,
+            0.001185914271367155,
+            0.00045212278069843787
+          ],
+          "changed_area_m2": 50,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 24.152651794,
+          "steps": 435,
+          "rejected_cfl_trials": 4,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 133698328,
+          "faces": 268552982,
+          "list_s": 0.017734240000000002
+        },
+        {
+          "phase": "high_river",
+          "wall_s": 47.52600878999999,
+          "duration_s": 240,
+          "windows": 12,
+          "budget": {
+            "storage": 246714.9831070542,
+            "rain": 32986.1111112167,
+            "infiltration": 19914.829451838108,
+            "exfiltration": 0,
+            "boundary_inflow": 49785.36585365849,
+            "boundary_outflow": 9410.908897898398,
+            "residual": 5.398760549724102e-8
+          },
+          "max_abs": [
+            0.02141381073740678,
+            0.07820664017690304,
+            0.06742593211067444
+          ],
+          "gauge_depth_max_m": 0.04333430739552924,
+          "rms": [
+            0.00023924297265103605,
+            0.001194486958447933,
+            0.0009406706226998227
+          ],
+          "changed_area_m2": 75,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 47.500537654,
+          "steps": 864,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 263132928,
+          "faces": 528541632,
+          "list_s": 0.023169278
+        },
+        {
+          "phase": "recession",
+          "wall_s": 39.56844187499996,
+          "duration_s": 360,
+          "windows": 18,
+          "budget": {
+            "storage": 233711.59127955657,
+            "rain": 32986.1111112167,
+            "infiltration": 32833.13987749802,
+            "exfiltration": 0,
+            "boundary_inflow": 52419.512195121955,
+            "boundary_outflow": 12130.136641144096,
+            "residual": 1.0945950634777546e-7
+          },
+          "max_abs": [
+            0.004553423316668449,
+            0.01173437159710422,
+            0.006241351179283289
+          ],
+          "gauge_depth_max_m": 0.11303468815842299,
+          "rms": [
+            0.00020748237150524347,
+            0.0005023266702922794,
+            0.00026067566892291975
+          ],
+          "changed_area_m2": 250,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 39.54641064499999,
+          "steps": 1006,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 226733095,
+          "faces": 449045561,
+          "list_s": 0.132752811
+        },
+        {
+          "phase": "after_flood",
+          "wall_s": 6.137854844999993,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233474.75103114638,
+            "rain": 32986.1111112167,
+            "infiltration": 32875.099993852804,
+            "exfiltration": 0,
+            "boundary_inflow": 59004.87804878034,
+            "boundary_outflow": 18910.382626857558,
+            "residual": 1.0977964848279953e-7
+          },
+          "max_abs": [
+            0.0025334763806693222,
+            0.0028408097635588547,
+            0.007034802138945487
+          ],
+          "gauge_depth_max_m": 0.0032641454779497314,
+          "rms": [
+            0.00007151273996116718,
+            0.0000739887738534356,
+            0.000035895403562769934
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 6.115284419000002,
+          "steps": 2016,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 45646364,
+          "faces": 79825297,
+          "list_s": 0.12230225199999997
+        },
+        {
+          "phase": "shower",
+          "wall_s": 6.911871541000096,
+          "duration_s": 60,
+          "windows": 3,
+          "budget": {
+            "storage": 236254.95380316456,
+            "rain": 39097.2222223392,
+            "infiltration": 36194.24332718938,
+            "exfiltration": 0,
+            "boundary_inflow": 59443.90243902425,
+            "boundary_outflow": 19361.17202286106,
+            "residual": 1.179578248411417e-7
+          },
+          "max_abs": [
+            0.005256166675201235,
+            0.025024191115272487,
+            0.035638861378207466
+          ],
+          "gauge_depth_max_m": 0.005145764008161358,
+          "rms": [
+            0.00018780356211496818,
+            0.0006751997123863148,
+            0.000878383690473068
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 6.8727995150000005,
+          "steps": 126,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 38373552,
+          "faces": 77078988,
+          "list_s": 0.005222411
+        },
+        {
+          "phase": "draining",
+          "wall_s": 6.563844953000057,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233463.04203739137,
+            "rain": 39097.2222223392,
+            "infiltration": 38962.99894462406,
+            "exfiltration": 0,
+            "boundary_inflow": 60321.95121951203,
+            "boundary_outflow": 20262.376951686478,
+            "residual": 1.1883093975484371e-7
+          },
+          "max_abs": [
+            0.0014896575425065173,
+            0.008511015346559514,
+            0.004311051715294084
+          ],
+          "gauge_depth_max_m": 0.0047600452592283515,
+          "rms": [
+            0.00009305609927869735,
+            0.00019249852944796034,
+            0.00011495785450359718
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 6.538249115000001,
+          "steps": 252,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 41216414,
+          "faces": 82052384,
+          "list_s": 0.011248256
+        },
+        {
+          "phase": "after_shower",
+          "wall_s": 5.660413738999978,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233273.50721600268,
+            "rain": 39097.2222223392,
+            "infiltration": 38999.54209972599,
+            "exfiltration": 0,
+            "boundary_inflow": 66907.31707317063,
+            "boundary_outflow": 27000.73447162991,
+            "residual": 1.2078089639544487e-7
+          },
+          "max_abs": [
+            0.0013467287231901763,
+            0.0010531324218518157,
+            0.003478899466601036
+          ],
+          "gauge_depth_max_m": 0.0013623695675198944,
+          "rms": [
+            0.000060917864968922936,
+            0.00005117185317024654,
+            0.000032721831257084644
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0,
+          "loop_seconds": 5.638650532,
+          "steps": 1858,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_prepare_s": 0,
+          "pressure_s": 0,
+          "correction_s": 0,
+          "cells": 41761247,
+          "faces": 73003707,
+          "list_s": 0.17664136500000005
+        }
+      ],
+      "wall_s": 139.89531398100019,
+      "loop_s": 139.64800066299998,
+      "steps": 7999,
+      "rejected_substeps": 0,
+      "maximum_depth_difference_m": 0.06488033551015482,
+      "max_gauge_depth_difference_m": 0.11303468815842299,
+      "maximum_ledger_error_m3": 1.2078089639544487e-7
+    },
+    {
+      "method": "single-packed",
+      "policy": "hydraulic",
+      "predictor": "cell",
+      "settings": {
+        "backend": "rust_cpu",
+        "threads": 4,
+        "cpu_policy": "hydraulic",
+        "warm_pressure": false,
+        "subcycle_predictor": "cell",
+        "cells": 304552,
+        "faces": 611738
+      },
+      "build_s": 0.42554152200000317,
+      "prepare_s": 0.3380796650000093,
+      "phases": [
+        {
+          "phase": "base",
+          "wall_s": 12.718273306000015,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 193173.35607150328,
+            "rain": 0,
+            "infiltration": 0,
+            "exfiltration": 0,
+            "boundary_inflow": 6585.365853658538,
+            "boundary_outflow": 6681.254274121894,
+            "residual": 2.852175384759903e-9
+          },
+          "max_abs": [
+            0.008814303214897493,
+            0.023049907296453384,
+            0.009750334771747304
+          ],
+          "gauge_depth_max_m": 0.00778110880456101,
+          "rms": [
+            0.00022842874554612812,
+            0.0007647997808445443,
+            0.00036057169927580665
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.808141254316804,
+          "loop_seconds": 12.672151911,
+          "steps": 495,
+          "rejected_cfl_trials": 5,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 451,
+          "pressure_iterations": 3608,
+          "pressure_prepare_s": 2.4887573480000005,
+          "pressure_s": 2.091685308999999,
+          "correction_s": 0.42342593899999953,
+          "cells": 152276000,
+          "faces": 305869000,
+          "list_s": 0.003416941000000001
+        },
+        {
+          "phase": "crest",
+          "wall_s": 26.325012386000026,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233019.43489900115,
+            "rain": 32986.1111112167,
+            "infiltration": 6638.286666658225,
+            "exfiltration": 0,
+            "boundary_inflow": 20985.365853658546,
+            "boundary_outflow": 7582.99989106799,
+            "residual": 1.1737574823200703e-7
+          },
+          "max_abs": [
+            0.006497513768690677,
+            0.029443537063480907,
+            0.005513911892300077
+          ],
+          "gauge_depth_max_m": 0.00474240826041733,
+          "rms": [
+            0.0001553803205383305,
+            0.00021425238846412687,
+            0.0001156046327501273
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.972088907229551,
+          "loop_seconds": 26.286579468000003,
+          "steps": 278,
+          "rejected_cfl_trials": 274,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 270,
+          "pressure_iterations": 1625,
+          "pressure_prepare_s": 6.442514665999996,
+          "pressure_s": 0.9730442859999994,
+          "correction_s": 0.03713916500000001,
+          "cells": 168112704,
+          "faces": 337679376,
+          "list_s": 0.000004097
+        },
+        {
+          "phase": "high_river",
+          "wall_s": 19.907307054000057,
+          "duration_s": 240,
+          "windows": 12,
+          "budget": {
+            "storage": 246735.91041203254,
+            "rain": 32986.1111112167,
+            "infiltration": 19914.840118004562,
+            "exfiltration": 0,
+            "boundary_inflow": 49785.365853658535,
+            "boundary_outflow": 9389.970926753438,
+            "residual": 5.416222847998142e-8
+          },
+          "max_abs": [
+            0.004364344719699931,
+            0.00948099751481532,
+            0.011131784795244792
+          ],
+          "gauge_depth_max_m": 0.003993307832632853,
+          "rms": [
+            0.00011278822906562787,
+            0.0001362270129612546,
+            0.00006327873725671079
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9902197976344734,
+          "loop_seconds": 19.882841689000003,
+          "steps": 290,
+          "rejected_cfl_trials": 58,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 288,
+          "pressure_iterations": 2004,
+          "pressure_prepare_s": 4.169430677000002,
+          "pressure_s": 1.1745726420000013,
+          "correction_s": 0.22783313800000002,
+          "cells": 105984096,
+          "faces": 212884824,
+          "list_s": 0.000009608999999999999
+        },
+        {
+          "phase": "recession",
+          "wall_s": 20.48934021299999,
+          "duration_s": 360,
+          "windows": 18,
+          "budget": {
+            "storage": 233741.43104954215,
+            "rain": 32986.1111112167,
+            "infiltration": 32831.99542831096,
+            "exfiltration": 0,
+            "boundary_inflow": 52419.51219512199,
+            "boundary_outflow": 12101.44132034613,
+            "residual": 1.0890653356909752e-7
+          },
+          "max_abs": [
+            0.006028677030342711,
+            0.012851642449322923,
+            0.025691428189435428
+          ],
+          "gauge_depth_max_m": 0.006579312679524163,
+          "rms": [
+            0.00014506793034595153,
+            0.0004597937474559032,
+            0.000664483673308127
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9580759113972648,
+          "loop_seconds": 20.46360017,
+          "steps": 344,
+          "rejected_cfl_trials": 79,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 339,
+          "pressure_iterations": 2621,
+          "pressure_prepare_s": 4.336833598000004,
+          "pressure_s": 1.5221647690000006,
+          "correction_s": 0.29127202100000005,
+          "cells": 128825496,
+          "faces": 258765174,
+          "list_s": 0.000013549
+        },
+        {
+          "phase": "after_flood",
+          "wall_s": 17.099855003000016,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233525.44976933565,
+            "rain": 32986.1111112167,
+            "infiltration": 32874.25544174387,
+            "exfiltration": 0,
+            "boundary_inflow": 59004.878048780534,
+            "boundary_outflow": 18860.528440777794,
+            "residual": 1.0940129868686199e-7
+          },
+          "max_abs": [
+            0.008797545463637882,
+            0.026525311050067363,
+            0.03171065424197872
+          ],
+          "gauge_depth_max_m": 0.005486230058896285,
+          "rms": [
+            0.00023588181581338257,
+            0.0007807621898837791,
+            0.0008938267305265457
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9153415627781111,
+          "loop_seconds": 17.076908266,
+          "steps": 651,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 640,
+          "pressure_iterations": 5084,
+          "pressure_prepare_s": 3.295458701999996,
+          "pressure_s": 2.9464131170000023,
+          "correction_s": 0.5900237679999997,
+          "cells": 198263352,
+          "faces": 398241438,
+          "list_s": 0.00003765000000000001
+        },
+        {
+          "phase": "shower",
+          "wall_s": 2.632310900000107,
+          "duration_s": 60,
+          "windows": 3,
+          "budget": {
+            "storage": 236307.11912383154,
+            "rain": 39097.2222223392,
+            "infiltration": 36193.3987750786,
+            "exfiltration": 0,
+            "boundary_inflow": 59443.902439024416,
+            "boundary_outflow": 19309.851254303812,
+            "residual": 1.1918018572032452e-7
+          },
+          "max_abs": [
+            0.004116937912470142,
+            0.009693436119736665,
+            0.010972662021288562
+          ],
+          "gauge_depth_max_m": 0.003951562279329024,
+          "rms": [
+            0.00020002657986220766,
+            0.0002552251748470101,
+            0.0002509835134746116
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.5299423058881317,
+          "loop_seconds": 2.588785312,
+          "steps": 42,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 39,
+          "pressure_iterations": 312,
+          "pressure_prepare_s": 0.49349750900000006,
+          "pressure_s": 0.18179458099999996,
+          "correction_s": 0.035746668999999995,
+          "cells": 12791184,
+          "faces": 25692996,
+          "list_s": 0.0000019540000000000003
+        },
+        {
+          "phase": "draining",
+          "wall_s": 3.4965475929999457,
+          "duration_s": 120,
+          "windows": 6,
+          "budget": {
+            "storage": 233518.19704185857,
+            "rain": 39097.2222223392,
+            "infiltration": 38962.10854043592,
+            "exfiltration": 0,
+            "boundary_inflow": 60321.951219512215,
+            "boundary_outflow": 20208.11235140818,
+            "residual": 1.1827796697616577e-7
+          },
+          "max_abs": [
+            0.008489737570567493,
+            0.028971808547534172,
+            0.0331136527674484
+          ],
+          "gauge_depth_max_m": 0.004447355861305763,
+          "rms": [
+            0.0002366017864457844,
+            0.0007857290806490375,
+            0.0009088499788815954
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.5330576995395798,
+          "loop_seconds": 3.471254895,
+          "steps": 84,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 78,
+          "pressure_iterations": 624,
+          "pressure_prepare_s": 0.6609088369999998,
+          "pressure_s": 0.3632386529999999,
+          "correction_s": 0.07605482100000005,
+          "cells": 25582368,
+          "faces": 51385992,
+          "list_s": 0.000004389
+        },
+        {
+          "phase": "after_shower",
+          "wall_s": 15.610027013999911,
+          "duration_s": 900,
+          "windows": 45,
+          "budget": {
+            "storage": 233351.46100689593,
+            "rain": 39097.2222223392,
+            "infiltration": 38998.781693592624,
+            "exfiltration": 0,
+            "boundary_inflow": 66907.3170731708,
+            "boundary_outflow": 26923.5410868709,
+            "residual": 1.2008240446448326e-7
+          },
+          "max_abs": [
+            0.007665615869517958,
+            0.029821560224540744,
+            0.033551107654143514
+          ],
+          "gauge_depth_max_m": 0.005495469777784534,
+          "rms": [
+            0.00027399353072627797,
+            0.0009315873151386762,
+            0.0009214137499709339
+          ],
+          "changed_area_m2": 0,
+          "mode_steps": {},
+          "max_pressure_ratio": 0.9834593149312789,
+          "loop_seconds": 15.586541929999997,
+          "steps": 590,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_solves": 585,
+          "pressure_iterations": 4663,
+          "pressure_prepare_s": 3.003640975000002,
+          "pressure_s": 2.701188218,
+          "correction_s": 0.5474892199999996,
+          "cells": 179685680,
+          "faces": 360925420,
+          "list_s": 0.00003556999999999999
+        }
+      ],
+      "wall_s": 118.27867346900007,
+      "loop_s": 118.02866364100001,
+      "steps": 2774,
+      "rejected_substeps": 0,
+      "maximum_depth_difference_m": 0.008814303214897493,
+      "max_gauge_depth_difference_m": 0.00778110880456101,
+      "maximum_ledger_error_m3": 1.2008240446448326e-7
+    }
+  ]
+}
