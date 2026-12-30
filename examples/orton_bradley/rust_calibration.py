@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Four-thread native conditional calibration on the 5 m release grid."""
+import argparse
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+from .spatial_adjoint import check_gradient, recover
+
+
+def scipy_fit(*, evaluate, observed, weights, initial, lower, upper, prior_precision, max_iterations):
+    """Use the resident Model Optimizers callback with a standalone SciPy driver."""
+    from scipy.optimize import Bounds, minimize
+
+    history = []
+
+    def objective(parameters):
+        predicted, gradient = evaluate(parameters, observed, weights)
+        residual = weights*(predicted-observed)
+        prior = prior_precision(parameters)
+        value = float(.5*(residual @ residual + parameters @ prior))
+        derivative = gradient + prior
+        if not np.isfinite(value) or not np.isfinite(derivative).all():
+            raise FloatingPointError("Nonfinite derivative or objective")
+        history.append(value)
+        return value, derivative
+
+    result = minimize(objective, initial, jac=True, method="L-BFGS-B", bounds=Bounds(lower, upper),
+                      options=dict(maxiter=max_iterations, gtol=1.e-6, ftol=1.e-12))
+    return SimpleNamespace(iterations=result.nit, converged=bool(result.success), history=history,
+                           message=str(result.message))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--optimizer", choices=("model-optimizers", "scipy"), default="model-optimizers")
+    parser.add_argument("--iterations", type=int, default=12)
+    parser.add_argument("--output", type=Path, default=Path("cpu-calibration.json"))
+    args = parser.parse_args()
+    if args.iterations < 1:
+        parser.error("iterations must be positive")
+    optimizer = scipy_fit if args.optimizer == "scipy" else None
+    gradient = check_gradient(args.directory, device="rust:cpu", budget=2)
+    print("gradient", json.dumps(gradient), flush=True)
+    fit = recover(args.directory, device="rust:cpu", optimizer=optimizer, iterations=args.iterations)
+    fit.update(gradient=gradient, optimizer=args.optimizer)
+    assert fit["active_cells"] == 559985 and fit["control_nodes"] == 674
+    assert fit["iterations"] > 0
+    args.output.write_text(json.dumps(fit, indent=2)+"\n", encoding="utf-8")
+    print("calibration", json.dumps(fit), flush=True)
+
+
+if __name__ == "__main__":
+    main()

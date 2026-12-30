@@ -117,3 +117,26 @@ python -m benchmarks.rust_cpu base
 python -m benchmarks.rust_cpu switching
 python -m benchmarks.rust_cpu weekly
 ```
+
+[Installed release results](../benchmarks/rust_explicit.json) include the
+eight-phase, one-hour forcing sequence on 304,552 cells and the separate
+reduced six-week channel. The first 900 s on the full mesh produced the
+same conservative state as Warp. The dry channel phases used compact
+lists and rainfall reactivated the entire floodplain.
+
+## Spatial inverse example
+
+Use the same Orton Bradley release inputs and rasterio as above. Install
+Model Optimizers for the default driver or explicitly select the standalone
+SciPy L-BFGS-B driver with the shared adjoint callback.
+
+```sh
+python -m examples.orton_bradley.rust_calibration orton_bradley_v0.1.0 --optimizer scipy
+```
+
+The model runs with four worker threads. This conditional inverse problem
+fixes the state after 30 s and fits log multipliers for Manning roughness
+and initial infiltration capacity over the next 0.68 s. The observations
+are synthetic. The reported withheld errors use separate spatial blocks.
+The output separates parameter binding, forward and reverse actions,
+gradient projection and optimisation time.

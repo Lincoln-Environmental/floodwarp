@@ -8,6 +8,7 @@ on:
       - benchmarks/rust_cpu.py
       - validation/rust_cpu.py
       - examples/orton_bradley/rust_cpu.py
+      - examples/orton_bradley/rust_calibration.py
       - tests/test_rust_hancock.py
       - .github/workflows/rust-cpu.yml
   workflow_dispatch:
@@ -52,7 +53,9 @@ jobs:
           cd "$RUNNER_TEMP"
           python -I -m pytest --import-mode=importlib -q "$GITHUB_WORKSPACE/tests/test_rust_hancock.py"
       - name: Matched Orton Bradley qualification on request
-        if: inputs.orton || contains(github.event.head_commit.message, '[orton-cpu]')
+        if: inputs.orton || contains(github.event.head_commit.message, '[orton-cpu]') || contains(github.event.head_commit.message, '[calibrate-cpu]')
+        env:
+          CALIBRATE: ${{ contains(github.event.head_commit.message, '[calibrate-cpu]') }}
         run: |
           python -m pip install rasterio
           cd "$RUNNER_TEMP"
@@ -63,6 +66,10 @@ jobs:
           tar -xzf orton_bradley_v0.1.0.tar.gz
           (cd orton_bradley_v0.1.0 && sha256sum -c SHA256SUMS)
           export PYTHONPATH="$GITHUB_WORKSPACE"
+          if [[ "$CALIBRATE" == true ]]; then
+            python -m examples.orton_bradley.rust_calibration orton_bradley_v0.1.0 --optimizer scipy
+            exit 0
+          fi
           python -m examples.orton_bradley.rust_cpu orton_bradley_v0.1.0 short --seconds 30 --threads 4
           python -m examples.orton_bradley.rust_cpu orton_bradley_v0.1.0 full --seconds 180 --threads 4 2 1 0
       - name: Analytical and wetting references

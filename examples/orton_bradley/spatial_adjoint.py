@@ -35,12 +35,14 @@ def rms(error):
     return np.sqrt(np.mean(error**2, axis=-1)).tolist()
 
 
-def recover(directory, *, iterations=12, device="vulkan:0"):
+def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None):
     """Fit Manning and initial infiltration capacity using Model Optimizers."""
-    from model_optimizer.adjoint import calibrate_adjoint
+    if optimizer is None:
+        from model_optimizer.adjoint import calibrate_adjoint
+        optimizer = calibrate_adjoint
 
-    if device != "vulkan:0":
-        raise ValueError("This benchmark requires the direct Vulkan trajectory")
+    if device not in ("vulkan:0", "rust:cpu"):
+        raise ValueError("This benchmark requires a direct Vulkan or Rust CPU trajectory")
     start = perf_counter()
     model = build_model(directory=directory, method="hancock", device=device, maximum_dt=.18,
                         rainfall_start_s=86250., timestep_predictor="damped")
@@ -119,7 +121,7 @@ def recover(directory, *, iterations=12, device="vulkan:0"):
                 return op.predictions.copy(), projected
 
         fit_start = perf_counter()
-        fit = calibrate_adjoint(evaluate=evaluate, observed=targets, weights=weights.ravel(),
+        fit = optimizer(evaluate=evaluate, observed=targets, weights=weights.ravel(),
                                 initial=np.zeros(2*count), lower=np.full(2*count, -.5),
                                 upper=np.full(2*count, .5), prior_precision=prior_precision,
                                 max_iterations=iterations)
@@ -129,10 +131,10 @@ def recover(directory, *, iterations=12, device="vulkan:0"):
     return receipt
 
 
-def check_gradient(directory, *, spinup=30., duration=.36, budget=1):
+def check_gradient(directory, *, spinup=30., duration=.36, budget=1, device="vulkan:0"):
     """Profile conditional spatial actions with sparse gauges on the full grid."""
     start = perf_counter()
-    model = build_model(directory=directory, method="hancock", device="vulkan:0", maximum_dt=.18,
+    model = build_model(directory=directory, method="hancock", device=device, maximum_dt=.18,
                         rainfall_start_s=86250., timestep_predictor="damped")
     with model.solver as solver:
         report = dict(construct_s=perf_counter()-start)
