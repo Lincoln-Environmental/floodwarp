@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Separate the refinement interface, pressure mask and clock on the shipped river."""
+import argparse
 import json
 from time import perf_counter
 
@@ -10,11 +11,13 @@ from .floodplain_crest import CASE, _forcing, _set_state, differences
 from .floodplain_switching import hydrograph
 
 
-def observe(case, q, storm, method, cap):
+def observe(case, q, storm, method, cap, inner=None):
     start = perf_counter()
     with case.solver("rust:cpu", integration=method) as solver:
         if cap is not None:
             solver.maximum_dt = cap
+        if inner is not None:
+            solver.configure_cpu_schedule(maximum_substep=inner)
         _set_state(solver, q)
         _forcing(solver, case, (0, 0, *storm[2:]))
         setup = solver.prepare()
@@ -23,6 +26,8 @@ def observe(case, q, storm, method, cap):
         ready = perf_counter()
         stats = solver.run_device_loop(duration=storm[1])
         finished = perf_counter()
+        if inner is not None:
+            assert stats["maximum_substep"] == inner and stats["substeps"]*inner >= storm[1]-1.e-10
         budget = solver.cumulative_accounting()
         state = solver.get_conservative_state().copy()
         faces = solver.get_interval_face_volumes().copy()
@@ -31,7 +36,7 @@ def observe(case, q, storm, method, cap):
         assert np.isfinite(faces).all() and np.isfinite(state).all() and state[:, 0].min() >= 0.
         injected = storm[1]*np.array([storm[2], storm[3]*case.grid.areas.sum()/3.6e6])
         np.testing.assert_allclose([budget["boundary_inflow"], budget["rain"]], injected, rtol=1.e-8, atol=1.e-6)
-    info = dict(method=method, cap_s=cap, preparation_s=ready-start, interval_s=finished-ready,
+    info = dict(method=method, cap_s=cap, maximum_substep=inner, preparation_s=ready-start, interval_s=finished-ready,
                 total_s=perf_counter()-start, stats=stats, budget=budget)
     return info, state, faces
 
@@ -54,7 +59,21 @@ def location(case, q, ref, faces, volumes):
                 max_face_m3=float(abs(faces-volumes).max()), **differences(case, q, ref))
 
 
-def run():
+def compare_inner(case, initial, storm, reference, volumes):
+    for inner in (.3125, .25, .125):
+        explicit = None
+        for method in ("subcycled", "diagonal"):
+            row, state, faces = observe(case, initial, storm, method, None, inner)
+            row["error"] = location(case, state, reference, faces, volumes)
+            if explicit is None:
+                explicit = state, faces
+            else:
+                q, v = explicit
+                row["against_subcycled"] = location(case, state, q, faces, v)
+            print("crest inner", json.dumps(row), flush=True)
+
+
+def run(inner=False):
     case, table = flood.read_case(CASE)
     base, storm = hydrograph(table)[:2]
     assert case.grid.n == 304552 and storm[1] == 120
@@ -65,6 +84,8 @@ def run():
     print("crest source", flood.input_id(CASE), *base, *storm, flush=True)
     ref_info, reference, volumes = observe(case, initial, storm, "explicit", .05)
     print("crest clock", json.dumps(ref_info), flush=True)
+    if inner:
+        return compare_inner(case, initial, storm, reference, volumes)
     previous = {}
     for method, cap in (("explicit", .25), ("single-diagonal", .25), ("single-diagonal", .3125),
                         ("single-diagonal", .375), ("single-diagonal", None),
@@ -88,4 +109,6 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--inner", action="store_true", help="Refine only the subcycled mesh")
+    run(parser.parse_args().inner)

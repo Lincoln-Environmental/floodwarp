@@ -586,6 +586,14 @@ selection or a pinned method for reproducible replay. See the interval
 report's `schedules` for actual transitions. The controls are also
 available through `solver.configure_cpu_schedule` before preparation.
 
+With a subcycle mask, set `maximum_substep=.25` in `create_local_solver`
+or call `solver.configure_cpu_schedule(maximum_substep=.25)` before
+preparation to limit channel steps to 250 ms. Pass all requested
+schedule options together. The default is no additional limit.
+This cap leaves the outer clock and CFL checks in force. It only applies
+during subcycling, so select a fixed two-rate mode for a refinement
+study. Reapply it when rebuilding the model from a state checkpoint.
+
 For implicit local subcycling, `warm_pressure=True` tries the previous
 inner depth increment scaled by the timestep ratio. Each outer trial
 starts from zero. The worker assembles the new system first and keeps
@@ -831,6 +839,29 @@ For inundation, investigate convergence on the cells, thresholds and
 reporting times of interest. Reproduce with
 `python -m examples.orton_bradley.rust_refinement DIRECTORY`.
 
+### Tracing the change in peak location
+
+Run `python -m examples.orton_bradley.rust_peak_routes DIRECTORY`.
+The [full-grid face integrals](../examples/orton_bradley/rust_peak_routes.json)
+at row 271, column 794 explain most of the change. From the preceding
+row alone, the cell received 13.539 m³ on the benchmark clock and
+2.829 m³ with a 0.045 s cap. Local rain less infiltration was 0.0861 m³
+on both clocks. Depths at 60, 120 and 180 s were 22, 133 and 581 mm
+against 6, 34 and 131 mm. In the surrounding nine by nine cells,
+net incoming volume was 24.36 against 5.90 m³. Both site ledgers
+closed to within 3e-13 m³ across all output times.
+
+Two 91 × 91 crops replayed both recorded clocks. Across the central
+nine by nine cells, the largest change in peak depth from cropping
+was 6.66e-8 m. In fresh crop runs, changing the timestep cap from
+0.18 to 0.0225 s reduced the first site's peak by 294 mm. Repeating
+with FP64 Manning powers gave essentially the same result. Setting
+the dry threshold to 1e-8 m changed those two peaks by less than
+1 mm each. Halving bed relief reduced the gap to 78 mm. Changes to
+roughness also affected routing. These diagnostic perturbations
+highlight sensitivity to slope and drag. Retain the production
+terrain and roughness when checking convergence on the full domain.
+
 ### Earlier paired studies
 
 The [expanded Orton Bradley comparison](../examples/orton_bradley/rust_graphs.json)
@@ -965,3 +996,15 @@ Reducing the packed outer cap from 8 to 2 s left a 69.39 mm maximum.
 At cell 152638 the pressure and reference depths were 0.522 and 0.583 m.
 Treat local values near the crest with care. Pressure convergence and an
 accurate global ledger alone cannot establish local temporal accuracy.
+
+
+Run `python -m benchmarks.rust_crest_clock` to separate the
+[effects of pressure and the clock](../benchmarks/rust_crest_clock.json).
+Every depth discrepancy above 1 cm occurred within 33 m of the
+centreline. Widening the pressure mask left the maximum at 71.88 mm.
+Removing subcycling gave 71.59 mm. With a 0.25 s limit on the entire
+mesh, diagonal pressure and explicit Hancock both took 480 steps with
+no rejected trials. They differed by up to 5.29 mm. Relative to the
+0.05 s explicit reference the two errors were 5.86 and 9.52 mm
+respectively. At 0.3125 s the pressure error rose to 16.38 mm. A
+converged linear solve can still leave a significant clock error.

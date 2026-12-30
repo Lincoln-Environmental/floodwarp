@@ -199,7 +199,7 @@ class RustLocalHancock(_NativeLocalHancock):
 
     def __init__(self, grid, *, device, threads=4, implicit_gravity=False,
                  subcycle_mask=None, subcycle_predictor="cell", cpu_policy="hydraulic",
-                 warm_pressure=False, **options):
+                 warm_pressure=False, maximum_substep=None, **options):
         try:
             from gpu_execution.leaf_cpu import LeafSurface
         except ImportError as exc:
@@ -212,9 +212,10 @@ class RustLocalHancock(_NativeLocalHancock):
         self._surface = LeafSurface
         super().__init__(grid, implicit_gravity=implicit_gravity, subcycle_mask=subcycle_mask, **options)
         self.configure_cpu_schedule(cpu_policy=cpu_policy, subcycle_predictor=subcycle_predictor,
-                                    warm_pressure=warm_pressure)
+                                    warm_pressure=warm_pressure, maximum_substep=maximum_substep)
 
-    def configure_cpu_schedule(self, *, cpu_policy="hydraulic", subcycle_predictor="cell", warm_pressure=False):
+    def configure_cpu_schedule(self, *, cpu_policy="hydraulic", subcycle_predictor="cell",
+                               warm_pressure=False, maximum_substep=None):
         """Set the local scheduling and inner trial policy before preparing a worker."""
         self._validate_schedule(cpu_policy, subcycle_predictor)
         if (cpu_policy == "measured" or subcycle_predictor == "face") and not hasattr(
@@ -226,6 +227,16 @@ class RustLocalHancock(_NativeLocalHancock):
             raise ValueError("Warm pressure requires implicit gravity and subcycling")
         if warm_pressure and not hasattr(self._surface, "set_warm_pressure"):
             raise RuntimeError("Update GPU Execution to use warm pressure")
+        if maximum_substep is not None:
+            if self._subcycle is None:
+                raise ValueError("maximum_substep requires a subcycle_mask")
+            if (isinstance(maximum_substep, (bool, np.bool_)) or not math.isfinite(maximum_substep)
+                    or maximum_substep <= 0. or maximum_substep < self.minimum_dt):
+                raise ValueError("maximum_substep must be positive, finite and at least minimum_dt")
+            if not hasattr(self._surface, "set_maximum_substep"):
+                raise RuntimeError("Update GPU Execution to limit the fast mesh step")
+            maximum_substep = float(maximum_substep)
+        self.maximum_substep = maximum_substep
         self.warm_pressure = warm_pressure
         self.cpu_policy = cpu_policy
         self.subcycle_predictor = subcycle_predictor
@@ -238,6 +249,8 @@ class RustLocalHancock(_NativeLocalHancock):
             try:
                 if self._plan.settings.get("leaf_separate_fields"):
                     self._plan.separate_fields()
+                if self.maximum_substep is not None:
+                    self._plan.set_maximum_substep(self.maximum_substep)
                 if self.warm_pressure:
                     self._plan.set_warm_pressure(True)
             except BaseException:
@@ -247,7 +260,7 @@ class RustLocalHancock(_NativeLocalHancock):
         elif self.threads != self._plan.threads:
             raise RuntimeError("Select threads before preparing a resident worker")
         return dict(backend=self.backend, threads=self.threads, cpu_policy=self.cpu_policy,
-                    warm_pressure=self.warm_pressure,
+                    warm_pressure=self.warm_pressure, maximum_substep=self.maximum_substep,
                     subcycle_predictor=self.subcycle_predictor, cells=self.graph.n,
                     faces=self.faces.axis.size)
 

@@ -56,7 +56,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: pdurney93/Gpu-execution
-          ref: f471698ac0651558c7b88bbbe1baaaf1a87d6963
+          ref: 6ba97b53b23a03b38f8276845a48eb581ca1e7a9
           persist-credentials: false
           path: peer
       - uses: actions/setup-python@v6
@@ -225,6 +225,16 @@ jobs:
           python -m pip install 'shapely>=2.0'
           cd "$RUNNER_TEMP"
           PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_crest_clock
+      - name: Refine only the channel step and compare retained pressure states
+        if: contains(github.event.head_commit.message, '[inner-cpu]')
+        run: |
+          python -m pip install 'shapely>=2.0'
+          cd "$RUNNER_TEMP"
+          export PYTHONPATH="$GITHUB_WORKSPACE"
+          python -m benchmarks.rust_crest_clock --inner
+          for budget in 4 32; do
+            python -m benchmarks.rust_river_fit --optimizer scipy --integration single-diagonal --repeats 8 --checkpoints "$budget"
+          done
       - name: Match the 32-step pressure inverse problem
         if: contains(github.event.head_commit.message, '[pressure-fit-cpu]')
         run: |
@@ -252,7 +262,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os: ${{ fromJSON(contains(github.event.head_commit.message, '[arm-cpu]') && '["ubuntu-24.04-arm"]' || '["windows-latest", "macos-15"]') }}
     env:
       GPU_EXECUTION_NATIVE_WHEEL: cpu
       MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -266,7 +276,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: pdurney93/Gpu-execution
-          ref: f471698ac0651558c7b88bbbe1baaaf1a87d6963
+          ref: 6ba97b53b23a03b38f8276845a48eb581ca1e7a9
           persist-credentials: false
           path: peer
       - uses: actions/setup-python@v6
@@ -276,6 +286,8 @@ jobs:
         with:
           name: orton-start
       - run: rustc -Vv
+      - if: runner.os == 'Linux'
+        run: lscpu
       - if: runner.os == 'macOS'
         run: sysctl -n machdep.cpu.brand_string
       - if: runner.os == 'Windows'

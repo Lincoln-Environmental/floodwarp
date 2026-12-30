@@ -668,3 +668,37 @@ def test_native_links_graded_grid_and_pump_restart(tmp_path, device, mode, resta
         np.testing.assert_array_equal(restored.get_conservative_state(), final)
         assert restored.get_structure_diagnostics() == diagnostic
         assert abs(restored.cumulative_accounting()["residual"]) < 1.e-12
+
+
+@installed
+@pytest.mark.parametrize("pressure", [False, True])
+def test_channel_clock_preserves_outer_interval(pressure):
+    from floodwarp import LocalGrid, create_local_solver
+    from gpu_execution.leaf_cpu import LeafSurface
+
+    if not hasattr(LeafSurface, "set_maximum_substep"):
+        pytest.skip("Requires the CPU channel clock extension")
+    leaves = [(x, y, 2, 2) for y in range(0, 12, 2) for x in range(0, 8, 2)]
+    leaves += [(x, y, 1, 1) for y in range(12) for x in range(8, 28)]
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 2, "quadtree")
+    x, y = grid.centres.T
+    initial = .6+.001*np.cos(x/4.)+.005*np.sin(y/4.)
+    with create_local_solver(grid, device="rust:cpu", implicit_gravity=pressure,
+                             subcycle_mask=x>8., maximum_dt=.25, minimum_dt=.001,
+                             maximum_substep=.025) as solver:
+        for invalid in (False, 0., .0009, np.nan, np.inf):
+            with pytest.raises(ValueError, match="maximum_substep"):
+                solver.configure_cpu_schedule(maximum_substep=invalid)
+        solver.set_water_depth(initial)
+        solver.set_source_rates(rain=.0001)
+        assert solver.prepare()["maximum_substep"] == .025
+        result = solver.run_device_loop(duration=.25)
+        assert result["maximum_substep"] == .025 and result["substeps"] >= 10
+        assert result["steps"] < result["substeps"] and solver.time == .25
+        assert bool(result["pressure_solves"]) == pressure
+        residual = grid.areas*(solver.get_conservative_state()[:, 0]-initial-.000025)
+        volumes = solver.get_interval_face_volumes()
+        for sign, cells in ((1., solver.faces.conn.left), (-1., solver.faces.conn.right)):
+            ids = cells.numpy()
+            np.add.at(residual, ids[ids>=0], sign*volumes[ids>=0])
+        np.testing.assert_allclose(residual, 0., atol=1.e-12)
