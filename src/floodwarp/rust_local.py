@@ -46,6 +46,8 @@ class _NativeLocalHancock(LocalHancockSolver):
         self._mirror = None
 
     def run_device_loop(self, *, duration, max_steps=1000000, sparse=False):
+        if sparse and self.implicit_gravity:
+            raise ValueError("sparse=True requires single-rate explicit Hancock")
         return self._run(duration, max_steps, sparse=sparse)
 
     def _run(self, duration, limit, one=False, fixed=False, *, sparse=False):
@@ -141,14 +143,14 @@ class VulkanLocalHancock(_NativeLocalHancock):
     backend = "direct_vulkan"
 
     def __init__(self, grid, *, device, implicit_gravity=False, subcycle_mask=None, **options):
-        if implicit_gravity or subcycle_mask is not None:
-            raise NotImplementedError("Vulkan leaf execution requires single-rate explicit Hancock")
+        if subcycle_mask is not None or options.get("auto_switch"):
+            raise NotImplementedError("Vulkan leaf execution requires single-rate Hancock")
         try:
             from gpu_execution.leaf import LeafSurface
         except ImportError as exc:
             raise ImportError("Install the GPU Execution direct wheel with leaf support") from exc
         self._surface = LeafSurface
-        super().__init__(grid, **options)
+        super().__init__(grid, implicit_gravity=implicit_gravity, **options)
         self.device = device
 
     def prepare(self):

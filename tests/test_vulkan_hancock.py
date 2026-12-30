@@ -624,3 +624,33 @@ def test_leaf_front_reactivation():
             np.testing.assert_array_equal(sparse.get_conservative_state(), dense.get_conservative_state())
             np.testing.assert_array_equal(sparse.get_interval_face_volumes(), dense.get_interval_face_volumes())
             assert abs(sparse.cumulative_accounting()["residual"]) < 1.e-11
+
+
+@hardware
+@pytest.mark.parametrize("pc", ["packed", "diagonal"])
+def test_leaf_gravity_split_faces(pc):
+    from floodwarp import LocalGrid, create_local_solver
+
+    leaves = [(x, y, 2, 2) for y in range(0, 12, 2) for x in range(0, 8, 2)]
+    leaves.extend((x, y, 1, 1) for y in range(12) for x in range(8, 28))
+    grid = LocalGrid(leaves, np.zeros(2), np.full(2, .5), 2, "quadtree")
+    x, y = grid.centres.T
+    options = dict(implicit_gravity=True, pressure_mask=x < 12., pressure_preconditioner=pc)
+    reference = create_local_solver(grid, device="cpu", **options)
+    with create_local_solver(grid, device="vulkan:0", **options) as worker:
+        for model in (worker, reference):
+            model.set_water_depth(1.+.01*np.sin(x/2.)*np.cos(y))
+            model.set_source_rates(rain=.0001, infil=.00002)
+        expected = reference.step_with_receipt(remaining_time=.8)
+        actual = worker.step_with_receipt(remaining_time=.8)
+        np.testing.assert_allclose(actual.face_volumes.numpy(), expected.face_volumes.numpy(), atol=1.e-12)
+        assert np.max(abs(actual.defect())) < 2.e-14
+        reference_stats = reference.run_device_loop(duration=.7)
+        stats = worker.run_device_loop(duration=.7)
+        assert stats["backend"] == "direct_vulkan"
+        assert stats["pressure_iterations"] > 0
+        for field in ("steps", "pressure_solves", "pressure_levels", "pressure_rows"):
+            assert stats[field] == reference_stats[field]
+        assert stats["pressure_max_residual_ratio"] <= 1.01
+        np.testing.assert_allclose(worker.get_conservative_state(), reference.get_conservative_state(), atol=1.e-11)
+        assert abs(worker.cumulative_accounting()["residual"]) < 1.e-11
