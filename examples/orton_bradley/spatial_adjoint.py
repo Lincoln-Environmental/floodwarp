@@ -36,9 +36,44 @@ def rms(error):
     return np.sqrt(np.mean(error**2, axis=-1)).tolist()
 
 
+def _restore_spinup(solver, path, spinup):
+    # load_checkpoint already checks the method, grid, active mask, bed,
+    # roughness and checksums. Bind the experiment to the same storm too.
+    started = perf_counter()
+    times, rates = solver._times.copy(), solver._rates.copy()
+    inputs = {key: solver._fields[key].numpy().copy()
+              for key in ("f0", "fd", "conductivity", "multiplier", "types_x", "types_y",
+                          "stages_x", "stages_y")}
+    solver.load_checkpoint(path=path)
+    if solver.time != spinup:
+        raise ValueError("Expected a checkpoint at the common spinup time")
+    if not np.array_equal(times, solver._times) or not np.array_equal(rates, solver._rates):
+        raise ValueError("Checkpoint rainfall series differs from the experiment")
+    for key, field in inputs.items():
+        if not np.array_equal(solver._fields[key].numpy(), field):
+            raise ValueError(f"Checkpoint differs from the experiment in {key}")
+    return dict(restore_s=perf_counter()-started, steps=solver.steps, time_s=solver.time)
+
+
 def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, windows=1, checkpoint_budget=2,
-            spinup=30., maximum_dt=.18, interval=.68, fixed_clock=False):
-    """Fit Manning and initial infiltration capacity using Model Optimizers."""
+            spinup=30., maximum_dt=.18, interval=.68, fixed_clock=False,
+            spinup_checkpoint=None, target_slices=1, timestep_predictor="damped", before_run=None):
+    """Fit Manning and initial infiltration capacity using Model Optimizers.
+
+    A saved solver checkpoint may replace the common spinup. Splitting
+    only the target intervals tests sensitivity to temporal resolution.
+    Derivatives always use the unmodified accepted estimation clock.
+    """
+    if type(target_slices) is not int or target_slices < 1:
+        raise ValueError("Expected a positive target subdivision count")
+    waits = []
+
+    def ready_for(phase):
+        if before_run is not None:
+            start_wait = perf_counter()
+            before_run(phase)
+            waits.append(perf_counter()-start_wait)
+
     if type(windows) is not int or windows < 1:
         raise ValueError("Expected a positive number of observation windows")
     if type(checkpoint_budget) is not int or checkpoint_budget < 1:
@@ -51,13 +86,17 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
         raise ValueError("This benchmark requires a direct Vulkan or Rust CPU trajectory")
     start = perf_counter()
     model = build_model(directory=directory, method="hancock", device=device, maximum_dt=maximum_dt,
-                        rainfall_start_s=86250., timestep_predictor="damped")
+                        rainfall_start_s=86250., timestep_predictor=timestep_predictor)
     with model.solver as solver, ExitStack() as stack:
         receipt = dict(fixed_clock=fixed_clock, construction_s=perf_counter()-start)
+        if spinup_checkpoint is not None:
+            receipt["spinup"] = _restore_spinup(solver, spinup_checkpoint, spinup)
+        ready_for("prepare")
         setup = perf_counter()
         receipt["worker"] = solver.prepare(linearize=True)
         receipt["prepare_s"] = perf_counter()-setup
-        receipt["spinup"] = solver.run_device_loop(duration=spinup)
+        if spinup_checkpoint is None:
+            receipt["spinup"] = solver.run_device_loop(duration=spinup)
         initial = solver.capture_device_state()
         shape = solver.ny, solver.nx
         fields = solver._fields
@@ -99,10 +138,28 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
             solver.set_manning(manning_n=controls["manning"])
             solver.set_exponential_infiltration(f0=controls["f0"], fd=fd, conductivity=conductivity)
 
-        bind(fields_for_trial(truth)[1])
+        true_controls = fields_for_trial(truth)[1]
+        if target_slices > 1:
+            # Extra clock knots apply only to synthetic targets. Append
+            # one unused depth per knot to preserve the original data order.
+            knots = [Observation(spinup+interval*(i+j/target_slices), nodes[:1])
+                     for i in range(windows) for j in range(1, target_slices)]
+            ready_for("refined targets")
+            bind(true_controls)
+            with solver.record_trajectory(rows+knots, checkpoint_budget=1) as fine:
+                targets = fine.predictions[:-len(knots)].copy()
+                receipt["target_clock"] = fine.schedule.tolist()
+                receipt["target_record"] = dict(fine.diagnostics)
+        ready_for("design")
+        bind(true_controls)
         design = stack.enter_context(solver.record_trajectory(rows, checkpoint_budget=checkpoint_budget, linearize=True))
         clock = design.schedule.copy()
-        targets = design.predictions.copy()
+        if target_slices == 1:
+            targets = design.predictions.copy()
+        else:
+            error = (design.predictions-targets).reshape(windows, 3, len(nodes))
+            receipt["time_error_rms"] = rms(error.transpose(1, 0, 2).reshape(3, -1))
+            receipt["target_slices"] = target_slices
         if not fixed_clock:
             stack.close()
         else:
@@ -112,7 +169,11 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
         weights = np.zeros((3*windows, len(nodes)))
         weights[:, :len(train)] = np.tile([2.e6, 2.e5, 2.e5], windows)[:, None]
 
+        last_parameters = None
+
         def evaluate(parameters, observed, weights):
+            nonlocal last_parameters
+            ready_for("forward")
             started = perf_counter()
             solver.take_transfers()
             log_values = (mapping @ parameters.reshape(2, count).T).T
@@ -130,6 +191,8 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
                 ready += op.diagnostics.get("control_seconds", 0.)
                 residual = op.predictions-observed
                 seed = residual*weights**2
+                ready_for("reverse")
+                reverse_start = perf_counter()
                 grad = op.vjp(seed, fields=["manning", "f0"])
                 reverse = perf_counter()
                 g = np.stack([grad[key][active] for key in ("manning", "f0")])
@@ -137,21 +200,35 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
                 errors = residual.reshape(windows, 3, len(nodes))
                 train_errors = errors[:, :, :len(train)].transpose(1, 0, 2).reshape(3, -1)
                 test_errors = errors[:, :, len(train):].transpose(1, 0, 2).reshape(3, -1)
-                row = dict(binding_s=ready-started, forward_s=forward-ready, reverse_s=reverse-forward,
+                row = dict(binding_s=ready-started, forward_s=forward-ready, reverse_s=reverse-reverse_start,
                            projection_s=perf_counter()-reverse, transfers=solver.take_transfers(),
                            train_rms=rms(train_errors), withheld_rms=rms(test_errors),
                            log_parameter_rms=rms(log_values-truth), diagnostics=op.diagnostics)
                 receipt["evaluations"].append(row)
+                last_parameters = parameters.copy()
                 print(len(receipt["evaluations"]), row["train_rms"], row["reverse_s"], flush=True)
                 return op.predictions.copy(), projected
 
+        warmup_wait = sum(waits)
         fit_start = perf_counter()
         fit = optimizer(evaluate=evaluate, observed=targets, weights=weights.ravel(),
                                 initial=np.zeros(2*count), lower=np.full(2*count, -.5),
                                 upper=np.full(2*count, .5), prior_precision=prior_precision,
                                 max_iterations=iterations)
-        receipt.update(fit_s=perf_counter()-fit_start, total_s=perf_counter()-start, history=fit.history,
-                       iterations=fit.iterations, message=fit.message, converged=fit.converged)
+        finished = perf_counter()
+        fit_wait = sum(waits)-warmup_wait
+        receipt.update(fit_s=finished-fit_start-fit_wait, total_s=finished-start, history=fit.history,
+                       iterations=fit.iterations, message=fit.message, converged=fit.converged,
+                       warmup_wait_s=warmup_wait, fit_wait_s=fit_wait)
+        # A line search can finish after inspecting a rejected trial.
+        # Report the returned solution separately from the timed calls.
+        if fixed_clock:
+            if np.array_equal(last_parameters, fit.parameters):
+                receipt["returned_solution"] = receipt["evaluations"][-1]
+            else:
+                evaluate(fit.parameters, targets, weights.ravel())
+                receipt["returned_solution"] = receipt["evaluations"].pop()
+            receipt["estimate_rms"] = rms(fit.parameters.reshape(2, count))
         initial["checkpoint"].release()
     return receipt
 

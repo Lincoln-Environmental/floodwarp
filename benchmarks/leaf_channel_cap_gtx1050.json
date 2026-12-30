@@ -1,0 +1,1139 @@
+{
+  "setup": "GTX 1050, Warp CUDA graphs and direct Vulkan, FP64. benchmarks.floodplain_switching.pressure_window uses the original CUDA hour and two 4 s outputs. Same field and forcing hashes as leaf_pressure_gtx1050.json. Restore after warmup. Only the 5 m and 10 m leaves subcycle. Fast cap 250 ms, outer cap 8 s. Diagonal pressure. Compare saved 50 ms Rust explicit and uncapped diagonal Vulkan states from leaf_pressure_gtx1050.json. The per-interval errors in the raw reports use the earlier packed pressure reference. Timing excludes cooling. Device memory and temperatures sampled every second.",
+  "gpu_execution": "d4b2517cbc68064b7c64b126d205420618839501",
+  "floodwarp": "9d575035d2cbd01d0917a07a4e2d1a6d73a54b3f",
+  "crest": {
+    "cuda": {
+      "method": "diagonal",
+      "maximum_dt": null,
+      "maximum_substep": 0.25,
+      "compact_explicit": false,
+      "switch_policy": "hydraulic",
+      "subcycle_predictor": "cell",
+      "reference": "packed",
+      "device": "cuda:0",
+      "device_name": "NVIDIA GeForce GTX 1050",
+      "backend": {
+        "device": "NVIDIA GeForce GTX 1050"
+      },
+      "model_s": 1.6408937650267035,
+      "prepare_s": 7.179973181337118e-06,
+      "warmup_s": 1.2374935560219456,
+      "warp": "1.17.0",
+      "python": "3.14.11",
+      "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "trial_sha256": "795a5b59dc7ca6bfbce717a6fe7ed44530fdaa02e32b2933862cb6ff3335c2f8",
+      "cells": 304552,
+      "intervals": [
+        {
+          "phase": "crest_4",
+          "forcing_s": 0.002772211009869352,
+          "end_s": 4.0,
+          "inflow_m3_s": 120.0,
+          "rain_mm_h": 9.895833333333332,
+          "steps": 1,
+          "duration_s": 4.0,
+          "cuda_graph": true,
+          "pressure_rows": 26516,
+          "pressure_levels": 1,
+          "pressure_solves": 16,
+          "pressure_iterations": 74,
+          "pressure_max_residual_ratio": 0.07691048928213466,
+          "substeps": 16,
+          "rejected_substeps": 0,
+          "subcycle_cells": 62620,
+          "subcycle_predictor": "cell",
+          "maximum_substep": 0.25,
+          "read_accounting_s": 0.00617461500223726,
+          "timing": {
+            "wall_s": 0.14115084998775274,
+            "process_cpu_s": 0.1413608289999999,
+            "thread_cpu_s": 0.14115483500000003,
+            "thread_cpu_pct": 100.00282322936606,
+            "thread_runqueue_s": 0.0,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "cgroup_cpu_s": 0.18899999995483086,
+            "thread_slices": 0,
+            "thread_wait_pct": 0.0,
+            "cgroup_other_cpu_s": 0.047639170954830945
+          },
+          "water_m3": {
+            "storage": 201128.37519160446,
+            "rain": 1099.5370370414316,
+            "infiltration": 221.27622222176197,
+            "exfiltration": 0.0,
+            "boundary_inflow": 480.0,
+            "boundary_outflow": 30.10897294486664,
+            "residual": 4.307366907596588e-09
+          },
+          "state_sha256": "07cd40d26eb7b2063a781906fb997ca1df443968cf1c17bae923c62c3aa72bfa",
+          "peak_depth_m": 1.3698648005535512,
+          "wet_cells": 304552,
+          "max_depth_error_m": 0.0404913345668787,
+          "mean_abs_depth_error_m": 3.6395478193065194e-07,
+          "channel_mean_abs_depth_error_m": 8.548742716804908e-05,
+          "flooded_plain_mean_abs_depth_error_m": null,
+          "relative_l1_h_hu_hv": [
+            0.00018095645564210732,
+            0.0012771653889659927,
+            0.008911148633963438
+          ],
+          "floodplain_over_5cm_m2": 0.0,
+          "extent_disagreement_m2": 0.0
+        },
+        {
+          "phase": "crest_8",
+          "forcing_s": 0.002929265989223495,
+          "end_s": 8.0,
+          "inflow_m3_s": 120.0,
+          "rain_mm_h": 9.895833333333332,
+          "steps": 1,
+          "duration_s": 4.0,
+          "cuda_graph": true,
+          "pressure_rows": 26516,
+          "pressure_levels": 1,
+          "pressure_solves": 16,
+          "pressure_iterations": 64,
+          "pressure_max_residual_ratio": 0.07874880326081118,
+          "substeps": 16,
+          "rejected_substeps": 0,
+          "subcycle_cells": 62620,
+          "subcycle_predictor": "cell",
+          "maximum_substep": 0.25,
+          "read_accounting_s": 0.004689277004217729,
+          "timing": {
+            "wall_s": 0.13487681301194243,
+            "process_cpu_s": 0.1353111399999989,
+            "thread_cpu_s": 0.13487575899999982,
+            "thread_cpu_pct": 99.99921853733116,
+            "thread_runqueue_s": 5.376999999999986e-06,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "cgroup_cpu_s": 0.20799999998416752,
+            "thread_slices": 1,
+            "thread_wait_pct": 0.003986600721003016,
+            "cgroup_other_cpu_s": 0.07268885998416863
+          },
+          "water_m3": {
+            "storage": 202456.52632618856,
+            "rain": 2199.0740740828633,
+            "infiltration": 442.55244444352394,
+            "exfiltration": 0.0,
+            "boundary_inflow": 960.0,
+            "boundary_outflow": 60.21865317547865,
+            "residual": 9.255018085241318e-09
+          },
+          "state_sha256": "06c4b792bbae059dc160c186fbf5318a4361201170e9f2987964a7f42ea2d93b",
+          "peak_depth_m": 1.4002938797465823,
+          "wet_cells": 304552,
+          "max_depth_error_m": 0.0369059433606993,
+          "mean_abs_depth_error_m": 4.2502580664677813e-07,
+          "channel_mean_abs_depth_error_m": 9.982431315513087e-05,
+          "flooded_plain_mean_abs_depth_error_m": null,
+          "relative_l1_h_hu_hv": [
+            0.0002099343551222587,
+            0.0013814071339271938,
+            0.010581142785689135
+          ],
+          "floodplain_over_5cm_m2": 0.0,
+          "extent_disagreement_m2": 0.0
+        }
+      ],
+      "wall_s": 0.27602766299969517,
+      "comparisons": [
+        {
+          "uncapped": {
+            "max_abs": [
+              0.040491334567638315,
+              0.17867065711277874,
+              0.049688517793253284
+            ],
+            "rms": [
+              0.00022571067539352377,
+              0.0009934587013185902,
+              0.00024170375116993603
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "uncapped_vs_fine": {
+            "max_abs": [
+              0.04551078057695812,
+              0.20052412498328476,
+              0.07124702176922837
+            ],
+            "rms": [
+              0.00029804294801984973,
+              0.0012151907077392473,
+              0.0003296755741339595
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          },
+          "cuda": {
+            "max_abs": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "fine": {
+            "max_abs": [
+              0.01399789175297772,
+              0.050554502202916796,
+              0.022105920020230097
+            ],
+            "rms": [
+              0.00010543539702912144,
+              0.0003568908688723016,
+              0.00012155259715666974
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          }
+        },
+        {
+          "uncapped": {
+            "max_abs": [
+              0.03690594336000497,
+              0.15202396071057367,
+              0.047362037180019134
+            ],
+            "rms": [
+              0.00024161368864762396,
+              0.0009913030824817615,
+              0.0002981321068931088
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "uncapped_vs_fine": {
+            "max_abs": [
+              0.04471727153049665,
+              0.16994248285880909,
+              0.06934879783554959
+            ],
+            "rms": [
+              0.0003129826083812052,
+              0.001246049813055526,
+              0.00043949616050429274
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          },
+          "cuda": {
+            "max_abs": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "fine": {
+            "max_abs": [
+              0.01489542107750036,
+              0.06795193477811101,
+              0.022034192644786343
+            ],
+            "rms": [
+              0.0001056919701861017,
+              0.0003565086199220389,
+              0.00019289439185612674
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          }
+        }
+      ]
+    },
+    "vulkan": {
+      "method": "diagonal",
+      "maximum_dt": null,
+      "maximum_substep": 0.25,
+      "compact_explicit": false,
+      "switch_policy": "hydraulic",
+      "subcycle_predictor": "cell",
+      "reference": "packed",
+      "device": "vulkan:0",
+      "device_name": "NVIDIA GeForce GTX 1050",
+      "backend": {
+        "device": "NVIDIA GeForce GTX 1050",
+        "allocated_bytes": 237506512,
+        "pipeline_s": 2.790447207,
+        "setup_s": 3.084306337,
+        "leaf_version": 1,
+        "leaf_fast_cap": true,
+        "leaf_sparse_pressure": true,
+        "leaf_undo": true,
+        "leaf_separate_state": true,
+        "control_planes": true,
+        "leaf_gauges": true,
+        "leaf_separate_fields": true,
+        "leaf_forward_roots": true,
+        "leaf_selected_gradients": true,
+        "leaf_actions": false,
+        "leaf_pressure_actions": false,
+        "leaf_history": 0,
+        "backend": "direct_vulkan",
+        "maximum_substep": 0.25,
+        "cells": 304552,
+        "faces": 611738
+      },
+      "model_s": 0.7124177329824306,
+      "prepare_s": 3.1537755930039566,
+      "warmup_s": 0.11479914901428856,
+      "warp": "1.17.0",
+      "python": "3.14.11",
+      "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "trial_sha256": "795a5b59dc7ca6bfbce717a6fe7ed44530fdaa02e32b2933862cb6ff3335c2f8",
+      "cells": 304552,
+      "intervals": [
+        {
+          "phase": "crest_4",
+          "forcing_s": 0.0010237919923383743,
+          "end_s": 4.0,
+          "inflow_m3_s": 120.0,
+          "rain_mm_h": 9.895833333333332,
+          "cuda_graph": false,
+          "duration_s": 4.0,
+          "steps": 1,
+          "rejected_cfl_trials": 0,
+          "cells": 1243852,
+          "faces": 2523128,
+          "rebuilds": 0,
+          "list_s": 0.0,
+          "loop_seconds": 0.115266831,
+          "backend": "direct_vulkan",
+          "adapter": "NVIDIA GeForce GTX 1050",
+          "host_state_syncs": 2,
+          "pressure_rows": 26516,
+          "pressure_levels": 1,
+          "pressure_solves": 16,
+          "pressure_iterations": 74,
+          "pressure_max_residual_ratio": 0.07691054477934961,
+          "subcycle_predictor": "cell",
+          "maximum_substep": 0.25,
+          "subcycle_cells": 62620,
+          "substeps": 16,
+          "rejected_substeps": 0,
+          "setup_seconds": 0.003760619991226122,
+          "interval_seconds": 0.16564421000657603,
+          "bulk_upload_bytes": 40,
+          "bulk_upload_seconds": 6.3859e-05,
+          "bulk_download_bytes": 17054912,
+          "bulk_download_seconds": 0.008260268000000001,
+          "read_accounting_s": 0.00882499199360609,
+          "timing": {
+            "wall_s": 0.16566112500731833,
+            "process_cpu_s": 0.02119605799999924,
+            "thread_cpu_s": 0.020012204000000366,
+            "thread_cpu_pct": 12.080205298084445,
+            "thread_runqueue_s": 0.00028196000000000004,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "cgroup_cpu_s": 0.2130000000470318,
+            "thread_slices": 19,
+            "thread_wait_pct": 0.17020287649715288,
+            "cgroup_other_cpu_s": 0.19180394204703255
+          },
+          "water_m3": {
+            "storage": 201128.37519160446,
+            "rain": 1099.5370370414316,
+            "infiltration": 221.27622222176197,
+            "exfiltration": 0.0,
+            "boundary_inflow": 480.0,
+            "boundary_outflow": 30.10897294486664,
+            "residual": 4.307366907596588e-09
+          },
+          "state_sha256": "0a2ed8b0c3ec3410290a838b90ee0a4a004dd566e6b71a804dfc03a9c87cde67",
+          "peak_depth_m": 1.369864800553551,
+          "wet_cells": 304552,
+          "max_depth_error_m": 0.040491334566879145,
+          "mean_abs_depth_error_m": 3.63954781930654e-07,
+          "channel_mean_abs_depth_error_m": 8.548742716804958e-05,
+          "flooded_plain_mean_abs_depth_error_m": null,
+          "relative_l1_h_hu_hv": [
+            0.0001809564556421073,
+            0.0012771653889659873,
+            0.00891114863396354
+          ],
+          "floodplain_over_5cm_m2": 0.0,
+          "extent_disagreement_m2": 0.0
+        },
+        {
+          "phase": "crest_8",
+          "forcing_s": 0.001066147000528872,
+          "end_s": 8.0,
+          "inflow_m3_s": 120.0,
+          "rain_mm_h": 9.895833333333332,
+          "cuda_graph": false,
+          "duration_s": 4.0,
+          "steps": 1,
+          "rejected_cfl_trials": 0,
+          "cells": 1243852,
+          "faces": 2523128,
+          "rebuilds": 0,
+          "list_s": 0.0,
+          "loop_seconds": 0.10616365,
+          "backend": "direct_vulkan",
+          "adapter": "NVIDIA GeForce GTX 1050",
+          "host_state_syncs": 2,
+          "pressure_rows": 26516,
+          "pressure_levels": 1,
+          "pressure_solves": 16,
+          "pressure_iterations": 64,
+          "pressure_max_residual_ratio": 0.0787487673790692,
+          "subcycle_predictor": "cell",
+          "maximum_substep": 0.25,
+          "subcycle_cells": 62620,
+          "substeps": 16,
+          "rejected_substeps": 0,
+          "setup_seconds": 0.0034931570116896182,
+          "interval_seconds": 0.15877602601540275,
+          "bulk_upload_bytes": 40,
+          "bulk_upload_seconds": 8.5519e-05,
+          "bulk_download_bytes": 17054912,
+          "bulk_download_seconds": 0.008434433,
+          "read_accounting_s": 0.0075413779995869845,
+          "timing": {
+            "wall_s": 0.1587913809926249,
+            "process_cpu_s": 0.023401536999999806,
+            "thread_cpu_s": 0.022282638999998383,
+            "thread_cpu_pct": 14.032650173269356,
+            "thread_runqueue_s": 2.433800000000005e-05,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "cgroup_cpu_s": 0.13900000002468005,
+            "thread_slices": 17,
+            "thread_wait_pct": 0.01532702836127512,
+            "cgroup_other_cpu_s": 0.11559846302468024
+          },
+          "water_m3": {
+            "storage": 202456.52632618856,
+            "rain": 2199.0740740828633,
+            "infiltration": 442.55244444352394,
+            "exfiltration": 0.0,
+            "boundary_inflow": 960.0,
+            "boundary_outflow": 60.21865317547866,
+            "residual": 9.255018085241318e-09
+          },
+          "state_sha256": "7a98e9b07acf540f9ba1b833b3ce4d3ac138335936f271e6a74de2f7149b64a4",
+          "peak_depth_m": 1.4002938797465827,
+          "wet_cells": 304552,
+          "max_depth_error_m": 0.036905943360698745,
+          "mean_abs_depth_error_m": 4.250258066467761e-07,
+          "channel_mean_abs_depth_error_m": 9.982431315513022e-05,
+          "flooded_plain_mean_abs_depth_error_m": null,
+          "relative_l1_h_hu_hv": [
+            0.0002099343551222576,
+            0.001381407133927189,
+            0.01058114278568897
+          ],
+          "floodplain_over_5cm_m2": 0.0,
+          "extent_disagreement_m2": 0.0
+        }
+      ],
+      "wall_s": 0.32445250599994324,
+      "comparisons": [
+        {
+          "uncapped": {
+            "max_abs": [
+              0.04049133456763876,
+              0.17867065711277874,
+              0.04968851779325334
+            ],
+            "rms": [
+              0.00022571067539352407,
+              0.0009934587013185892,
+              0.0002417037511699338
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "uncapped_vs_fine": {
+            "max_abs": [
+              0.04551078057695812,
+              0.20052412498328476,
+              0.07124702176922837
+            ],
+            "rms": [
+              0.00029804294801984973,
+              0.0012151907077392473,
+              0.0003296755741339595
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          },
+          "cuda": {
+            "max_abs": [
+              1.1102230246251565e-15,
+              2.6645352591003757e-15,
+              2.2620794126737565e-15
+            ],
+            "rms": [
+              2.122496165209395e-17,
+              3.437323862910193e-17,
+              3.4715053200020756e-17
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "fine": {
+            "max_abs": [
+              0.01399789175297772,
+              0.05055450220291702,
+              0.02210592002023104
+            ],
+            "rms": [
+              0.00010543539702912181,
+              0.0003568908688723021,
+              0.00012155259715667074
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          }
+        },
+        {
+          "uncapped": {
+            "max_abs": [
+              0.03690594336000441,
+              0.15202396071057334,
+              0.04736203718001886
+            ],
+            "rms": [
+              0.00024161368864762352,
+              0.0009913030824817595,
+              0.0002981321068931082
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "uncapped_vs_fine": {
+            "max_abs": [
+              0.04471727153049665,
+              0.16994248285880909,
+              0.06934879783554959
+            ],
+            "rms": [
+              0.0003129826083812052,
+              0.001246049813055526,
+              0.00043949616050429274
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          },
+          "cuda": {
+            "max_abs": [
+              8.881784197001252e-16,
+              3.1086244689504383e-15,
+              3.570060913560269e-15
+            ],
+            "rms": [
+              2.858191369955487e-17,
+              4.9457069722705566e-17,
+              5.562454528322504e-17
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "fine": {
+            "max_abs": [
+              0.014895421077500193,
+              0.06795193477811068,
+              0.02203419264478651
+            ],
+            "rms": [
+              0.00010569197018610282,
+              0.0003565086199220402,
+              0.00019289439185612688
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          }
+        }
+      ]
+    }
+  },
+  "recession": {
+    "cuda": {
+      "method": "diagonal",
+      "maximum_dt": null,
+      "maximum_substep": 0.25,
+      "compact_explicit": false,
+      "switch_policy": "hydraulic",
+      "subcycle_predictor": "cell",
+      "reference": "packed",
+      "device": "cuda:0",
+      "device_name": "NVIDIA GeForce GTX 1050",
+      "backend": {
+        "device": "NVIDIA GeForce GTX 1050"
+      },
+      "model_s": 0.6042629829898942,
+      "prepare_s": 7.946015102788806e-06,
+      "warmup_s": 0.06674677200498991,
+      "warp": "1.17.0",
+      "python": "3.14.11",
+      "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "trial_sha256": "92ab59c994a46cd2575288769d3dc403f8d6c24f9099aab09c436d68472c0146",
+      "cells": 304552,
+      "intervals": [
+        {
+          "phase": "recession_4",
+          "forcing_s": 0.0013024880026932806,
+          "end_s": 4.0,
+          "inflow_m3_s": 7.317073170731708,
+          "rain_mm_h": 0.0,
+          "steps": 1,
+          "duration_s": 4.0,
+          "cuda_graph": true,
+          "pressure_rows": 26516,
+          "pressure_levels": 1,
+          "pressure_solves": 1,
+          "pressure_iterations": 4,
+          "pressure_max_residual_ratio": 0.0010035306128830298,
+          "substeps": 16,
+          "rejected_substeps": 0,
+          "subcycle_cells": 62620,
+          "subcycle_predictor": "cell",
+          "maximum_substep": 0.25,
+          "read_accounting_s": 0.0053940310026519,
+          "timing": {
+            "wall_s": 0.13583858497440815,
+            "process_cpu_s": 0.13598464300000046,
+            "thread_cpu_s": 0.13582953199999892,
+            "thread_cpu_pct": 99.99333549122959,
+            "thread_runqueue_s": 1.0945000000000052e-05,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "cgroup_cpu_s": 0.3239999999641441,
+            "thread_slices": 2,
+            "thread_wait_pct": 0.00805735719498409,
+            "cgroup_other_cpu_s": 0.18801535696414362
+          },
+          "water_m3": {
+            "storage": 246494.420061163,
+            "rain": 0.0,
+            "infiltration": 221.27177906106783,
+            "exfiltration": 0.0,
+            "boundary_inflow": 29.26829268292682,
+            "boundary_outflow": 30.18490119526535,
+            "residual": 9.313225746154785e-10
+          },
+          "state_sha256": "e1c375457f1d6b1a930374f91f9bb53aed02d12220d1a0ac0177e8431c48fcaf",
+          "peak_depth_m": 1.9057186355839297,
+          "wet_cells": 304421,
+          "max_depth_error_m": 0.07206856690552144,
+          "mean_abs_depth_error_m": 1.3924996927569418e-06,
+          "channel_mean_abs_depth_error_m": 0.0003168687040087261,
+          "flooded_plain_mean_abs_depth_error_m": 0.00013671920916204274,
+          "relative_l1_h_hu_hv": [
+            0.0005649213731557029,
+            0.0016723264826017036,
+            0.045366647415764454
+          ],
+          "floodplain_over_5cm_m2": 28725.0,
+          "extent_disagreement_m2": 0.0
+        },
+        {
+          "phase": "recession_8",
+          "forcing_s": 0.0015761219838168472,
+          "end_s": 8.0,
+          "inflow_m3_s": 7.317073170731708,
+          "rain_mm_h": 0.0,
+          "steps": 1,
+          "duration_s": 4.0,
+          "cuda_graph": true,
+          "pressure_rows": 26516,
+          "pressure_levels": 1,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_max_residual_ratio": 0.0,
+          "substeps": 16,
+          "rejected_substeps": 0,
+          "subcycle_cells": 62620,
+          "subcycle_predictor": "cell",
+          "maximum_substep": 0.25,
+          "read_accounting_s": 0.004542148002656177,
+          "timing": {
+            "wall_s": 0.12259042597725056,
+            "process_cpu_s": 0.12270613399999775,
+            "thread_cpu_s": 0.12258551200000056,
+            "thread_cpu_pct": 99.99599154892331,
+            "thread_runqueue_s": 7.002000000000093e-06,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "cgroup_cpu_s": 0.14900000003399327,
+            "thread_slices": 1,
+            "thread_wait_pct": 0.005711702153069828,
+            "cgroup_other_cpu_s": 0.026293866033995528
+          },
+          "water_m3": {
+            "storage": 246272.23056944407,
+            "rain": 0.0,
+            "infiltration": 442.5434444057505,
+            "exfiltration": 0.0,
+            "boundary_inflow": 58.53658536585363,
+            "boundary_outflow": 60.37102025258365,
+            "residual": 7.8580342233181e-10
+          },
+          "state_sha256": "c7536b7e7a73d65c58b9a5b978fe96dea223a304e3c49337330f42a3ff00e51d",
+          "peak_depth_m": 1.8935493758723265,
+          "wet_cells": 304411,
+          "max_depth_error_m": 0.059207626540208835,
+          "mean_abs_depth_error_m": 2.2992336700730794e-06,
+          "channel_mean_abs_depth_error_m": 0.0005118882978863996,
+          "flooded_plain_mean_abs_depth_error_m": 0.0003799679243900298,
+          "relative_l1_h_hu_hv": [
+            0.0009336146318151005,
+            0.003398679835880125,
+            0.07112183923805088
+          ],
+          "floodplain_over_5cm_m2": 29000.0,
+          "extent_disagreement_m2": 0.0
+        }
+      ],
+      "wall_s": 0.2584290109516587,
+      "comparisons": [
+        {
+          "uncapped": {
+            "max_abs": [
+              0.07206856690973473,
+              0.12194173311766754,
+              0.13829884849679336
+            ],
+            "rms": [
+              0.00044861973161905514,
+              0.0007960788343410153,
+              0.0010581819100622875
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "uncapped_vs_fine": {
+            "max_abs": [
+              0.08350864598918517,
+              0.2159350767571917,
+              0.1421832586140567
+            ],
+            "rms": [
+              0.0005405514719606498,
+              0.001265888024536423,
+              0.0011139629351276266
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          },
+          "cuda": {
+            "max_abs": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "fine": {
+            "max_abs": [
+              0.01832639558903648,
+              0.09399334363952416,
+              0.023919808619901235
+            ],
+            "rms": [
+              0.00014200153692719785,
+              0.0005960142015197977,
+              0.00019240422672354952
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          }
+        },
+        {
+          "uncapped": {
+            "max_abs": [
+              0.05920762653668654,
+              0.15956464493787748,
+              0.458524711699283
+            ],
+            "rms": [
+              0.0005190155132659206,
+              0.0012373754747043411,
+              0.0024427581362841304
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          },
+          "uncapped_vs_fine": {
+            "max_abs": [
+              0.06486988853180331,
+              0.19773773869351874,
+              0.4706935023270191
+            ],
+            "rms": [
+              0.0005687856583642164,
+              0.0016094169703731245,
+              0.002554717517735159
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 3
+          },
+          "cuda": {
+            "max_abs": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "fine": {
+            "max_abs": [
+              0.013529544585830111,
+              0.07122716623910197,
+              0.04972676902395673
+            ],
+            "rms": [
+              0.0001475314741601937,
+              0.0005376787097089831,
+              0.0003150252504730846
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 1
+          }
+        }
+      ]
+    },
+    "vulkan": {
+      "method": "diagonal",
+      "maximum_dt": null,
+      "maximum_substep": 0.25,
+      "compact_explicit": false,
+      "switch_policy": "hydraulic",
+      "subcycle_predictor": "cell",
+      "reference": "packed",
+      "device": "vulkan:0",
+      "device_name": "NVIDIA GeForce GTX 1050",
+      "backend": {
+        "device": "NVIDIA GeForce GTX 1050",
+        "allocated_bytes": 237506512,
+        "pipeline_s": 0.060897224,
+        "setup_s": 0.292093646,
+        "leaf_version": 1,
+        "leaf_fast_cap": true,
+        "leaf_sparse_pressure": true,
+        "leaf_undo": true,
+        "leaf_separate_state": true,
+        "control_planes": true,
+        "leaf_gauges": true,
+        "leaf_separate_fields": true,
+        "leaf_forward_roots": true,
+        "leaf_selected_gradients": true,
+        "leaf_actions": false,
+        "leaf_pressure_actions": false,
+        "leaf_history": 0,
+        "backend": "direct_vulkan",
+        "maximum_substep": 0.25,
+        "cells": 304552,
+        "faces": 611738
+      },
+      "model_s": 0.6236798120080493,
+      "prepare_s": 0.3588363270100672,
+      "warmup_s": 0.08216535797691904,
+      "warp": "1.17.0",
+      "python": "3.14.11",
+      "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "trial_sha256": "92ab59c994a46cd2575288769d3dc403f8d6c24f9099aab09c436d68472c0146",
+      "cells": 304552,
+      "intervals": [
+        {
+          "phase": "recession_4",
+          "forcing_s": 0.0030906180036254227,
+          "end_s": 4.0,
+          "inflow_m3_s": 7.317073170731708,
+          "rain_mm_h": 0.0,
+          "cuda_graph": false,
+          "duration_s": 4.0,
+          "steps": 1,
+          "rejected_cfl_trials": 0,
+          "cells": 1243852,
+          "faces": 2523128,
+          "rebuilds": 0,
+          "list_s": 0.0,
+          "loop_seconds": 0.156173451,
+          "backend": "direct_vulkan",
+          "adapter": "NVIDIA GeForce GTX 1050",
+          "host_state_syncs": 2,
+          "pressure_rows": 26516,
+          "pressure_levels": 1,
+          "pressure_solves": 1,
+          "pressure_iterations": 4,
+          "pressure_max_residual_ratio": 0.0010035162471001776,
+          "subcycle_predictor": "cell",
+          "maximum_substep": 0.25,
+          "subcycle_cells": 62620,
+          "substeps": 16,
+          "rejected_substeps": 0,
+          "setup_seconds": 0.004315010999562219,
+          "interval_seconds": 0.21083818000624888,
+          "bulk_upload_bytes": 40,
+          "bulk_upload_seconds": 0.000171285,
+          "bulk_download_bytes": 17054912,
+          "bulk_download_seconds": 0.008732172,
+          "read_accounting_s": 0.008988672983832657,
+          "timing": {
+            "wall_s": 0.2108669680019375,
+            "process_cpu_s": 0.025231675000000564,
+            "thread_cpu_s": 0.024033620000000866,
+            "thread_cpu_pct": 11.397527183954217,
+            "thread_runqueue_s": 1.6705000000000105e-05,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "cgroup_cpu_s": 0.21199999999953434,
+            "thread_slices": 16,
+            "thread_wait_pct": 0.007922056336413305,
+            "cgroup_other_cpu_s": 0.18676832499953377
+          },
+          "water_m3": {
+            "storage": 246494.42006116296,
+            "rain": 0.0,
+            "infiltration": 221.27177906106783,
+            "exfiltration": 0.0,
+            "boundary_inflow": 29.26829268292682,
+            "boundary_outflow": 30.184901195265347,
+            "residual": 9.604264050722122e-10
+          },
+          "state_sha256": "67cce57fe296d5b87722d45a8a7d099789a022293fbaffd794692bc7afbab983",
+          "peak_depth_m": 1.9057186355839295,
+          "wet_cells": 304421,
+          "max_depth_error_m": 0.07206856690552144,
+          "mean_abs_depth_error_m": 1.3924996927569454e-06,
+          "channel_mean_abs_depth_error_m": 0.0003168687040087272,
+          "flooded_plain_mean_abs_depth_error_m": 0.00013671920916204553,
+          "relative_l1_h_hu_hv": [
+            0.0005649213731557074,
+            0.0016723264826016863,
+            0.04536664741576475
+          ],
+          "floodplain_over_5cm_m2": 28725.0,
+          "extent_disagreement_m2": 0.0
+        },
+        {
+          "phase": "recession_8",
+          "forcing_s": 0.0009774340142030269,
+          "end_s": 8.0,
+          "inflow_m3_s": 7.317073170731708,
+          "rain_mm_h": 0.0,
+          "cuda_graph": false,
+          "duration_s": 4.0,
+          "steps": 1,
+          "rejected_cfl_trials": 0,
+          "cells": 1243852,
+          "faces": 2523128,
+          "rebuilds": 0,
+          "list_s": 0.0,
+          "loop_seconds": 0.095221921,
+          "backend": "direct_vulkan",
+          "adapter": "NVIDIA GeForce GTX 1050",
+          "host_state_syncs": 2,
+          "pressure_rows": 26516,
+          "pressure_levels": 1,
+          "pressure_solves": 0,
+          "pressure_iterations": 0,
+          "pressure_max_residual_ratio": 0.0,
+          "subcycle_predictor": "cell",
+          "maximum_substep": 0.25,
+          "subcycle_cells": 62620,
+          "substeps": 16,
+          "rejected_substeps": 0,
+          "setup_seconds": 0.0034968210093211383,
+          "interval_seconds": 0.14711944499867968,
+          "bulk_upload_bytes": 40,
+          "bulk_upload_seconds": 8.441500000000001e-05,
+          "bulk_download_bytes": 17054912,
+          "bulk_download_seconds": 0.008751807,
+          "read_accounting_s": 0.009230983996530995,
+          "timing": {
+            "wall_s": 0.1471352739899885,
+            "process_cpu_s": 0.022849339000000413,
+            "thread_cpu_s": 0.022227602000000957,
+            "thread_cpu_pct": 15.10691583142285,
+            "thread_runqueue_s": 0.0,
+            "cgroup_throttled_s": 0.0,
+            "cgroup_throttles": 0,
+            "cgroup_cpu_s": 0.10099999996600673,
+            "thread_slices": 16,
+            "thread_wait_pct": 0.0,
+            "cgroup_other_cpu_s": 0.07815066096600631
+          },
+          "water_m3": {
+            "storage": 246272.23056944407,
+            "rain": 0.0,
+            "infiltration": 442.5434444057505,
+            "exfiltration": 0.0,
+            "boundary_inflow": 58.53658536585363,
+            "boundary_outflow": 60.37102025258365,
+            "residual": 7.8580342233181e-10
+          },
+          "state_sha256": "e5f0d03d4d367bcfa6c8e59c2846bdf5b14fbc6afcc965644264f6e8dadb7cc2",
+          "peak_depth_m": 1.8935493758723263,
+          "wet_cells": 304411,
+          "max_depth_error_m": 0.059207626540208835,
+          "mean_abs_depth_error_m": 2.2992336700730696e-06,
+          "channel_mean_abs_depth_error_m": 0.0005118882978863974,
+          "flooded_plain_mean_abs_depth_error_m": 0.00037996792439003315,
+          "relative_l1_h_hu_hv": [
+            0.0009336146318150965,
+            0.003398679835880175,
+            0.07112183923805068
+          ],
+          "floodplain_over_5cm_m2": 29000.0,
+          "extent_disagreement_m2": 0.0
+        }
+      ],
+      "wall_s": 0.358002241991926,
+      "comparisons": [
+        {
+          "uncapped": {
+            "max_abs": [
+              0.07206856690973473,
+              0.12194173311766932,
+              0.1382988484967943
+            ],
+            "rms": [
+              0.00044861973161905585,
+              0.0007960788343410151,
+              0.00105818191006229
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "uncapped_vs_fine": {
+            "max_abs": [
+              0.08350864598918517,
+              0.2159350767571917,
+              0.1421832586140567
+            ],
+            "rms": [
+              0.0005405514719606498,
+              0.001265888024536423,
+              0.0011139629351276266
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          },
+          "cuda": {
+            "max_abs": [
+              1.3322676295501878e-15,
+              5.773159728050814e-15,
+              3.8311367966947785e-15
+            ],
+            "rms": [
+              3.338539235039034e-17,
+              1.0354726852698092e-16,
+              7.224285441685948e-17
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "fine": {
+            "max_abs": [
+              0.01832639558903626,
+              0.09399334363952239,
+              0.0239198086199019
+            ],
+            "rms": [
+              0.00014200153692719715,
+              0.0005960142015197969,
+              0.00019240422672355282
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          }
+        },
+        {
+          "uncapped": {
+            "max_abs": [
+              0.05920762653668654,
+              0.15956464493787847,
+              0.45852471169928355
+            ],
+            "rms": [
+              0.0005190155132659203,
+              0.0012373754747043448,
+              0.00244275813628413
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 2
+          },
+          "uncapped_vs_fine": {
+            "max_abs": [
+              0.06486988853180331,
+              0.19773773869351874,
+              0.4706935023270191
+            ],
+            "rms": [
+              0.0005687856583642164,
+              0.0016094169703731245,
+              0.002554717517735159
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 3
+          },
+          "cuda": {
+            "max_abs": [
+              1.5543122344752192e-15,
+              6.661338147750939e-15,
+              5.1486592766991635e-15
+            ],
+            "rms": [
+              4.066865650514273e-17,
+              1.27274517761347e-16,
+              8.988473590452999e-17
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 0
+          },
+          "fine": {
+            "max_abs": [
+              0.013529544585830555,
+              0.07122716623910197,
+              0.04972676902395606
+            ],
+            "rms": [
+              0.0001475314741601955,
+              0.000537678709708984,
+              0.00031502525047308094
+            ],
+            "over_5cm_mask": 0,
+            "over_1mm_mask": 1
+          }
+        }
+      ]
+    }
+  },
+  "min_sampled_free_mib": 3055,
+  "max_sampled_c": 81
+}

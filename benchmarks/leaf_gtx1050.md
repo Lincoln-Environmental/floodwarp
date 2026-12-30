@@ -503,3 +503,55 @@ fell from 3,492,640 to 0.14292. Withheld depth RMS decreased from
 0.72955 to 0.000438 mm and log factor RMS error from 0.09256 to
 0.0000323. The study spans 39.68 s of channel baseflow with synthetic
 targets. It does not establish convergence or wet-season recovery.
+
+### Refining the fast clock independently
+
+The [four-thread CPU control](river_inner_cpu.json) ran the 120 s crest
+after 900 s of baseflow on the hosted Linux runner. Each subcycled
+trial used the same 15 outer steps. Depth comparisons use the 2,400-step
+50 ms explicit reference. Each case closed water within 1.5e-7 m³.
+
+| Inner cap | Method | Advance s | Inner steps / retries | Pressure solves | Maximum / RMS depth difference mm |
+|---|---|---:|---:|---:|---:|
+| 312.5 ms | Explicit | 5.94 | 439 / 4 | 0 | 10.91 / 0.068 |
+| 312.5 ms | Diagonal pressure | 6.53 | 394 / 39 | 376 | 15.97 / 0.096 |
+| 250 ms | Explicit | 6.44 | 480 / 0 | 0 | 9.52 / 0.061 |
+| 250 ms | Diagonal pressure | 7.39 | 480 / 0 | 473 | 5.86 / 0.057 |
+| 125 ms | Explicit | 12.02 | 960 / 0 | 0 | 3.21 / 0.022 |
+| 125 ms | Diagonal pressure | 12.53 | 960 / 0 | 0 | 3.21 / 0.022 |
+
+For a 1 cm local depth target the 250 ms explicit case is the fastest
+tested option here. At that cap projection reduced the largest depth
+difference but raised the maximum signed face volume difference from
+1.86 to 10.24 m³. Pressure assembly took 1.48 s versus 0.45 s for
+1,680 PCG iterations and 0.048 s for correction. At 125 ms all faces
+remained explicit. In the separate 32-step pressure inversion on the
+same runner, retaining 32 checkpoints instead of four cut mean reverse
+time from 1.27 to 0.99 s and fit time from 20.82 to 16.86 s at identical
+final loss 0.1327. These server timings should only be compared within
+the hosted job.
+
+The [GTX 1050 comparison](leaf_channel_cap_gtx1050.json) uses the
+earlier pair of eight-second windows from the CUDA hour. Use
+`--methods diagonal --maximum-substep .25 --dense-explicit` with
+the crest and recession commands above. Only the 62,620 fast cells
+receive the cap. The two outer steps still land at 4 and 8 s.
+Both backends accepted 32 inner steps per window with zero retries.
+The 50 ms Rust explicit states are the existing reference.
+
+| Window | Graph CUDA advance ms | Vulkan advance / worker ms | PCG iterations | Max depth error uncapped → capped mm | Capped RMS mm |
+|---|---:|---:|---:|---:|---:|
+| Crest | 276 | 324 / 221 | 138 | 44.72 → 14.90 | 0.106 |
+| Recession | 258 | 358 / 251 | 4 | 64.87 → 13.53 | 0.148 |
+
+At the two endpoints the 50 mm masks agreed with the reference.
+The maximum absolute water imbalance was 9.26e-9 m³. The maximum
+CUDA and Vulkan depth difference over all four samples was below
+1.6e-15 m. Compare the public advances including synchronisation.
+The smaller Vulkan worker figure excludes some host work. At crest,
+the two full output mirrors transferred 34.11 MB in 16.7 ms. The
+worker used four host state synchronisations. Pipeline creation,
+warm-up and thermal holds are outside the advances. The sampled
+peak was 81 °C with at least 3,055 MiB free. The cap improves
+accuracy on these windows. It still leaves local differences above
+1 cm, and CUDA was faster in both.

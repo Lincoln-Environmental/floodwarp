@@ -1,0 +1,1772 @@
+{
+  "hardware": "GTX 1050, 4 GiB. Temperature and free memory sampled every second. Serial public calls.",
+  "min_sampled_free_mib": 1707,
+  "max_sampled_c": 84,
+  "gpu_execution": "2116ea7d6ba7bac6099318e8605e25e4fe29096a",
+  "floodwarp_base": "d5b14fb92b57b6448d6bc39b929a52e221bfed91 plus spatial_adjoint.py from this commit before the extra preflight check of the checkpoint stage arrays",
+  "model_optimizer_adjoint_sha256": "4d4a4ab74b9ffec71cca5d399d9476beb21bc653daeb0bf4ba2b6f517d4b4c5c",
+  "source": "30 s checkpoint from temporal_refinement_gtx1050.json, 2667 steps, 11.25 ms cap. Both fits use 44 ms of forcing, four steps after this checkpoint, DW_VK_SURFACE_TAPE_MIB=160. Same spatial design, 12 Model Optimizers updates. The second fit uses targets over eight equal intervals at unchanged forcing.",
+  "same_clock": {
+    "fixed_clock": true,
+    "construction_s": 1.4161912319832481,
+    "spinup": {
+      "restore_s": 1.1590274639893323,
+      "steps": 2667,
+      "time_s": 30.0
+    },
+    "worker": {
+      "device": "NVIDIA GeForce GTX 1050",
+      "allocated_bytes": 1148880208,
+      "setup_s": 4.043483328,
+      "pipeline_s": 3.671883304,
+      "proportional_dispersion": false,
+      "surface_controls": true,
+      "surface_replay_steps": 4096,
+      "surface_stage_controls": true,
+      "surface_initial_state": true,
+      "surface_implicit_gravity": false,
+      "surface_local_switching": false,
+      "surface_hydraulic_actions": true,
+      "surface_bed_control": true,
+      "surface_bed_gauges": true,
+      "surface_direction_ranges": true,
+      "surface_reverse_seeds": 4063,
+      "surface_tape_steps": 5,
+      "surface_retained_tape": true,
+      "surface_record_replay": true,
+      "surface_links": 0,
+      "surface_opening_actions": true,
+      "surface_pumps": 0,
+      "surface_pressure_actions": false,
+      "stage_boundary_momentum": "velocity_extrapolation",
+      "flux_scheme": "contact_hll",
+      "free_boundary_reconstruction": "one_sided"
+    },
+    "prepare_s": 4.11614060899592,
+    "checkpoint_budget": 2,
+    "observation_times": [
+      30.044
+    ],
+    "active_cells": 559985,
+    "control_nodes": 674,
+    "training": 4096,
+    "withheld": 1024,
+    "evaluations": [
+      {
+        "binding_s": 0.13533947701216675,
+        "forward_s": 0.14348492899443954,
+        "reverse_s": 0.5978600189846475,
+        "projection_s": 0.04086903401184827,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.006350663,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.013232917
+        },
+        "train_rms": [
+          2.4952267605594888e-08,
+          3.180149173893249e-06,
+          2.646649472250536e-06
+        ],
+        "withheld_rms": [
+          2.4996995493242684e-08,
+          3.222067113317505e-06,
+          2.6071236013376374e-06
+        ],
+        "log_parameter_rms": [
+          0.1018116370495328,
+          0.1763299800702039
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.118923444,
+          "balance_check_seconds": 0.002340494,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 4.307648682200238e-11,
+          "gauge_seconds": 0.008099275000859052,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.06383011900470592,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.1363827669993043,
+        "forward_s": 0.25648882598034106,
+        "reverse_s": 0.39543502099695615,
+        "projection_s": 0.023693597002420574,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.0067425110000000005,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.015456011
+        },
+        "train_rms": [
+          4.091824319618807e-08,
+          1.19058325661884e-05,
+          1.0788129595419588e-05
+        ],
+        "withheld_rms": [
+          3.804649170228237e-08,
+          1.1952599832961916e-05,
+          1.0961447366876192e-05
+        ],
+        "log_parameter_rms": [
+          0.3728032319296442,
+          0.11361813234666923
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.211520533,
+          "balance_check_seconds": 0.002699972,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.810077088215678e-11,
+          "gauge_seconds": 0.021108879998791963,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.09175895000225864,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.14388573600444943,
+        "forward_s": 0.22720357900834642,
+        "reverse_s": 0.40387955197365955,
+        "projection_s": 0.04232579900417477,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.006153565000000001,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.015316337000000001
+        },
+        "train_rms": [
+          2.162618096694744e-08,
+          1.6306152838971235e-06,
+          1.35724571800227e-06
+        ],
+        "withheld_rms": [
+          2.1536081192026658e-08,
+          1.6849313907341992e-06,
+          1.323568301096009e-06
+        ],
+        "log_parameter_rms": [
+          0.05103808685196514,
+          0.16404580644072647
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.183307636,
+          "balance_check_seconds": 0.003504336,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.6580847805869325e-11,
+          "gauge_seconds": 0.020663377013988793,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.07880516498698853,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.13542202598182485,
+        "forward_s": 0.23718049802118912,
+        "reverse_s": 0.4149348040227778,
+        "projection_s": 0.024816673976602033,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.007080066,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.018517330000000002
+        },
+        "train_rms": [
+          2.1012034393351815e-08,
+          9.547811239540231e-07,
+          7.03855200333063e-07
+        ],
+        "withheld_rms": [
+          2.1085075078179226e-08,
+          9.40756629946194e-07,
+          6.852317439107427e-07
+        ],
+        "log_parameter_rms": [
+          0.034481268090779144,
+          0.16435400856531984
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.183773161,
+          "balance_check_seconds": 0.003420848,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.6638967981208452e-11,
+          "gauge_seconds": 0.020592808024957776,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.09802247397601604,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.13877165099256672,
+        "forward_s": 0.2315457760123536,
+        "reverse_s": 0.4113761940097902,
+        "projection_s": 0.04633802399621345,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.007810168,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.018826789
+        },
+        "train_rms": [
+          2.0947954055622545e-08,
+          5.390499950776085e-07,
+          4.826555686516727e-07
+        ],
+        "withheld_rms": [
+          2.1005737081030165e-08,
+          6.181847223236351e-07,
+          4.974568134773349e-07
+        ],
+        "log_parameter_rms": [
+          0.029252512801679422,
+          0.16433970996346423
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.182352048,
+          "balance_check_seconds": 0.00286306,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.640632074639825e-11,
+          "gauge_seconds": 0.0200137110077776,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.07886837399564683,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.10668332601198927,
+        "forward_s": 0.1438889259879943,
+        "reverse_s": 0.4996305810054764,
+        "projection_s": 0.02513575801276602,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.00636493,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.006862883
+        },
+        "train_rms": [
+          2.0887902795918456e-08,
+          3.8603224303540937e-07,
+          3.4590546245925217e-07
+        ],
+        "withheld_rms": [
+          2.0900641403031592e-08,
+          4.697931676756904e-07,
+          3.69217943366756e-07
+        ],
+        "log_parameter_rms": [
+          0.025126894501577426,
+          0.1641786347181084
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.12241111,
+          "balance_check_seconds": 0.002815015,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.764460799691392e-11,
+          "gauge_seconds": 0.006390112015651539,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.07018487999448553,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.11614337799255736,
+        "forward_s": 0.15093151899054646,
+        "reverse_s": 0.4971834310272243,
+        "projection_s": 0.029102309985319152,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.008363806,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.011260638
+        },
+        "train_rms": [
+          2.0898126402894606e-08,
+          2.7601324857868854e-07,
+          2.60545997117287e-07
+        ],
+        "withheld_rms": [
+          2.0863045857815522e-08,
+          3.3407080549352e-07,
+          2.8914900009295455e-07
+        ],
+        "log_parameter_rms": [
+          0.02124208369101429,
+          0.16417672141436654
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.121917406,
+          "balance_check_seconds": 0.002511779,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.7723295053784227e-11,
+          "gauge_seconds": 0.014312696002889425,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.062318462994880974,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.1676839209976606,
+        "forward_s": 0.21498332498595119,
+        "reverse_s": 0.40259418298956007,
+        "projection_s": 0.06234319301438518,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.0067864810000000005,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.007078199
+        },
+        "train_rms": [
+          2.0862901233023573e-08,
+          2.249154334980962e-07,
+          2.1931843304425733e-07
+        ],
+        "withheld_rms": [
+          2.0835332449733256e-08,
+          2.8386380103516836e-07,
+          2.51342212904895e-07
+        ],
+        "log_parameter_rms": [
+          0.018729908510320418,
+          0.16412193495896976
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.185643662,
+          "balance_check_seconds": 0.002644213,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.7290946452419576e-11,
+          "gauge_seconds": 0.005588227009866387,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.09692192799411714,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.1303464410302695,
+        "forward_s": 0.21622193497023545,
+        "reverse_s": 0.3986798189871479,
+        "projection_s": 0.025177275005262345,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.006607834000000001,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.0073237070000000005
+        },
+        "train_rms": [
+          2.085215472274573e-08,
+          1.8593700099947297e-07,
+          1.781339073936897e-07
+        ],
+        "withheld_rms": [
+          2.0828704877511528e-08,
+          2.5164564084098584e-07,
+          2.0816776245580778e-07
+        ],
+        "log_parameter_rms": [
+          0.018338259021692876,
+          0.16407654278305436
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.186607928,
+          "balance_check_seconds": 0.002627411,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.6835144389659717e-11,
+          "gauge_seconds": 0.005949059996055439,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.09371200102032162,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.1432961180107668,
+        "forward_s": 0.24184981497819535,
+        "reverse_s": 0.399716792977415,
+        "projection_s": 0.04670274001546204,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.00686472,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.011676209
+        },
+        "train_rms": [
+          2.0824982778648844e-08,
+          1.603030914046952e-07,
+          1.564750750583845e-07
+        ],
+        "withheld_rms": [
+          2.0803022280453917e-08,
+          2.2418911688532034e-07,
+          1.871436725523224e-07
+        ],
+        "log_parameter_rms": [
+          0.017468762490661326,
+          0.16398984876673542
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.207208759,
+          "balance_check_seconds": 0.002588497,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.780797731498751e-11,
+          "gauge_seconds": 0.0122664530063048,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.10514073600643314,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.1567550920008216,
+        "forward_s": 0.24253501402563415,
+        "reverse_s": 0.43770901797688566,
+        "projection_s": 0.14856656402116641,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.016174514,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.019323628000000002
+        },
+        "train_rms": [
+          2.079653741803645e-08,
+          1.3657975602103184e-07,
+          1.36256187334264e-07
+        ],
+        "withheld_rms": [
+          2.0788701172051214e-08,
+          1.9747375824487999e-07,
+          1.6644604350140592e-07
+        ],
+        "log_parameter_rms": [
+          0.016269863294949637,
+          0.16382938464064836
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.183586807,
+          "balance_check_seconds": 0.002711389,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.6897760968248576e-11,
+          "gauge_seconds": 0.019956186995841563,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.10966686898609623,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.13175532998866402,
+        "forward_s": 0.23499677801737562,
+        "reverse_s": 0.3794203189900145,
+        "projection_s": 0.049236714985454455,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.011969227,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.007872
+        },
+        "train_rms": [
+          2.0736195893702954e-08,
+          1.0490979269729696e-07,
+          1.0403083280184375e-07
+        ],
+        "withheld_rms": [
+          2.0727717505281356e-08,
+          1.6288662854168701e-07,
+          1.2935492061250716e-07
+        ],
+        "log_parameter_rms": [
+          0.014263719458793154,
+          0.16341804014946915
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.198760284,
+          "balance_check_seconds": 0.002652682,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.765704249478972e-11,
+          "gauge_seconds": 0.006810052000219002,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.0966531719896011,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.1699897699872963,
+        "forward_s": 0.23382122899056412,
+        "reverse_s": 0.44871812299243174,
+        "projection_s": 0.026849453017348424,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.00725517,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.012197665
+        },
+        "train_rms": [
+          2.063850236917479e-08,
+          1.331691513268907e-07,
+          9.893026094995348e-08
+        ],
+        "withheld_rms": [
+          2.062034709838007e-08,
+          1.784189922063606e-07,
+          1.1855091982335783e-07
+        ],
+        "log_parameter_rms": [
+          0.012317166296845067,
+          0.16267070129926392
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.192032568,
+          "balance_check_seconds": 0.003160356,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.6448786777090163e-11,
+          "gauge_seconds": 0.009247222013073042,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.10657252400415018,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.14428827099618502,
+        "forward_s": 0.26143227401189506,
+        "reverse_s": 0.41852607199689373,
+        "projection_s": 0.05677914200350642,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.008411142,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.015242538000000002
+        },
+        "train_rms": [
+          2.0696941615403378e-08,
+          9.726284468084445e-08,
+          9.106787358883945e-08
+        ],
+        "withheld_rms": [
+          2.0683504375111005e-08,
+          1.5332823715176532e-07,
+          1.135836024039446e-07
+        ],
+        "log_parameter_rms": [
+          0.013348586240005143,
+          0.16311991026994335
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.219113926,
+          "balance_check_seconds": 0.002656605,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.7799622886727207e-11,
+          "gauge_seconds": 0.011666004022117704,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.10480397299397737,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.1341995330003556,
+        "forward_s": 0.24670084798708558,
+        "reverse_s": 0.41902947300695814,
+        "projection_s": 0.045257244986714795,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.007614953000000001,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.019005518000000002
+        },
+        "train_rms": [
+          2.065475106960996e-08,
+          8.403950331402225e-08,
+          8.047906765285899e-08
+        ],
+        "withheld_rms": [
+          2.0624243812018234e-08,
+          1.4135745018793523e-07,
+          9.93030963152871e-08
+        ],
+        "log_parameter_rms": [
+          0.012564463044300067,
+          0.16282743908024017
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.201633614,
+          "balance_check_seconds": 0.002837763,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.687322503940436e-11,
+          "gauge_seconds": 0.020722539979033172,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.0876809440087527,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      }
+    ],
+    "accepted_clock": [
+      [
+        30.0,
+        0.01125
+      ],
+      [
+        30.01125,
+        0.01125
+      ],
+      [
+        30.0225,
+        0.01125
+      ],
+      [
+        30.03375,
+        0.010249999999999204
+      ]
+    ],
+    "fit_s": 12.874308221973479,
+    "total_s": 722.2183811989962,
+    "history": [
+      {
+        "evaluation": 1,
+        "phi": 2814.830798937142,
+        "prior_phi": 0.0,
+        "gradient_inf": 325.0168958744648
+      },
+      {
+        "evaluation": 2,
+        "phi": 42319.87519886237,
+        "prior_phi": 6.140728171783514,
+        "gradient_inf": 1326.4569005531118
+      },
+      {
+        "evaluation": 3,
+        "phi": 745.1101287933395,
+        "prior_phi": 0.20254823252624035,
+        "gradient_inf": 189.36720039917066
+      },
+      {
+        "evaluation": 4,
+        "phi": 237.7596430957845,
+        "prior_phi": 0.22318007774913629,
+        "gradient_inf": 193.6730639459357
+      },
+      {
+        "evaluation": 5,
+        "phi": 92.9649415053781,
+        "prior_phi": 0.2220638089586453,
+        "gradient_inf": 40.375151278605045
+      },
+      {
+        "evaluation": 6,
+        "phi": 51.167548201905724,
+        "prior_phi": 0.2338039827246609,
+        "gradient_inf": 27.369079675171033
+      },
+      {
+        "evaluation": 7,
+        "phi": 30.75943607827469,
+        "prior_phi": 0.24200087567013853,
+        "gradient_inf": 54.46087523488649
+      },
+      {
+        "evaluation": 8,
+        "phi": 23.300274927126864,
+        "prior_phi": 0.24750681770124924,
+        "gradient_inf": 58.58852451216082
+      },
+      {
+        "evaluation": 9,
+        "phi": 17.987255166919365,
+        "prior_phi": 0.24599807475990654,
+        "gradient_inf": 14.524974911931732
+      },
+      {
+        "evaluation": 10,
+        "phi": 15.327153520890882,
+        "prior_phi": 0.24527259688941333,
+        "gradient_inf": 7.067265441416293
+      },
+      {
+        "evaluation": 11,
+        "phi": 13.184102432704698,
+        "prior_phi": 0.24628994918469072,
+        "gradient_inf": 11.742116877310776
+      },
+      {
+        "evaluation": 12,
+        "phi": 10.621331176069091,
+        "prior_phi": 0.2490569660123898,
+        "gradient_inf": 11.06412454307646
+      },
+      {
+        "evaluation": 13,
+        "phi": 11.487805014178788,
+        "prior_phi": 0.25546078437536274,
+        "gradient_inf": 32.25161798369393
+      },
+      {
+        "evaluation": 14,
+        "phi": 9.927025914436733,
+        "prior_phi": 0.25140595598295723,
+        "gradient_inf": 11.502747413985942
+      },
+      {
+        "evaluation": 15,
+        "phi": 9.20803616723704,
+        "prior_phi": 0.2536151781216347,
+        "gradient_inf": 2.699390255491175
+      }
+    ],
+    "iterations": 12,
+    "message": "STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT",
+    "converged": false,
+    "warmup_wait_s": 6.00510314697749,
+    "fit_wait_s": 696.20434255703,
+    "returned_solution": {
+      "binding_s": 0.1341995330003556,
+      "forward_s": 0.24670084798708558,
+      "reverse_s": 0.41902947300695814,
+      "projection_s": 0.045257244986714795,
+      "transfers": {
+        "bulk_upload_bytes": 30539992,
+        "bulk_upload_seconds": 0.007614953000000001,
+        "bulk_download_bytes": 15270432,
+        "bulk_download_seconds": 0.019005518000000002
+      },
+      "train_rms": [
+        2.065475106960996e-08,
+        8.403950331402225e-08,
+        8.047906765285899e-08
+      ],
+      "withheld_rms": [
+        2.0624243812018234e-08,
+        1.4135745018793523e-07,
+        9.93030963152871e-08
+      ],
+      "log_parameter_rms": [
+        0.012564463044300067,
+        0.16282743908024017
+      ],
+      "diagnostics": {
+        "steps": 4,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 0.201633614,
+        "balance_check_seconds": 0.002837763,
+        "host_state_syncs": 1,
+        "replay_steps": 0,
+        "gauge_bytes": 122880,
+        "maximum_balance_error_m3": 1.687322503940436e-11,
+        "gauge_seconds": 0.020722539979033172,
+        "checkpoints": 1,
+        "schedule_bytes": 64,
+        "control_seconds": 0.0876809440087527,
+        "reverse_replay_steps": 0,
+        "tape_steps": 5,
+        "reverse_intervals": 1,
+        "allocated_bytes": 1982214288
+      }
+    },
+    "estimate_rms": [
+      0.09586171591245458,
+      0.01475203711147541
+    ],
+    "wall_through_close_s": 722.7375116879994,
+    "mean_s": {
+      "binding_s": 0.13939618913379187,
+      "forward_s": 0.21888435139747647,
+      "reverse_s": 0.43497956012918926,
+      "projection_s": 0.04621290153590962
+    }
+  },
+  "refined_targets": {
+    "fixed_clock": true,
+    "construction_s": 0.6254713659873232,
+    "spinup": {
+      "restore_s": 0.8987660660059191,
+      "steps": 2667,
+      "time_s": 30.0
+    },
+    "worker": {
+      "device": "NVIDIA GeForce GTX 1050",
+      "allocated_bytes": 1148880208,
+      "setup_s": 0.617396566,
+      "pipeline_s": 0.103941876,
+      "proportional_dispersion": false,
+      "surface_controls": true,
+      "surface_replay_steps": 4096,
+      "surface_stage_controls": true,
+      "surface_initial_state": true,
+      "surface_implicit_gravity": false,
+      "surface_local_switching": false,
+      "surface_hydraulic_actions": true,
+      "surface_bed_control": true,
+      "surface_bed_gauges": true,
+      "surface_direction_ranges": true,
+      "surface_reverse_seeds": 4063,
+      "surface_tape_steps": 5,
+      "surface_retained_tape": true,
+      "surface_record_replay": true,
+      "surface_links": 0,
+      "surface_opening_actions": true,
+      "surface_pumps": 0,
+      "surface_pressure_actions": false,
+      "stage_boundary_momentum": "velocity_extrapolation",
+      "flux_scheme": "contact_hll",
+      "free_boundary_reconstruction": "one_sided"
+    },
+    "prepare_s": 0.6768130339914933,
+    "checkpoint_budget": 2,
+    "observation_times": [
+      30.044
+    ],
+    "active_cells": 559985,
+    "control_nodes": 674,
+    "training": 4096,
+    "withheld": 1024,
+    "evaluations": [
+      {
+        "binding_s": 0.15385043696733192,
+        "forward_s": 0.28452933303196914,
+        "reverse_s": 0.48290765201090835,
+        "projection_s": 0.031141376006416976,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.007781585000000001,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.018921016000000002
+        },
+        "train_rms": [
+          2.7680232008009396e-08,
+          3.241453110979942e-06,
+          2.7004935121951475e-06
+        ],
+        "withheld_rms": [
+          2.738717430465366e-08,
+          3.311299018652736e-06,
+          2.636420416823962e-06
+        ],
+        "log_parameter_rms": [
+          0.1018116370495328,
+          0.1763299800702039
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.236565195,
+          "balance_check_seconds": 0.00285543,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 4.307648682200238e-11,
+          "gauge_seconds": 0.022205226006917655,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.0821546159859281,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.13292316099978052,
+        "forward_s": 0.20451183000113815,
+        "reverse_s": 0.43539057599264197,
+        "projection_s": 0.08147494401782751,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.007381315,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.0108745
+        },
+        "train_rms": [
+          4.4597253436646434e-08,
+          1.306659497017241e-05,
+          1.1408538784220143e-05
+        ],
+        "withheld_rms": [
+          4.410918623478513e-08,
+          1.3052157391550886e-05,
+          1.1806033844300521e-05
+        ],
+        "log_parameter_rms": [
+          0.38014906787454844,
+          0.11350896243311692
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.175449004,
+          "balance_check_seconds": 0.002818352,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.5972112521467352e-11,
+          "gauge_seconds": 0.00517068401677534,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.09870011499151587,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.09884425095515326,
+        "forward_s": 0.16220897802850232,
+        "reverse_s": 0.40698468999471515,
+        "projection_s": 0.2953607719973661,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.006270968,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.01604652
+        },
+        "train_rms": [
+          2.539013486897069e-08,
+          1.7512468137661266e-06,
+          1.4526868652826117e-06
+        ],
+        "withheld_rms": [
+          2.533121526748581e-08,
+          1.8142756827003404e-06,
+          1.3688940917750212e-06
+        ],
+        "log_parameter_rms": [
+          0.05922452671072369,
+          0.1647593093872735
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.120293024,
+          "balance_check_seconds": 0.002486862,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.6959489368417735e-11,
+          "gauge_seconds": 0.021213104017078876,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.06638639897573739,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.1408014870248735,
+        "forward_s": 0.26620885796728544,
+        "reverse_s": 0.3938798999879509,
+        "projection_s": 0.03818325302563608,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.006960971000000001,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.007331103
+        },
+        "train_rms": [
+          2.4746022643470812e-08,
+          1.1223997748187108e-06,
+          8.281307558574821e-07
+        ],
+        "withheld_rms": [
+          2.4699485742625295e-08,
+          1.1026561158319212e-06,
+          8.0868132338672e-07
+        ],
+        "log_parameter_rms": [
+          0.04437193760024491,
+          0.1640458019014323
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.228024939,
+          "balance_check_seconds": 0.002668935,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.608604915936951e-11,
+          "gauge_seconds": 0.006661330000497401,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.10658685001544654,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.10442234601941891,
+        "forward_s": 0.15217005999875255,
+        "reverse_s": 0.4477914000162855,
+        "projection_s": 0.04497527200146578,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.006414655,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.016227726
+        },
+        "train_rms": [
+          2.4794766973076068e-08,
+          6.952381031527062e-07,
+          6.351011188179681e-07
+        ],
+        "withheld_rms": [
+          2.4783862103071907e-08,
+          8.01131485565487e-07,
+          6.36429654405357e-07
+        ],
+        "log_parameter_rms": [
+          0.04121208991844651,
+          0.16420301559078251
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.120146142,
+          "balance_check_seconds": 0.00243698,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.6920298495648467e-11,
+          "gauge_seconds": 0.018318336980883032,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.06731603099615313,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.1303854329744354,
+        "forward_s": 0.1790530810249038,
+        "reverse_s": 0.4109485869994387,
+        "projection_s": 0.03743164398474619,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.005783081000000001,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.0063863850000000005
+        },
+        "train_rms": [
+          2.4844864519010344e-08,
+          5.676828818593393e-07,
+          5.174828055141064e-07
+        ],
+        "withheld_rms": [
+          2.479341785090041e-08,
+          6.613844854925208e-07,
+          5.397325920773953e-07
+        ],
+        "log_parameter_rms": [
+          0.039223952014279015,
+          0.16411204928922923
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.157356011,
+          "balance_check_seconds": 0.003274204,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.5295653632563244e-11,
+          "gauge_seconds": 0.005506420013261959,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.06960562599124387,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.11914775898912922,
+        "forward_s": 0.16587293401244096,
+        "reverse_s": 0.509166998002911,
+        "projection_s": 0.11131678498350084,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.008989563,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.016184443
+        },
+        "train_rms": [
+          2.484265667163092e-08,
+          4.693131702558555e-07,
+          4.324062704422268e-07
+        ],
+        "withheld_rms": [
+          2.4827772075323936e-08,
+          5.407308444655891e-07,
+          4.722574059869756e-07
+        ],
+        "log_parameter_rms": [
+          0.03772312530411989,
+          0.16405250586540443
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.137098903,
+          "balance_check_seconds": 0.00238032,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.7215395775593834e-11,
+          "gauge_seconds": 0.015093016001628712,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.06160608498612419,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.10539565299404785,
+        "forward_s": 0.15668621999793686,
+        "reverse_s": 0.5429763740103226,
+        "projection_s": 0.049097979004727677,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.006291465,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.015239148000000001
+        },
+        "train_rms": [
+          2.4872531861746148e-08,
+          4.428652583820418e-07,
+          4.399530775811083e-07
+        ],
+        "withheld_rms": [
+          2.4884412459350013e-08,
+          5.305432271235063e-07,
+          5.033305751962018e-07
+        ],
+        "log_parameter_rms": [
+          0.03765024759482754,
+          0.1638358693127072
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.121904585,
+          "balance_check_seconds": 0.002652254,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.505051638872601e-11,
+          "gauge_seconds": 0.020359775982797146,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.06836763900355436,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.12454850401263684,
+        "forward_s": 0.16180814898689277,
+        "reverse_s": 0.6588637400127482,
+        "projection_s": 0.03929851300199516,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.006749886,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.016808439
+        },
+        "train_rms": [
+          2.4848500631569933e-08,
+          3.95393988746241e-07,
+          3.7808840809508317e-07
+        ],
+        "withheld_rms": [
+          2.4889986249598317e-08,
+          4.915366600338788e-07,
+          4.3319459831717194e-07
+        ],
+        "log_parameter_rms": [
+          0.037340849935424886,
+          0.16383813088558882
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.122983863,
+          "balance_check_seconds": 0.002494219,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.8501172815987843e-11,
+          "gauge_seconds": 0.02358841901877895,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.06783868200727738,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.15197653899667785,
+        "forward_s": 0.14556903397897258,
+        "reverse_s": 0.4422164889983833,
+        "projection_s": 0.040788954007439315,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.007227906,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.010074317000000001
+        },
+        "train_rms": [
+          2.4842185135876222e-08,
+          3.840943392342921e-07,
+          3.6882155785185714e-07
+        ],
+        "withheld_rms": [
+          2.4878449652579647e-08,
+          4.8417915212956e-07,
+          4.2602666955938416e-07
+        ],
+        "log_parameter_rms": [
+          0.03718395921554612,
+          0.1637765626276492
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.119509013,
+          "balance_check_seconds": 0.002879229,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.568339902391358e-11,
+          "gauge_seconds": 0.00833204499213025,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.09485526199568994,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.13531563899596222,
+        "forward_s": 0.2196030009945389,
+        "reverse_s": 0.46920552299707197,
+        "projection_s": 0.03263149701524526,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.006967465000000001,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.011897202
+        },
+        "train_rms": [
+          2.48242892784569e-08,
+          3.6950745462503187e-07,
+          3.557356462705956e-07
+        ],
+        "withheld_rms": [
+          2.4862740486516087e-08,
+          4.82138080811877e-07,
+          4.183897104120211e-07
+        ],
+        "log_parameter_rms": [
+          0.03716089518601346,
+          0.16357687719838035
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.190363448,
+          "balance_check_seconds": 0.003330921,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.70753966521886e-11,
+          "gauge_seconds": 0.0060735550068784505,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.08948940801201388,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.12552903601317666,
+        "forward_s": 0.15972518399939872,
+        "reverse_s": 0.4101571280043572,
+        "projection_s": 0.03319512098096311,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.006103186,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.017077369000000002
+        },
+        "train_rms": [
+          2.479808663066888e-08,
+          3.57706597517319e-07,
+          3.4187657273052695e-07
+        ],
+        "withheld_rms": [
+          2.4832090480080592e-08,
+          4.81538769390087e-07,
+          4.114455254505753e-07
+        ],
+        "log_parameter_rms": [
+          0.037372236927069015,
+          0.16321521689304044
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.125673383,
+          "balance_check_seconds": 0.002490475,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.902891733074341e-11,
+          "gauge_seconds": 0.020357906993012875,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.061722121987259015,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.14257070899475366,
+        "forward_s": 0.23847681801998988,
+        "reverse_s": 0.40973162700538523,
+        "projection_s": 0.034577720012748614,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.008160933,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.014516351
+        },
+        "train_rms": [
+          2.4752448953656524e-08,
+          3.539693291280941e-07,
+          3.3514746733397514e-07
+        ],
+        "withheld_rms": [
+          2.4770139828884926e-08,
+          4.897996527482821e-07,
+          4.1801144827431287e-07
+        ],
+        "log_parameter_rms": [
+          0.03790110458936272,
+          0.16252954461099045
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.188410511,
+          "balance_check_seconds": 0.002857313,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.7473772428999723e-11,
+          "gauge_seconds": 0.020817577984416857,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.08031581598334014,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      },
+      {
+        "binding_s": 0.1017994669964537,
+        "forward_s": 0.1590540180040989,
+        "reverse_s": 0.3983075820142403,
+        "projection_s": 0.028491806995589286,
+        "transfers": {
+          "bulk_upload_bytes": 30539992,
+          "bulk_upload_seconds": 0.006981192000000001,
+          "bulk_download_bytes": 15270432,
+          "bulk_download_seconds": 0.016301912
+        },
+        "train_rms": [
+          2.471431464411488e-08,
+          3.483012846841379e-07,
+          3.3100535644651955e-07
+        ],
+        "withheld_rms": [
+          2.474388398592054e-08,
+          4.978401280652499e-07,
+          4.170158068365147e-07
+        ],
+        "log_parameter_rms": [
+          0.037974733883169784,
+          0.16228169083319055
+        ],
+        "diagnostics": {
+          "steps": 4,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.125064291,
+          "balance_check_seconds": 0.002582925,
+          "host_state_syncs": 1,
+          "replay_steps": 0,
+          "gauge_bytes": 122880,
+          "maximum_balance_error_m3": 1.6006806990986888e-11,
+          "gauge_seconds": 0.019993149006040767,
+          "checkpoints": 1,
+          "schedule_bytes": 64,
+          "control_seconds": 0.0655345979903359,
+          "reverse_replay_steps": 0,
+          "tape_steps": 5,
+          "reverse_intervals": 1,
+          "allocated_bytes": 1982214288
+        }
+      }
+    ],
+    "target_clock": [
+      [
+        30.0,
+        0.005500000000001393
+      ],
+      [
+        30.0055,
+        0.00549999999999784
+      ],
+      [
+        30.011,
+        0.005500000000001393
+      ],
+      [
+        30.0165,
+        0.00549999999999784
+      ],
+      [
+        30.022,
+        0.005500000000001393
+      ],
+      [
+        30.0275,
+        0.005500000000001393
+      ],
+      [
+        30.033,
+        0.00549999999999784
+      ],
+      [
+        30.0385,
+        0.005500000000001393
+      ]
+    ],
+    "target_record": {
+      "steps": 8,
+      "rejected_cfl_trials": 0,
+      "loop_seconds": 0.26695750799999995,
+      "balance_check_seconds": 0.018362655999999998,
+      "host_state_syncs": 8,
+      "replay_steps": 0,
+      "gauge_bytes": 122936,
+      "maximum_balance_error_m3": 2.194044945724727e-11,
+      "gauge_seconds": 0.010474901995621622,
+      "checkpoints": 1,
+      "schedule_bytes": 128
+    },
+    "time_error_rms": [
+      1.1301260084650264e-08,
+      9.771803078139012e-07,
+      9.49170598340214e-07
+    ],
+    "target_slices": 8,
+    "accepted_clock": [
+      [
+        30.0,
+        0.01125
+      ],
+      [
+        30.01125,
+        0.01125
+      ],
+      [
+        30.0225,
+        0.01125
+      ],
+      [
+        30.03375,
+        0.010249999999999204
+      ]
+    ],
+    "fit_s": 11.993681922001997,
+    "total_s": 476.2385329079989,
+    "history": [
+      {
+        "evaluation": 1,
+        "phi": 2928.853484255863,
+        "prior_phi": 0.0,
+        "gradient_inf": 353.19340750110723
+      },
+      {
+        "evaluation": 2,
+        "phi": 49330.5123318988,
+        "prior_phi": 6.079621401498254,
+        "gradient_inf": 1573.277951138504
+      },
+      {
+        "evaluation": 3,
+        "phi": 858.7887290215765,
+        "prior_phi": 0.17776956434376356,
+        "gradient_inf": 229.49123894912168
+      },
+      {
+        "evaluation": 4,
+        "phi": 328.7971212455598,
+        "prior_phi": 0.23385944264690764,
+        "gradient_inf": 232.1002477578043
+      },
+      {
+        "evaluation": 5,
+        "phi": 155.35103969265612,
+        "prior_phi": 0.22270748071687876,
+        "gradient_inf": 27.18102442809555
+      },
+      {
+        "evaluation": 6,
+        "phi": 106.78747752950545,
+        "prior_phi": 0.23272890008466518,
+        "gradient_inf": 26.16560196048347
+      },
+      {
+        "evaluation": 7,
+        "phi": 76.83207881421794,
+        "prior_phi": 0.24435171601565736,
+        "gradient_inf": 29.692953882546867
+      },
+      {
+        "evaluation": 8,
+        "phi": 73.982383173835,
+        "prior_phi": 0.25893424930890563,
+        "gradient_inf": 123.83275240322732
+      },
+      {
+        "evaluation": 9,
+        "phi": 59.15149091409917,
+        "prior_phi": 0.2566153526070209,
+        "gradient_inf": 14.444764353698215
+      },
+      {
+        "evaluation": 10,
+        "phi": 56.56923655382847,
+        "prior_phi": 0.25590756192600206,
+        "gradient_inf": 6.330226205190031
+      },
+      {
+        "evaluation": 11,
+        "phi": 53.20018212766996,
+        "prior_phi": 0.25803230203218697,
+        "gradient_inf": 12.147731547672501
+      },
+      {
+        "evaluation": 12,
+        "phi": 50.188797697000126,
+        "prior_phi": 0.26237421889296286,
+        "gradient_inf": 11.179621864303947
+      },
+      {
+        "evaluation": 13,
+        "phi": 48.96956149663468,
+        "prior_phi": 0.2700284671674684,
+        "gradient_inf": 10.97494328619837
+      },
+      {
+        "evaluation": 14,
+        "phi": 47.83440949112659,
+        "prior_phi": 0.27081101890354187,
+        "gradient_inf": 7.534172457144705
+      }
+    ],
+    "iterations": 12,
+    "message": "STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT",
+    "converged": false,
+    "warmup_wait_s": 30.012525728001492,
+    "fit_wait_s": 431.1556168179959,
+    "returned_solution": {
+      "binding_s": 0.1017994669964537,
+      "forward_s": 0.1590540180040989,
+      "reverse_s": 0.3983075820142403,
+      "projection_s": 0.028491806995589286,
+      "transfers": {
+        "bulk_upload_bytes": 30539992,
+        "bulk_upload_seconds": 0.006981192000000001,
+        "bulk_download_bytes": 15270432,
+        "bulk_download_seconds": 0.016301912
+      },
+      "train_rms": [
+        2.471431464411488e-08,
+        3.483012846841379e-07,
+        3.3100535644651955e-07
+      ],
+      "withheld_rms": [
+        2.474388398592054e-08,
+        4.978401280652499e-07,
+        4.170158068365147e-07
+      ],
+      "log_parameter_rms": [
+        0.037974733883169784,
+        0.16228169083319055
+      ],
+      "diagnostics": {
+        "steps": 4,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 0.125064291,
+        "balance_check_seconds": 0.002582925,
+        "host_state_syncs": 1,
+        "replay_steps": 0,
+        "gauge_bytes": 122880,
+        "maximum_balance_error_m3": 1.6006806990986888e-11,
+        "gauge_seconds": 0.019993149006040767,
+        "checkpoints": 1,
+        "schedule_bytes": 64,
+        "control_seconds": 0.0655345979903359,
+        "reverse_replay_steps": 0,
+        "tape_steps": 5,
+        "reverse_intervals": 1,
+        "allocated_bytes": 1982214288
+      }
+    },
+    "estimate_rms": [
+      0.09904189840461723,
+      0.01534996609786293
+    ],
+    "wall_through_close_s": 476.3072074900265,
+    "mean_s": {
+      "binding_s": 0.12625074435241654,
+      "forward_s": 0.1896769641462015,
+      "reverse_s": 0.4584663047176686,
+      "projection_s": 0.06414040264540485
+    }
+  }
+}

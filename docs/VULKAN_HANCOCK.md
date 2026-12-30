@@ -319,6 +319,16 @@ Widening the corridor did not correct the error. Retain explicit
 subcycling as a candidate on the rise and compare at a common cap
 before inferring that local pressure is necessary.
 
+Use `maximum_substep` with a subcycle mask to test the fast region
+independently of the outer clock. The [two driver interfaces](six_week_flood.md)
+retain both the fast limit and the forcing clock on restart. On the
+refined 1 m channel at about 0.6 m depth the 25 ms cap took ten
+substeps and zero pressure solves, while 140 ms took two substeps
+and one solve. Both completed 250 ms in one outer step. This is an
+expected change of method at the gravity threshold. The installed
+tests compare the conservative fields to Warp and close the face
+volume ledger at each cell.
+
 ### How far beyond the compressed hour?
 
 Two existing four-thread server runs use the same 304,552 leaves with
@@ -361,6 +371,20 @@ adaptive retry. No finite-difference substitution is used in calibration.
 | [Orton Bradley](../examples/orton_bradley/spatial_gtx1050.json), 1,348 controls | 4,109 → 31.93 | 0.370 → 0.041 µm | 153 / 608 ms median |
 | [Refined explicit](../benchmarks/leaf_river_fit_gtx1050.json), 51 controls | 10,932 → 0.0549 | 0.221 → 0.000093 mm | 79.7 / 206.6 ms mean |
 | [Refined projected](../benchmarks/leaf_pressure_fit_gtx1050.json), 51 controls | 2,426 → 0.0160 | 0.138 → 0.000085 mm | 53.8 / 148.6 ms mean |
+
+The [44 ms Orton experiment](../examples/orton_bradley/README.md#temporal-resolution-in-a-short-spatial-fit)
+reuses a common wet checkpoint. The two momentum components contributed
+2,804.63 of 2,814.83 to the initial weighted loss at matching clocks.
+The Manning log-field RMS fell by 88% and the infiltration log-field RMS
+by just 8%. The 15 evaluations each transferred 30.54 MB to the device
+and returned 15.27 MB. Bulk transfers averaged 21 ms combined compared
+with 435 ms for the reverse. Those transfer times are already included
+in the measured evaluation. Device allocation reported by the worker
+reached 1.98 GB. Generating the observations on eight steps while
+leaving the four-step estimator untouched increased the final Manning
+log-error from 0.0126 to 0.0380. Held weighted error rose from 2.96 to
+19.78. Clock sensitivity is a calibration issue even when depth RMS
+appears insensitive.
 
 The river fits use Model Optimizers, 512 training and 256 withheld sites
 on 304,552 leaves. Each ran 12 accepted updates in 14 evaluations.
@@ -441,6 +465,8 @@ and signed volumes in addition to the accepted clock.
 | 32-step river calibration | 2896caacce6bbeb31536a7b3ec283ff9b39ed6dc | 11e473294e9dc17ad7e2749b071401afc507ecee |
 | Aligned versus split faces | c8a78e1d6d14885237f9710eff603473443707ed | dc96d4726d370ea1fdc295089caed7c07e766880 |
 | Device observation table | bd51d8e38a51b1222f0b5dbc5928f8f39329cc52 | 2b4e1862a6b0ae2dbdc8168d7291a2847615051d |
+| Fast channel limit, both projection regimes | 596ff8347aea9a748c07d67466c1cc7340fa3e9f | d4b2517cbc68064b7c64b126d205420618839501 |
+| River window and continuous restart controls | 9d575035d2cbd01d0917a07a4e2d1a6d73a54b3f | d4b2517cbc68064b7c64b126d205420618839501 |
 | 64-step river inversion | 75d773ecfa37eb738c731e676440c78bba27f7d9 | 2116ea7d6ba7bac6099318e8605e25e4fe29096a |
 | Shared hydraulic and derivative update | bd51d8e38a51b1222f0b5dbc5928f8f39329cc52 | 2116ea7d6ba7bac6099318e8605e25e4fe29096a |
 

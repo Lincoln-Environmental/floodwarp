@@ -507,3 +507,82 @@ The tested FloodWarp solver was 95af12045858c98f45525754cdbcc81b24cc0773.
 The before and after GPU Execution revisions were
 63e7d4f93ddf0888f43705f5288b700d089eee01 and
 819bbfa33d5e5537e5303a25f76626d760d376bd. Recovery used the latter.
+
+### Temporal resolution in a short spatial fit
+
+The [GTX 1050 clock study](clock_fit_gtx1050.json) starts from the
+[11.25 ms storm checkpoint](temporal_refinement_gtx1050.json) at
+30 s. To regenerate it on a cooled device use the full 5 m case and
+the 10 s output boundaries. Keep the restored state fixed for every
+evaluation. The initial storm and the observation window are separate.
+
+```python
+from pathlib import Path
+from floodwarp.model import advance
+from examples.orton_bradley.run_model import build_model
+from examples.orton_bradley.spatial_adjoint import recover
+
+directory = Path("orton_bradley_v0.1.0")
+checkpoint = Path("storm30.npz")
+model = build_model(directory=directory, method="hancock", device="vulkan:0",
+                    maximum_dt=.01125, rainfall_start_s=86250., timestep_predictor="legacy")
+with model.solver as solver:
+    for end in (10., 20., 30.):
+        advance(model=model, end_time=end)
+    assert solver.steps == 2667
+    solver.save_checkpoint(path=checkpoint)
+
+fit = recover(directory, iterations=12, fixed_clock=True, checkpoint_budget=2,
+              maximum_dt=.01125, timestep_predictor="legacy", spinup=30.,
+              spinup_checkpoint=checkpoint, interval=.044, target_slices=1)
+```
+
+The original laptop run used shorter cooling intervals between calls
+during spinup. The saved storm has 2,667 steps. The fit used
+`DW_VK_SURFACE_TAPE_MIB=160`. For a clock sensitivity check use
+`target_slices=8` to generate observations on eight 5.5 ms intervals.
+The estimator retains four steps of 11.25, 11.25, 11.25 and 10.25 ms.
+This varies the synthetic observations alone. Neither clock differentiates
+the timestep selection. A rejected estimation clock ends the trial.
+
+With matched clocks the weighted data sum of squares fell from 2,814.83
+to 9.21. The withheld RMS errors for the two momentum components fell
+from 3.22e-6 and 2.61e-6 to 1.41e-7 and 9.93e-8 m²/s. Depth RMS moved
+from 2.50e-8 to 2.06e-8 m. Manning log-error fell from 0.102 to 0.0126
+while the infiltration log-error only fell from 0.176 to 0.163. A
+44 ms window provides little evidence for infiltration recovery.
+The optimizer hit the update limit. The final gradient infinity norm
+was 2.70. Maximum absolute water imbalance was 4.31e-11 m³.
+
+Mean binding, forward, reverse and gradient projection times across
+15 calls were 139, 219, 435 and 46 ms. The 12.87 s active fit excludes
+696.20 s of cooling in the optimizer. Wall time from model construction
+through worker shutdown was 722.74 s including waits and checkpoint
+loading. This excludes generation of the common storm state.
+
+The eight-step targets changed the result even though the estimator
+still used the identical four steps with zero CFL retries. At the true
+parameters the timestep change alone produced RMS momentum differences
+of 9.77e-7 and 9.49e-7 m²/s. These exceed the final fit errors. The
+coarser estimator can therefore compensate for a timing discrepancy
+by moving the parameters away from the generating field.
+
+| After 12 updates | Matched targets | Eight-step targets |
+|---|---:|---:|
+| Weighted training sum of squares | 9.21 | 47.83 |
+| Withheld weighted sum using training scales | 2.96 | 19.78 |
+| Withheld depth RMS, m | 2.06e-8 | 2.47e-8 |
+| Withheld x / y momentum RMS, m²/s | 1.41e-7 / 9.93e-8 | 4.98e-7 / 4.17e-7 |
+| Manning log multiplier RMS error | 0.0126 | 0.0380 |
+| Excess infiltration log multiplier RMS error | 0.1628 | 0.1623 |
+| Mean forward / reverse, ms | 219 / 435 | 190 / 458 |
+| Evaluations | 15 | 14 |
+| Active fit / wall through close, s | 12.87 / 722.74 | 11.99 / 476.31 |
+
+For the withheld score, sum the squared component RMS values scaled
+by 2e6, 2e5 and 2e5 respectively and multiply by 1,024. Their weights
+in the inversion remain zero. Both fits reached the iteration limit.
+These costs include different thermal holds. Across both runs the
+sampled peak GPU temperature was 84 °C and minimum free memory was
+1,707 MiB. Refine the hydraulic clock against the observations of
+interest before interpreting roughness recovery.
