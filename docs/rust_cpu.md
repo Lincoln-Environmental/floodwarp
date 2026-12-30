@@ -141,6 +141,17 @@ used 168 MB in addition to the model. The two projections of Manning and
 inlet sensitivities agreed to 4.45e-16. This checks the derivative on a
 short baseflow window. It does not measure inundation extent sensitivity.
 
+The [packed CPU comparison](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/packed-actions.json)
+on Xeon 6975P-C reduced recording from 166 to 27 ms in the worker,
+tangent time from 604 to 143 ms and reverse from 790 to 429 ms.
+The same input checksum, output times and gauge count appear in the
+[GTX 1050 release study](../benchmarks/leaf_adjoint_gtx1050.json).
+The retained Vulkan run took 69 ms for its forward loop and 128 and
+265 ms for the two public actions. These are different hosts and
+storage policies. The seeded prediction differed by less than 2e-14
+and the directional projection by less than 3e-15. Compare worker
+allocations only where the totals include the same arrays.
+
 Fields include q by component, depth, hu, hv, bed, stage, rain,
 infiltration, boundary_inflow, boundary_outflow and signed volume.
 The four cumulative cell ledgers and the volume since recording began
@@ -292,6 +303,18 @@ Manning and infiltration. The last time and 24 sites are held out. On a
 Xeon 8573C the 23 evaluations averaged 4.39 ms forward and 53.20 ms
 reverse. The fit took 1.39 s with four threads. It stopped at the limit of
 20 iterations. Held depth RMS fell from 2.09 to 0.23 micrometres.
+
+For a [fixed-clock comparison](../benchmarks/rust_pressure_fixed.json),
+add `--fixed-clock`. Three updates used five evaluations with four
+threads on EPYC 9V74. The resulting parameters matched adaptive recording
+exactly and differed by at most 6.91e-12 from the corresponding
+[GTX 1050 run](../benchmarks/pressure_fixed_gtx1050.json). Held depth
+RMS reached 1.372 micrometres. Median forward and reverse times were
+4.43 and 40.03 ms for Rust versus 26.03 and 22.39 ms for Vulkan.
+One CPU root required 78 replay steps per evaluation. Vulkan retained
+its tape. Compare the physical parameters because the SciPy driver
+reports half the penalised sum of squares. GPU fit totals include
+cooling waits and use a different driver.
 
 A subsequent [source transpose comparison](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/inner.json)
 reduced reverse time from 20.79 to 15.55 s at eight slots on a Xeon
@@ -553,6 +576,22 @@ inflow rises. It includes the original 12-hour rise, six hours at
 Rainfall uses the unmodified 15-minute record. The time offset selects
 forcing only. Earlier storms and 431 hours of spin-up are absent from
 this independent event window.
+
+The [48-hour event](../benchmarks/rust_major_event.json) completed in
+5,038.83 s on four Xeon 6975P-C threads. Hydraulic execution took
+5,023.38 s, of which recession accounted for 3,166.93 s. There were
+88,405 outer steps, 222,662 local substeps, 200,352 pressure solves and
+1,453,424 pressure iterations. Pressure preparation took 552.20 s and
+solution 952.10 s. All pressure residual ratios were below one. Over
+12 million m³ of rainfall and 11.0 million m³ of river input the largest
+absolute ledger error was 4.63e-5 m³. The independent restart reproduced
+the final 900 s exactly, including all signed interval volumes.
+
+At 15-minute samples, maximum floodplain depth reached 0.7633 m and
+55.8111 km² exceeded 5 cm at peak extent. The largest hourly sample of
+the preceding 15-minute mean outlet flow was 217.96 m³/s at forcing
+hour 457. At hour 479 the inlet was back at 7.317 m³/s, the outlet
+was still at 9.178 m³/s and no floodplain cells exceeded 5 cm.
 
 ### Separating backend error from integration error
 
