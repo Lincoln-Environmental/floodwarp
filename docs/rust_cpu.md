@@ -111,6 +111,39 @@ and their time-averaged fluxes. On a local quadtree, derivatives require
 a fixed single-rate method. A fixed-clock derivative does not account for
 changes in step length, active branches or threshold crossings.
 
+### Memory for long structured clocks
+
+On a dense explicit trajectory without structures, a CPU worker can
+retain accepted inputs across multiple saved observation times.
+Set `SURFACE_CPU_TAPE_MIB` to reserve an optional budget, with
+`SURFACE_CPU_TAPE_STRIDE` set to the spacing in accepted steps.
+The default extra memory is zero and default spacing is one. Per-worker
+allocation excludes public checkpoints and derivative scratch from this
+budget. Binomial replay covers the gaps. The checkpoint identity and
+the entire requested clock prefix must match before a frame can be
+reused. The native solver reconstructs each required stencil at least once.
+
+The [reduced channel](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/weekly-actions.json)
+has 192 cells. Four EPYC 9V45 threads with 640 MiB retained all 60,480
+weekly-run inputs. Recording the six weeks took 0.960 s and reverse
+took 2.964 s. With 64 MiB and stride ten those times were 0.775 and
+6.387 s. All 192 Manning gradients were identical and the transpose
+discrepancy was 7.65e-14 or smaller. Compare the
+[GTX 1050 control and branch-tie limitations](../benchmarks/weekly_gtx1050.md).
+Do not extrapolate this result to the 304,552-cell mesh.
+
+```sh
+SURFACE_CPU_TAPE_MIB=64 SURFACE_CPU_TAPE_STRIDE=10 python -c 'from benchmarks.hancock_month import history
+print(history("rust:cpu", days=42, weekly=True, budget=6)[0])'
+```
+
+On the [Orton 24-step trajectory](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/series-tape.json)
+the extra memory did not reduce combined evaluation time. Eight
+ordinary checkpoints used 1.85 GB overall and took 0.839 s forward
+plus 7.034 s reverse. Two roots and 1,100 MiB of retained inputs
+used 2.50 GB and took 1.165 plus 6.850 s. Two roots and 275 MiB
+at spacing four used 1.64 GB and took 0.818 plus 7.712 s.
+
 ### Single-rate local trajectories
 
 Use the same Observation type with a single-rate explicit or semi-implicit

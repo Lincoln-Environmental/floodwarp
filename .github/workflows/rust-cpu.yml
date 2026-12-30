@@ -20,6 +20,7 @@ on:
       - examples/orton_bradley/rust_desktop.py
       - examples/orton_bradley/rust_resolution.py
       - examples/orton_bradley/rust_refinement.py
+      - examples/orton_bradley/rust_peak_routes.py
       - examples/orton_bradley/rust_calibration.py
       - tests/test_rust_hancock.py
       - tests/test_hancock_opening_adjoint.py
@@ -55,7 +56,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: pdurney93/Gpu-execution
-          ref: 6554ec647a9d6c131bd4bf655810684210b3143f
+          ref: f471698ac0651558c7b88bbbe1baaaf1a87d6963
           persist-credentials: false
           path: peer
       - uses: actions/setup-python@v6
@@ -114,9 +115,10 @@ jobs:
           cd "$RUNNER_TEMP"
           PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_inverse --optimizer scipy --fixed-clock
       - name: Matched Orton Bradley qualification on request
-        if: inputs.orton || contains(github.event.head_commit.message, '[refine-cpu]') || contains(github.event.head_commit.message, '[desktop-cpu]') || contains(github.event.head_commit.message, '[resolution-cpu]') || contains(github.event.head_commit.message, '[coast-cpu]') || contains(github.event.head_commit.message, '[orton-cpu]') || contains(github.event.head_commit.message, '[calibrate-cpu]') || contains(github.event.head_commit.message, '[extended-cpu]')
+        if: inputs.orton || contains(github.event.head_commit.message, '[routes-cpu]') || contains(github.event.head_commit.message, '[refine-cpu]') || contains(github.event.head_commit.message, '[desktop-cpu]') || contains(github.event.head_commit.message, '[resolution-cpu]') || contains(github.event.head_commit.message, '[coast-cpu]') || contains(github.event.head_commit.message, '[orton-cpu]') || contains(github.event.head_commit.message, '[calibrate-cpu]') || contains(github.event.head_commit.message, '[extended-cpu]')
         env:
           DESKTOP: ${{ contains(github.event.head_commit.message, '[desktop-cpu]') }}
+          ROUTES: ${{ contains(github.event.head_commit.message, '[routes-cpu]') }}
           REFINE: ${{ contains(github.event.head_commit.message, '[refine-cpu]') }}
           RESOLUTION: ${{ contains(github.event.head_commit.message, '[resolution-cpu]') }}
           COAST: ${{ contains(github.event.head_commit.message, '[coast-cpu]') }}
@@ -138,6 +140,10 @@ jobs:
           if [[ "$DESKTOP" == true ]]; then
             python -m examples.orton_bradley.rust_desktop --export orton_bradley_v0.1.0 "$GITHUB_WORKSPACE/orton-start.npz"
             if [[ "$RESCALE" != true ]]; then exit 0; fi
+          fi
+          if [[ "$ROUTES" == true ]]; then
+            python -m examples.orton_bradley.rust_peak_routes orton_bradley_v0.1.0
+            exit 0
           fi
           if [[ "$REFINE" == true ]]; then
             python -m examples.orton_bradley.rust_refinement orton_bradley_v0.1.0
@@ -260,7 +266,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: pdurney93/Gpu-execution
-          ref: 6554ec647a9d6c131bd4bf655810684210b3143f
+          ref: f471698ac0651558c7b88bbbe1baaaf1a87d6963
           persist-credentials: false
           path: peer
       - uses: actions/setup-python@v6
