@@ -711,6 +711,19 @@ def test_gravity_trajectory_transpose_across_method_changes(local):
         eps = 3.e-7 if local else 1.e-5
         difference = (evaluate(eps)-evaluate(-eps))/(2.*eps)
         np.testing.assert_allclose(tangent, difference, rtol=1.e-5, atol=5.e-8)
+        if local:
+            # Changing the bed keeps the same initial depth and momentum.
+            # Use an independent direction across both band interfaces.
+            dz = .001*np.random.default_rng(628).normal(size=shape)
+            bed = model._fields["bed"].numpy().copy().reshape(shape)
+            tangent = op.jvp({"bed": dz})
+            grad = op.vjp(seed, fields=["bed"])["bed"]
+            np.testing.assert_allclose(tangent @ seed, grad @ dz.ravel(), atol=1.e-10)
+            step = 1.e-7
+            plus = op.replay(controls={"bed": bed+step*dz})
+            minus = op.replay(controls={"bed": bed-step*dz})
+            np.testing.assert_allclose(tangent, (plus-minus)/(2.*step), rtol=1.e-5, atol=5.e-8)
+            np.testing.assert_array_equal(op.replay(), op.predictions)
         np.testing.assert_array_equal(accepted, model.get_conservative_state())
 
 

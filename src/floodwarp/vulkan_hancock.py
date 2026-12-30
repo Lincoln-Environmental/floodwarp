@@ -610,6 +610,8 @@ class VulkanTrajectory:
         solver = self.solver
         plan = solver._plan
         available = {"manning", "rain", "infil"}
+        if plan.settings.get("surface_bed_control") and hasattr(plan, "set_bed"):
+            available.add("bed")
         soil = ("f0", "fd", "conductivity")
         if not solver.steps and plan.settings.get("surface_initial_state"):
             available.add("q")
@@ -631,6 +633,10 @@ class VulkanTrajectory:
                 raise ValueError("Expected one depth and two momenta per cell")
             q = q.reshape(*solver._shape, 3)
             plan.set_initial_state(depth=q[..., 0], hu=q[..., 1], hv=q[..., 2])
+        if "bed" in controls:
+            # A trajectory trial operates wholly on the worker. Its live
+            # checkpoint owns the original elevations, including on failure.
+            plan.set_bed(bed_elevation=controls["bed"])
         for axis, series in solver._stage_identity.items():
             if "levels_" + axis in controls:
                 solver.set_stage_series(axis=axis, series=(series[0], controls["levels_" + axis]))

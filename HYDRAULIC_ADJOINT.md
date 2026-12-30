@@ -578,3 +578,29 @@ transpose difference was 3.5e-18. Directional differences at perturbations
 1e-5, 1e-6 and 3e-7 were 3.55e-5, 8.91e-8 and 4.32e-9 respectively.
 Perturbations that change the limiter are unsuitable for a central
 difference check on the original trajectory.
+
+On the physical GTX 1050 the same pulse took 16.51 ms in forward
+intervals, including one rejected trial and 32 pressure sweeps. The
+maximum water imbalance was 9.10e-13 m³. The transpose discrepancy
+was 3.47e-18 and directional error at 3e-7 was 4.63e-9.
+
+### Elevation trials
+
+For a dense Vulkan trajectory prepared with `linearize=True`, use
+`track.replay(controls={"bed": z})` with a finite signed array of
+shape (ny, nx). This holds the starting depth and momentum fixed.
+It restores the original elevations on success or failure. The wet
+mask, boundary types, stage elevations and knot times are unchanged.
+For derivatives use `track.jvp({"bed": dz})` and
+`track.vjp(weights, fields=["bed"])`. The adjoint returns a flat
+array in cell order. An observation offset remains a constant. For
+variable-bed stage observations add the bed direction at the gauge
+to the depth tangent, and accumulate its corresponding weight into
+the bed cotangent.
+
+The local pressure pulse on Lavapipe uploaded 30,456 bytes for one
+3,783-cell bed direction including two replay intervals. It yielded
+a transpose error of 2.22e-16 and maximum central difference error
+1.18e-8 at step 1e-7. At step 3e-7 this direction gave 1.83e-6.
+Check the active branch and perturbation scale before using these
+actions for calibration.
