@@ -1,5 +1,7 @@
 """Geometry pullbacks through surveyed openings and donor sill budgets."""
 
+import os
+
 import numpy as np
 import pytest
 
@@ -8,7 +10,7 @@ from floodwarp.fv2_solver import HancockSolver
 from floodwarp.hydraulic_adjoint import HydraulicLinearization, Observation
 
 
-def _openings(delta):
+def _openings(delta, *, device="cpu"):
     direction = dict(
         structure_width=np.array([0.0, 0.07, 0.13, 0.15]),
         structure_height=np.array([0.0, 0.0, 0.03, -0.02]),
@@ -61,7 +63,11 @@ def _openings(delta):
     bed = rng.normal(0.0, 0.003, size=(5, 11))
     q = rng.uniform(-0.02, 0.02, size=(bed.size, 3))
     q[:, 0] = np.tile(np.linspace(0.38, 0.09, 11), 5) + rng.normal(size=bed.size) * 0.003
-    solver = HancockSolver(
+    implementation = HancockSolver
+    if device == "vulkan:0":
+        from floodwarp.vulkan_hancock import VulkanHancock
+        implementation = VulkanHancock
+    solver = implementation(
         nx=11,
         ny=5,
         dx=1.0,
@@ -70,11 +76,15 @@ def _openings(delta):
         active_mask=np.ones_like(bed),
         manning_n=np.full_like(bed, 0.03),
         maximum_dt=0.02,
-        device="cpu",
-        execution_mode="tiles",
+        device=device,
+        execution_mode="tiles" if device == "cpu" else "dense",
         structures=records,
     )
-    solver.q.assign(q)
+    if device == "cpu":
+        solver.q.assign(q)
+    else:
+        solver.set_water_depth(depth=q[:, 0].reshape(bed.shape))
+        solver.set_momentum(hu=q[:, 1].reshape(bed.shape), hv=q[:, 2].reshape(bed.shape))
     return solver, direction
 
 
@@ -110,3 +120,47 @@ def test_hancock_opening_geometry():
             abs(lhs - rhs),
         )
         np.testing.assert_allclose(tangent, fd, rtol=1.0e-7, atol=1.0e-10)
+
+
+@pytest.mark.skipif(os.getenv("FLOODWARP_VULKAN") != "1", reason="requires direct Vulkan wheel")
+def test_vulkan_structure_opening_actions():
+    rows = []
+    for time in (.019, .057):
+        for component in range(3):
+            rows.append(Observation(time, [1, 9, 12, 20, 23, 31, 34, 42], "q", component))
+        rows.extend([Observation(time, np.arange(4), "structure_discharge"),
+                     Observation(time, np.arange(4), "structure_volume")])
+    solver, geometry = _openings(0.)
+    reference = HydraulicLinearization(solver, rows)
+    device, _ = _openings(0., device="vulkan:0")
+    rng = np.random.default_rng(7411)
+    with device, device.record_trajectory(rows, linearize=True) as op:
+        np.testing.assert_allclose(op.predictions, reference.predictions, atol=1.e-11, rtol=1.e-10)
+        seed = rng.normal(size=op.predictions.size)
+        direction = dict(geometry, q=.004*rng.normal(size=(55, 3)))
+        for key in ("manning", "length", "entrance", "exit_loss", "weir_factor", "crest_length", "capacity"):
+            direction["structure_"+key] = rng.normal(size=4)
+        jvp = op.jvp(direction)
+        adjoint = op.vjp(seed, fields=direction)
+        transpose = sum(np.vdot(adjoint[k], value) for k, value in direction.items())
+        np.testing.assert_allclose(seed @ jvp, transpose, atol=1.e-10, rtol=1.e-10)
+        np.testing.assert_allclose(jvp, reference.jvp(direction), atol=1.e-10, rtol=1.e-8)
+        expected = reference.vjp(seed, fields=direction)
+        for name in direction:
+            np.testing.assert_allclose(adjoint[name], expected[name], atol=1.e-10, rtol=1.e-8, err_msg=name)
+        eps = 1.e-5
+        samples = []
+        for delta in (-eps, eps):
+            candidate, _ = _openings(delta)
+            samples.append(HydraulicLinearization(candidate, rows).predictions)
+            geometry_trial = {}
+            for name in geometry:
+                field = name.removeprefix("structure_")
+                geometry_trial[name] = candidate._structures.openings.numpy()[field]
+            np.testing.assert_allclose(op.replay(controls=geometry_trial), samples[-1], atol=1.e-10, rtol=1.e-9)
+        np.testing.assert_allclose(op.jvp(geometry), (samples[1]-samples[0])/(2*eps),
+                                   atol=1.e-9, rtol=1.e-6)
+        with pytest.raises(RuntimeError, match="invalid opening properties"):
+            op.replay(controls={"structure_width": np.full(4, -1.)})
+        np.testing.assert_allclose(op.replay(), op.predictions, atol=1.e-11)
+        np.testing.assert_allclose(op.jvp(direction), jvp, atol=1.e-11)

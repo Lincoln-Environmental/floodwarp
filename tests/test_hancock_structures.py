@@ -127,8 +127,7 @@ def test_vulkan_structure_shared_donor_and_restart(tmp_path):
                                        expected.solver._fields[key].numpy(), rtol=1.e-10, atol=1.e-12)
 
 
-@vulkan
-def test_vulkan_structure_gravity_and_restore():
+def gravity_pool(device):
     """Submerged weir, partial pipe, reverse flow and a closed check valve."""
     from floodwarp import create_overland_solver
 
@@ -140,19 +139,20 @@ def test_vulkan_structure_gravity_and_restore():
     shape = (7, 14)
     y, x = np.indices(shape)
 
-    def pool(device):
-        solver = create_overland_solver(
-            device=device, nx=shape[1], ny=shape[0], dx=1., dy=1., structures=links,
-            active_mask=np.ones(shape, bool), bed_elevation=np.zeros(shape),
-            implicit_gravity=True, local_switching=False, manning_precision="fp64",
-            explicit_maximum_dt=.39,
-        )
-        solver.set_water_depth(depth=1.+.001*np.cos(x/5.))
-        return solver
+    solver = create_overland_solver(
+        device=device, nx=shape[1], ny=shape[0], dx=1., dy=1., structures=links,
+        active_mask=np.ones(shape, bool), bed_elevation=np.zeros(shape),
+        implicit_gravity=True, local_switching=False, manning_precision="fp64",
+        explicit_maximum_dt=.39,
+    )
+    solver.set_water_depth(depth=1.+.001*np.cos(x/5.))
+    return solver
 
-    native = pool("cpu")
-    with pool("vulkan:0") as worker:
-        assert worker.prepare()["surface_links"] == len(links)
+@vulkan
+def test_vulkan_structure_gravity_and_restore():
+    native = gravity_pool("cpu")
+    with gravity_pool("vulkan:0") as worker:
+        assert worker.prepare()["surface_links"] == 4
         saved = worker.capture_device_state()
         info = worker.run_device_loop(duration=.78, record_clock=True)
         ref = native.run_device_loop(duration=.78)
@@ -173,3 +173,65 @@ def test_vulkan_structure_gravity_and_restore():
         worker._advance(.78, info["steps"], False, schedule=info["schedule"])
         np.testing.assert_allclose(worker.capture_state()["arrays"]["structure_records"],
                                    state["structure_records"], atol=1.e-12)
+
+
+@vulkan
+@pytest.mark.parametrize("projected", [False, True])
+def test_vulkan_structure_sensitivity(projected):
+    """Check a shared donor prefix and link feedback through a later pressure solve."""
+    from floodwarp.hydraulic_adjoint import Observation
+
+    if projected:
+        worker = gravity_pool("vulkan:0")
+        # Break the exact transverse limiter ties of the 1-D forward pool.
+        # A central perturbation must stay on the recorded branch.
+        y, x = np.indices((7, 14))
+        worker.set_water_depth(depth=1.+.001*np.cos(x/5.)+2.e-6*np.cos(1.3*y+.6*x))
+        cells = [0, 13, 1, 12, 2, 11]
+        times = (.39, .78)
+        depth = .0001
+    else:
+        links = [link(kind="box", inlet_invert_m=.4, width_m=80., height_m=5.),
+                 link(kind="sharp_crested", end=159, crest_elevation_m=.8, crest_length_m=80.)]
+        worker = model(links=links, mode="dense", device="vulkan:0", a=1.5, b=.05, cap=.02).solver
+        cells = [0, 96, 159]
+        times = (.02, .04)
+        depth = .02
+    with worker:
+        start = worker.get_conservative_state().reshape(-1, 3).copy()
+        direction = np.zeros_like(start)
+        direction[cells[:-1], 0] = np.linspace(depth, 2.*depth, len(cells)-1)
+        rows = []
+        for time in times:
+            rows.extend([Observation(time, cells), Observation(time, [0, 1], "structure_volume")])
+        with worker.record_trajectory(rows, linearize=True, checkpoint_budget=1) as op:
+            if projected:
+                assert op.diagnostics["pressure_steps"] == 2
+            else:
+                assert worker.get_structure_diagnostics()[0]["limited_steps"] > 0
+            ledger = worker._structures.records.numpy().copy()
+            result = op.jvp(dict(q=direction))
+            weights = np.random.default_rng(976).normal(size=result.size)
+            adjoint = op.vjp(weights, fields=["q"])
+            eps = 1.e-4
+            plus = op.replay(controls=dict(q=start+eps*direction))
+            minus = op.replay(controls=dict(q=start-eps*direction))
+            np.testing.assert_allclose(weights @ result, np.vdot(direction, adjoint["q"]),
+                                       atol=1.e-10, rtol=1.e-8)
+            np.testing.assert_allclose(result, (plus-minus)/(2*eps), atol=1.e-9, rtol=1.e-6)
+            np.testing.assert_array_equal(ledger, worker._structures.records.numpy())
+            np.testing.assert_allclose(op.replay(), op.predictions, atol=1.e-11)
+            if not projected:
+                # A forward trial may reverse sill priority. The original
+                # sorted graph must return with the live checkpoint.
+                replacement = np.array([1.16, .8])
+                changed = op.replay(controls={"structure_invert_a": replacement})
+                trial = [dict(links[0], inlet_invert_m=1.16), links[1]]
+                other = model(links=trial, mode="dense", device="cpu", a=1.5, b=.05, cap=.02)
+                expected = []
+                for time in times:
+                    advance(model=other, end_time=time)
+                    expected.extend(other.solver.q.numpy()[cells, 0])
+                    expected.extend(other.solver._structures.actual.numpy())
+                np.testing.assert_allclose(changed, expected, atol=1.e-11)
+                np.testing.assert_allclose(op.replay(), op.predictions, atol=1.e-11)

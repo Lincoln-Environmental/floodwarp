@@ -553,6 +553,21 @@ roughness, rain, spatial multipliers, prescribed losses, exponential
 infiltration and stage series where present. Observations can include
 cell components, soil water, face flux and cumulative face volume.
 
+For passive links, request `structure_volume` or `structure_discharge`
+by opening index for the **last accepted step** at each observation.
+Positive flow follows the configured inlet to outlet. Use one vector in
+input order per control, with the same `structure_` names as Warp.
+Fields include width, height, invert_a, invert_b, crest, manning, length,
+entrance, exit_loss, weir_factor, crest_length and capacity. Width sets
+both dimensions of a circular opening, invert_a sets both bridge sills
+and crest sets both weir sills. Use the independent fields for each
+opening. For example, `track.replay(controls={"structure_width": widths})`
+replaces absolute widths for a forward trial and restores the original
+state afterwards. The worker recomputes signed incident ordering if
+sills cross. Its derivative uses the order of the reference trajectory.
+Changing endpoints, check-valve flags or opening type requires a new
+plan. Pump controllers support forward execution only.
+
 The derivative holds the accepted clock, selected pressure links, switches,
 wet cells, limiters and donor branches fixed. At a branch threshold a
 two-sided derivative can fail to exist. No gradient of the adaptive

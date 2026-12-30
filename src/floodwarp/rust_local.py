@@ -77,8 +77,8 @@ class _NativeLocalHancock(LocalHancockSolver):
         try:
             if not new:
                 # Existing local checkpoints restore the host fields directly.
-                if (self._mirror is None or not np.array_equal(self._mirror[:, :3], c.q.numpy())
-                        or not np.array_equal(self._mirror[:, 3:], c.totals.numpy())):
+                if (self._mirror is None or not np.array_equal(self._mirror[0], c.q.numpy())
+                        or not np.array_equal(self._mirror[1], c.totals.numpy())):
                     self._plan.set_state(c.q.numpy(), c.totals.numpy())
                 self._plan.bind_forcing(self)
             ready = perf_counter()
@@ -94,18 +94,24 @@ class _NativeLocalHancock(LocalHancockSolver):
                 raise
             if self.time+stats["duration_s"] <= self.time:
                 raise ArithmeticError("Flow interval cannot advance the clock")
+            if isinstance(fields, tuple):
+                q, totals = fields
+            else:
+                q, totals = fields[:, :3], fields[:, 3:]
             if one:
                 rain, loss, inward, outward = exchange.T
                 c.start.assign(c.q.numpy()[:, 0]*self.grid.areas)
-                c.end.assign(fields[:, 0]*self.grid.areas)
+                c.end.assign(q[:, 0]*self.grid.areas)
                 c.precipitation.assign(rain.copy())
                 c.transfer.assign(loss.copy())
                 c.incoming.assign(inward+rain)
                 c.outgoing.assign(outward+loss)
                 self.faces.volume.assign(self._plan.face_volumes())
-            c.q.assign(np.ascontiguousarray(fields[:, :3]))
-            c.totals.assign(np.ascontiguousarray(fields[:, 3:]))
-            self._mirror = fields
+            # These are CPU-backed Warp arrays on both native workers.
+            # Keep the reply independent to detect user edits before reuse.
+            np.copyto(c.q.numpy(), q)
+            np.copyto(c.totals.numpy(), totals)
+            self._mirror = q, totals
             self.steps += stats["steps"]
             self.time += stats["duration_s"]
             stats.update(setup_seconds=ready-started, interval_seconds=perf_counter()-started)
@@ -184,7 +190,7 @@ class RustLocalHancock(_NativeLocalHancock):
             raise RuntimeError("Rust CPU worker is closed")
         if self._plan is None:
             self._plan = self._surface.from_floodwarp(self, threads=self.threads)
-            self._mirror = np.column_stack((self.cells.q.numpy(), self.cells.totals.numpy()))
+            self._mirror = self.cells.q.numpy().copy(), self.cells.totals.numpy().copy()
         elif self.threads != self._plan.threads:
             raise RuntimeError("Select threads before preparing a resident worker")
         return dict(backend=self.backend, threads=self.threads, cpu_policy=self.cpu_policy,
@@ -223,7 +229,9 @@ class VulkanLocalHancock(_NativeLocalHancock):
             raise NotImplementedError("Direct leaf execution does not record bed shear")
         if self._plan is None:
             self._plan = self._surface.from_floodwarp(self)
-            self._mirror = np.column_stack((self.cells.q.numpy(), self.cells.totals.numpy()))
+            if self._plan.settings.get("leaf_separate_fields"):
+                self._plan.separate_fields()
+            self._mirror = self.cells.q.numpy().copy(), self.cells.totals.numpy().copy()
         return dict(self._plan.settings, backend=self.backend, cells=self.graph.n, faces=self.faces.axis.size)
 
     def _finish_exchange(self, receipt, down, *, gross=None):

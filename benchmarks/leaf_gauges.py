@@ -20,7 +20,7 @@ def channel(case, table, before_run=None):
         start = solver.get_conservative_state().copy()
         solver.run_device_loop(duration=1.)
         solver._restore_previous_state(0., 0)
-        report = dict(device=prepared, cells=case.grid.n, gauges=nodes.tolist(), times=times.tolist())
+        report = dict(device=prepared, cells=case.grid.n, gauge_cells=nodes.tolist(), times=times.tolist())
         for mode in ("full", "gauges"):
             if before_run is not None:
                 before_run(mode, 0)

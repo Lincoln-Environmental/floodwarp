@@ -112,8 +112,8 @@ class VulkanHancock(HancockSolver):
     def prepare(self, *, linearize=False):
         """Upload the current inputs once. Further intervals reuse the same plan."""
         self._require_open()
-        if linearize and (self._structures is not None or self._pumps is not None):
-            raise NotImplementedError("Vulkan hydraulic derivatives with structures are unavailable")
+        if linearize and self._pumps is not None:
+            raise NotImplementedError("Pump controllers do not support Vulkan hydraulic derivatives")
         if linearize and self._requested_mode not in ("auto", "dense"):
             raise NotImplementedError("Vulkan trajectory derivatives require dense Hancock")
         if self._plan is None:
@@ -127,7 +127,12 @@ class VulkanHancock(HancockSolver):
             if linearize:
                 if not hasattr(self._surface, "set_direction"):
                     raise RuntimeError("Update GPU Execution for hydraulic derivatives")
-                self._plan = self._surface.from_floodwarp(state, linearize=True)
+                if self._structures is not None:
+                    if not hasattr(self._surface, "structure_controls"):
+                        raise RuntimeError("Update GPU Execution for hydraulic link derivatives")
+                    self._plan = self._surface.from_floodwarp(state, linearize=True, structures=self._network())
+                else:
+                    self._plan = self._surface.from_floodwarp(state, linearize=True)
             elif self._structures is not None or self._pumps is not None:
                 self._plan = self._surface.from_floodwarp(
                     state, execution_mode=self.execution_mode, structures=self._network())
@@ -507,9 +512,13 @@ def _gauge_rows(solver, observations):
     size = 0
     for row in observations:
         name = row.field
-        if name not in ("q", "soil", "volume_x", "volume_y", "flux_x", "flux_y"):
+        if name in ("structure_volume", "structure_discharge") and solver._structures is not None:
+            field = solver._structures.actual
+        elif name in ("q", "soil", "volume_x", "volume_y", "flux_x", "flux_y"):
+            field = solver._fields[name]
+        else:
             raise ValueError(f"Unsupported Vulkan observation {name}")
-        ids, scale, offset = _observation_arrays(row, solver._fields[name], 3 if name == "q" else 1)
+        ids, scale, offset = _observation_arrays(row, field, 3 if name == "q" else 1)
         if name == "q":
             name = ("depth", "hu", "hv")[row.component]
         dest = slice(size, size + len(ids))
@@ -637,6 +646,8 @@ class VulkanTrajectory:
             raise ValueError("Expected one finite cotangent per observation")
         if fields is None:
             fields = ["q", "manning", "rain", "infil", "soil", "bed", "volume_x", "volume_y"]
+            if self.solver._structures is not None:
+                fields.extend(plan.structure_controls)
             if plan.rain_count:
                 fields.extend(("multiplier", "rain_rates"))
             if plan.exponential:
@@ -698,6 +709,10 @@ class VulkanTrajectory:
         solver = self.solver
         plan = solver._plan
         available = {"manning", "rain", "infil"}
+        openings = ()
+        if solver._structures is not None and plan.settings.get("surface_opening_actions"):
+            openings = plan.structure_controls
+            available.update(openings)
         if plan.settings.get("surface_bed_control") and hasattr(plan, "set_bed"):
             available.add("bed")
         soil = ("f0", "fd", "conductivity")
@@ -721,6 +736,13 @@ class VulkanTrajectory:
                 raise ValueError("Expected one depth and two momenta per cell")
             q = q.reshape(*solver._shape, 3)
             plan.set_initial_state(depth=q[..., 0], hu=q[..., 1], hv=q[..., 2])
+        if any(name in controls for name in openings):
+            reference = solver._structures.openings.numpy()
+            replacement = {}
+            for name in openings:
+                field = name.removeprefix("structure_")
+                replacement[name] = controls.get(name, reference[field])
+            plan.set_structure_controls(replacement)
         if "bed" in controls:
             # A trajectory trial operates wholly on the worker. Its live
             # checkpoint owns the original elevations, including on failure.

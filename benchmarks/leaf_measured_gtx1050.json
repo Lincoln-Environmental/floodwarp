@@ -1,0 +1,235 @@
+{
+  "policy": "measured",
+  "proposal": "face",
+  "input_sha256": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+  "model_s": 1.6492264629923739,
+  "prepare_s": 0.4003787050023675,
+  "warmup_s": 0.05764819198520854,
+  "adapter": "NVIDIA GeForce GTX 1050",
+  "reference": "CUDA auto, hydraulic policy, cell CFL proposal",
+  "windows": [
+    {
+      "duration_s": 25.0,
+      "phase": "base",
+      "steps": 41,
+      "rejected_cfl_trials": 0,
+      "substeps": 0,
+      "rejected_substeps": 0,
+      "pressure_solves": 0,
+      "pressure_iterations": 0,
+      "pressure_max_residual_ratio": 0.0,
+      "schedules": [
+        {
+          "mode": "compact",
+          "step": 0,
+          "elapsed_s": 0.0,
+          "list_cells": 21860
+        }
+      ],
+      "method_samples": [
+        {
+          "mode": "compact",
+          "steps": 41,
+          "duration_s": 25.0,
+          "wall_s": 0.084719842,
+          "rejected_cfl_trials": 0,
+          "substeps": 0,
+          "rejected_substeps": 0,
+          "pressure_iterations": 0
+        }
+      ],
+      "host_state_syncs": 4,
+      "loop_seconds": 0.085236829,
+      "setup_seconds": 0.027292793995002285,
+      "water_m3": {
+        "storage": 193269.59848402324,
+        "rain": 0.0,
+        "infiltration": 0.0,
+        "exfiltration": 0.0,
+        "boundary_inflow": 182.92682926829272,
+        "boundary_outflow": 182.5728372116948,
+        "residual": 2.852175384759903e-09
+      },
+      "bulk_download_bytes": 17054912,
+      "bulk_download_seconds": 0.003908755,
+      "bulk_upload_bytes": 17054952,
+      "bulk_upload_seconds": 0.003463484,
+      "wall_s": 0.1363441200228408,
+      "max_abs": [
+        6.661338147750939e-16,
+        1.1657341758564144e-15,
+        9.445569326693715e-16
+      ],
+      "rms": [
+        2.9707841852048104e-17,
+        5.500813158704799e-17,
+        4.494215852932986e-17
+      ],
+      "wet_diff": 0,
+      "face_hydraulic_max_abs": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "face_hydraulic_rms": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "duration_s": 15.0,
+      "phase": "rain",
+      "steps": 2,
+      "rejected_cfl_trials": 0,
+      "substeps": 52,
+      "rejected_substeps": 11,
+      "pressure_solves": 46,
+      "pressure_iterations": 265,
+      "pressure_max_residual_ratio": 0.961983070290173,
+      "schedules": [
+        {
+          "mode": "packed",
+          "step": 0,
+          "elapsed_s": 0.0,
+          "list_cells": 304552
+        }
+      ],
+      "method_samples": [
+        {
+          "mode": "packed",
+          "steps": 2,
+          "duration_s": 15.0,
+          "wall_s": 0.620077881,
+          "rejected_cfl_trials": 0,
+          "substeps": 52,
+          "rejected_substeps": 11,
+          "pressure_iterations": 265
+        }
+      ],
+      "host_state_syncs": 9,
+      "loop_seconds": 0.620740536,
+      "setup_seconds": 0.01709197400487028,
+      "water_m3": {
+        "storage": 198253.5216059015,
+        "rain": 4123.263888902087,
+        "infiltration": 829.7858333322781,
+        "exfiltration": 0.0,
+        "boundary_inflow": 1982.926829268294,
+        "boundary_outflow": 292.12777088872724,
+        "residual": 1.7345882952213287e-08
+      },
+      "bulk_download_bytes": 17054912,
+      "bulk_download_seconds": 0.003986202,
+      "bulk_upload_bytes": 4905704,
+      "bulk_upload_seconds": 0.001326479,
+      "wall_s": 0.6654303679824807,
+      "max_abs": [
+        0.006620263450527686,
+        0.024485545829170174,
+        0.012452922744212808
+      ],
+      "rms": [
+        3.065778602330844e-05,
+        0.00011214023623244941,
+        9.481231276247316e-05
+      ],
+      "wet_diff": 0,
+      "face_hydraulic_max_abs": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "face_hydraulic_rms": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "duration_s": 20.0,
+      "phase": "return",
+      "steps": 3,
+      "rejected_cfl_trials": 0,
+      "substeps": 58,
+      "rejected_substeps": 5,
+      "pressure_solves": 43,
+      "pressure_iterations": 258,
+      "pressure_max_residual_ratio": 0.30699289929865436,
+      "schedules": [
+        {
+          "mode": "packed",
+          "step": 0,
+          "elapsed_s": 0.0,
+          "list_cells": 304552
+        },
+        {
+          "mode": "subcycled",
+          "step": 2,
+          "elapsed_s": 16.0,
+          "list_cells": 304552
+        }
+      ],
+      "method_samples": [
+        {
+          "mode": "packed",
+          "steps": 2,
+          "duration_s": 16.0,
+          "wall_s": 0.50169244,
+          "rejected_cfl_trials": 0,
+          "substeps": 45,
+          "rejected_substeps": 5,
+          "pressure_iterations": 258
+        },
+        {
+          "mode": "subcycled",
+          "steps": 1,
+          "duration_s": 4.0,
+          "wall_s": 0.081901967,
+          "rejected_cfl_trials": 0,
+          "substeps": 13,
+          "rejected_substeps": 0,
+          "pressure_iterations": 0
+        }
+      ],
+      "host_state_syncs": 11,
+      "loop_seconds": 0.585766185,
+      "setup_seconds": 0.020201659004669636,
+      "water_m3": {
+        "storage": 197147.39548297657,
+        "rain": 4123.263888902087,
+        "infiltration": 1936.1669444495667,
+        "exfiltration": 0.0,
+        "boundary_inflow": 2129.268292682928,
+        "boundary_outflow": 438.21424611742344,
+        "residual": 1.0943040251731873e-08
+      },
+      "bulk_download_bytes": 17054912,
+      "bulk_download_seconds": 0.004751632,
+      "bulk_upload_bytes": 4905704,
+      "bulk_upload_seconds": 0.0019288250000000001,
+      "wall_s": 0.6418172529956792,
+      "max_abs": [
+        0.027392637707967626,
+        0.09862743635957694,
+        0.03534193059406687
+      ],
+      "rms": [
+        0.00016558926513138901,
+        0.0006442544215675495,
+        0.00019590004437979803
+      ],
+      "wet_diff": 0,
+      "face_hydraulic_max_abs": [
+        0.026760548275432727,
+        0.09734296614734106,
+        0.034495515219499284
+      ],
+      "face_hydraulic_rms": [
+        0.00016651005523773147,
+        0.0006388707469409593,
+        0.00020319695238150767
+      ]
+    }
+  ]
+}

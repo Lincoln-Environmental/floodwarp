@@ -837,3 +837,14 @@ def test_leaf_gravity_gauge_windows_and_late_rollback():
         assert solver.time == .6 and solver.steps == steps
         np.testing.assert_allclose(solver.get_conservative_state(), q, atol=1.e-12)
         np.testing.assert_allclose(solver.get_interval_face_volumes(), cumulative, atol=1.e-12)
+
+        # Mutating a public host view must invalidate the retained mirror.
+        # The failed transaction above must leave the prior mirror valid.
+        solver._plan.take_transfers()
+        solver.cells.q.numpy()[16, 0] += .002
+        solver.cells.totals.numpy()[16, 0] += .002
+        solver.run_device_loop(duration=.01)
+        assert solver._plan.take_transfers()["bulk_upload_bytes"] >= 7*grid.n*8
+        assert abs(solver.cumulative_accounting()["residual"]) < 1.e-10
+        solver.run_device_loop(duration=.01)
+        assert solver._plan.take_transfers()["bulk_upload_bytes"] < 7*grid.n*8

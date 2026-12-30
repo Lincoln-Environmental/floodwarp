@@ -183,3 +183,46 @@ and 6.10, 0.86 and 0.53 s for Vulkan. Separate Vulkan preparation took
 were outside the measurements. Multiple CUDA processes preclude a
 continuous application wall comparison. Do not extrapolate these
 throughputs to an unattended run under thermal limits.
+
+### Output cost on the persistent channel
+
+Run `benchmarks.leaf_gauges.channel(case, table)` with the same inputs
+for 120 s of base flow and six equal output windows. Compare full fields
+against depth and x-momentum at 64 cells followed by a full final state.
+The [output trials](leaf_gauges_gtx1050.json) used the new host copy
+routine in both runs. The first direct worker used interleaved fields
+(bfdbbfa8), the second negotiated contiguous state and totals
+(87665bcb plus the split reply change). Each accepted 194 steps with
+no retries, identical samples, final fields and volume accounting.
+Sparse output reduced downloads from 102.33 to 17.06 MB.
+
+| Host reply | Full wall / worker s | Sparse wall / worker s |
+|---|---:|---:|
+| Interleaved | 0.692 / 0.285 | 0.362 / 0.270 |
+| Separate | 0.534 / 0.329 | 0.505 / 0.441 |
+
+Full output time outside the worker fell from 407 to 205 ms. Isolated
+mirror copying fell from 12.7 to 3.3 ms per reply. Worker times varied
+with the thermal state and device clock. These measurements support
+contiguous replies and sparse sampling where the output contract allows
+it. They do not establish an improvement in hydraulic kernel time.
+
+### Cost survey on the 60 s production diagnostic
+
+The [measured policy with face prediction](leaf_measured_gtx1050.json)
+used 41 compact base steps, packed pressure during rainfall and the
+first 16 s after it, then sampled explicit subcycling for the last 4 s.
+Pass `--switch-policy measured --subcycle-predictor face` with the auto
+diagnostic to reproduce the policy. The wall sum was 1.444 s with 1.292 s
+inside the worker. This interval was too short to complete the timing
+survey. A 14 ms difference from the hydraulic face trial cannot establish
+a speed benefit on this laptop.
+
+Depth and momentum matched the hydraulic face trial exactly at the
+first two outputs. Switching in the final window changed the largest
+local depth by 26.76 mm with 0.167 mm RMS across all leaves. Against
+CUDA with the standard predictor the corresponding final differences
+were 27.39 mm and 0.166 mm. The 1 mm classification matched at all
+three samples. Maximum cumulative imbalance was 1.74e-8 m³ or less.
+Keep the hydraulic selector as default. A timing survey changes the
+simulated trajectory even when it finds no faster method.

@@ -69,7 +69,8 @@ Restore a portable checkpoint with the same ordered structure definitions.
 Fixed-flow, head-dependent and screw pumps retain their on/off state.
 Use `set_pump_enabled` to change a control between advances. External
 pump volumes are accounted for separately from open boundary flow.
-Hydraulic trajectories with structures do not yet support derivatives.
+Dense trajectories support passive opening derivatives. Pump controls
+remain forward-only.
 [Resident tangent and reverse actions](HYDRAULIC_ADJOINT.md#native-vulkan-trajectory-derivatives)
 support dense explicit, global and locally projected trajectories. The structured
 worker does not supply coupled transport stage receipts. Errors never
