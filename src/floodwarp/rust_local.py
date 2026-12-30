@@ -113,7 +113,7 @@ class RustLocalHancock(_NativeLocalHancock):
     backend = "rust_cpu"
 
     def __init__(self, grid, *, device, threads=4, implicit_gravity=False,
-                 subcycle_mask=None, **options):
+                 subcycle_mask=None, subcycle_predictor="cell", cpu_policy="hydraulic", **options):
         try:
             from gpu_execution.leaf_cpu import LeafSurface
         except ImportError as exc:
@@ -125,6 +125,25 @@ class RustLocalHancock(_NativeLocalHancock):
             raise RuntimeError("Update GPU Execution to the release with local Rust CPU pressure and subcycles")
         self._surface = LeafSurface
         super().__init__(grid, implicit_gravity=implicit_gravity, subcycle_mask=subcycle_mask, **options)
+        self.configure_cpu_schedule(cpu_policy=cpu_policy, subcycle_predictor=subcycle_predictor)
+
+    def configure_cpu_schedule(self, *, cpu_policy="hydraulic", subcycle_predictor="cell"):
+        """Set the local scheduling and inner trial policy before preparing a worker."""
+        if self._plan is not None:
+            raise RuntimeError("Configure the schedule before preparing a resident worker")
+        if cpu_policy not in ("hydraulic", "measured"):
+            raise ValueError("Expected hydraulic or measured CPU policy")
+        if cpu_policy == "measured" and not (self.implicit_gravity and self.auto_switch):
+            raise ValueError("Measured CPU scheduling requires auto_switch and implicit_gravity")
+        if subcycle_predictor not in ("cell", "face"):
+            raise ValueError("Expected cell or face subcycle predictor")
+        if subcycle_predictor == "face" and self._subcycle is None:
+            raise ValueError("The face predictor requires subcycle_mask")
+        if (cpu_policy == "measured" or subcycle_predictor == "face") and not hasattr(
+                self._surface, "configure_policy"):
+            raise RuntimeError("Update GPU Execution for the selected CPU policy")
+        self.cpu_policy = cpu_policy
+        self.subcycle_predictor = subcycle_predictor
 
     def prepare(self):
         if self._closed:
@@ -134,7 +153,8 @@ class RustLocalHancock(_NativeLocalHancock):
             self._mirror = np.column_stack((self.cells.q.numpy(), self.cells.totals.numpy()))
         elif self.threads != self._plan.threads:
             raise RuntimeError("Select threads before preparing a resident worker")
-        return dict(backend=self.backend, threads=self.threads, cells=self.graph.n,
+        return dict(backend=self.backend, threads=self.threads, cpu_policy=self.cpu_policy,
+                    subcycle_predictor=self.subcycle_predictor, cells=self.graph.n,
                     faces=self.faces.axis.size)
 
 

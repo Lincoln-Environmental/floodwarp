@@ -195,3 +195,35 @@ After the hour, switching changed total stored volume by 22.76 m³ out of
 The final automatic ledger residual was 1.20e-7 m³. Use
 `python -m benchmarks.rust_cpu rank` to compare the methods on a common
 state at the onset of the storm.
+
+## Optional refined schedules
+
+Two controls on the local Rust model are independent. The default
+`subcycle_predictor="cell"` uses the original fast-cell proposal. With a
+subcycle mask, `"face"` uses 95% of the previous accepted face bound
+when that bound is tighter. A clipped final step never becomes the
+prediction. The saved limit rolls back with the fast cells and resets
+at every output. Both modes check all face and interface limits.
+
+The default `cpu_policy="hydraulic"` preserves the production switch.
+For automatic pressure models only, `cpu_policy="measured"` keeps compact
+execution below the two-ring threshold. Above it, the worker samples
+two accepted steps for each available method. These include single-rate
+pressure, explicit and the two subcycled variants when prepared. The
+explicit sample uses compact storage when both cells and faces cover
+less than 80% of the graph. Trial work, rejected steps, pressure solves
+and list rebuilding all count towards elapsed time per simulated second.
+A method must improve measured cost by 12% to displace the incumbent.
+The worker samples again after 192 accepted steps or a 50% increase
+in cost over a 12-step block. Every sample advances the same state.
+
+Timing-dependent decisions can change the accepted clock. Use hydraulic
+selection or a pinned method for reproducible replay. See the interval
+report's `schedules` for actual transitions. The two controls are also
+available through `solver.configure_cpu_schedule` before preparation.
+
+Run `python -m benchmarks.rust_cpu policies` to compare seven choices on
+the [60 s GPU diagnostic](../benchmarks/leaf_gtx1050.md). Run
+`python -m benchmarks.rust_cpu restart --hours 6` for the original forcing
+from time zero, hourly checkpoints and a separate worker replaying the
+last 15-minute interval. The example writes only to a temporary directory.

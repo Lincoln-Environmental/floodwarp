@@ -3,13 +3,15 @@
 import argparse
 import json
 import resource
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import numpy as np
 
 from . import floodplain_six_weeks as flood
 from .floodplain_crest import CASE, _forcing, _set_state, differences
-from .floodplain_switching import hydrograph
+from .floodplain_switching import diagnostic, hydrograph
 from .hancock_month import weekly_forward
 
 
@@ -89,6 +91,135 @@ def refined(*, base_only, method="explicit", compare=False):
     print("refined worker CPU seconds", runtime()-cpu, flush=True)
 
 
+def policies():
+    """Match the short physical GPU diagnostic, including the warm-up and host mirror."""
+    case, table = flood.read_case(CASE)
+    phases = diagnostic(table)
+    assert case.grid.n == 304552
+    print("policy inputs", flood.input_id(CASE), flush=True)
+    reference = {}
+    variants = (
+        ("auto", "cell", "hydraulic"),
+        ("auto", "face", "hydraulic"),
+        ("explicit", "cell", "hydraulic"),
+        ("subcycled", "face", "hydraulic"),
+        ("packed", "face", "hydraulic"),
+        ("single-packed", "cell", "hydraulic"),
+        ("auto", "face", "measured"),
+    )
+    for method, predictor, policy in variants:
+        start = perf_counter()
+        with case.solver("rust:cpu", integration=method) as solver:
+            solver.configure_cpu_schedule(cpu_policy=policy, subcycle_predictor=predictor)
+            built = perf_counter()
+            settings = solver.prepare()
+            prepared = perf_counter()
+            initial = solver.get_conservative_state().copy()
+            _forcing(solver, case, (0, 0, *phases[0][2:]))
+            solver.run_device_loop(duration=1., sparse=method=="explicit")
+            solver._restore_previous_state(0., 0)
+            np.testing.assert_array_equal(initial, solver.get_conservative_state())
+            assert not solver.cells.totals.numpy().any()
+            intervals = []
+            expected = np.zeros(2)
+            for name, seconds, q, rain in phases:
+                _forcing(solver, case, (0, 0, q, rain))
+                before = perf_counter()
+                result = solver.run_device_loop(duration=seconds, sparse=method=="explicit" and rain==0.)
+                wall = perf_counter()-before
+                state = solver.get_conservative_state().copy()
+                budget = solver.cumulative_accounting()
+                assert np.isfinite(state).all() and state[:, 0].min() >= 0.
+                assert abs(budget["residual"]) < 1.e-4
+                assert result.get("pressure_max_residual_ratio", 0.)**2 <= 1.01
+                expected += seconds*np.array([q, rain*case.grid.areas.sum()/3.6e6])
+                np.testing.assert_allclose([budget["boundary_inflow"], budget["rain"]],
+                                           expected, atol=1.e-6, rtol=1.e-8)
+                reference.setdefault(name, state)
+                delta = state-reference[name]
+                wet = state[:, 0]>=.001
+                other = reference[name][:, 0]>=.001
+                intervals.append(dict(phase=name, wall_s=wall, stats=result, budget=budget,
+                                      max_error=np.max(abs(delta), axis=0).tolist(),
+                                      rms=np.sqrt(np.mean(delta**2, axis=0)).tolist(),
+                                      changed_extent_m2=float(case.grid.areas[wet!=other].sum())))
+            assert solver.time == 60.
+            print("policy", json.dumps(dict(method=method, settings=settings, construction_s=built-start,
+                  preparation_s=prepared-built, intervals=intervals, wall_s=sum(i["wall_s"] for i in intervals),
+                  loop_s=sum(i["stats"]["loop_seconds"] for i in intervals))), flush=True)
+
+
+def restart(hours):
+    """Real forcing from time zero. Check the last interval against a fresh process."""
+    if not 1 <= hours <= 42*24:
+        raise ValueError("Select one to 1008 hours of the forcing record")
+    loaded = perf_counter()
+    case, table = flood.read_case(CASE)
+    assert case.grid.n == 304552
+    identity = flood.input_id(CASE)+"/auto"
+    ready = perf_counter()
+    records = table[:hours*flood.HOUR//flood.PERIOD]
+    history = []
+    peak = case.depth.copy()
+    hydraulic = output = checkpoints = setup = 0.
+    expected = np.zeros(2)
+    area = case.grid.areas.sum()
+    cpu = runtime()
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp)
+        with case.solver("rust:cpu", integration="auto") as solver:
+            solver.prepare()
+            constructed = perf_counter()
+            for i, record in enumerate(records):
+                left, right, q, rain = record
+                _forcing(solver, case, record)
+                stats = solver.run_device_loop(duration=right-left)
+                hydraulic += stats["loop_seconds"]
+                setup += stats["interval_seconds"]-stats["loop_seconds"]
+                start = perf_counter()
+                budget, h = solver.cumulative_accounting(return_depth=True)
+                np.maximum(peak, h, out=peak)
+                expected += (right-left)*np.array([q, rain*area/3.6e6])
+                np.testing.assert_allclose([budget["boundary_inflow"], budget["rain"]],
+                                           expected, atol=1.e-6, rtol=1.e-8)
+                assert abs(budget["residual"]) < 1.e-4 and solver.time == right
+                assert stats["pressure_max_residual_ratio"]**2 <= 1.01
+                history.append([right, solver.steps, *(budget[k] for k in flood.BUDGET_KEYS),
+                                h.max(), case.grid.areas[h>=.05].sum()])
+                output += perf_counter()-start
+                # Include one interior checkpoint for an independent restart.
+                if (right % flood.HOUR == 0 and i+1 < len(records)) or i+2 == len(records):
+                    start = perf_counter()
+                    flood.save_progress(path, solver, identity, history, peak)
+                    checkpoints += perf_counter()-start
+                if right % flood.HOUR == 0:
+                    print("hour", json.dumps(dict(time=right, steps=solver.steps, hydraulic_s=hydraulic,
+                          output_s=output, checkpoints_s=checkpoints, budget=budget)), flush=True)
+            state = solver.get_conservative_state().copy()
+            totals = solver.cells.totals.numpy().copy()
+            volumes = solver.get_interval_face_volumes().copy()
+        wall = perf_counter()-loaded
+        worker = runtime()-cpu
+        with case.solver("rust:cpu", integration="auto") as restored:
+            start = perf_counter()
+            previous, maximum = flood.restore_progress(path, restored, identity)
+            restore_s = perf_counter()-start
+            np.testing.assert_array_equal(previous, history[:-1])
+            _forcing(restored, case, records[-1])
+            replayed = restored.run_device_loop(duration=flood.PERIOD)
+            assert restored.time == hours*flood.HOUR and restored.steps == history[-1][1]
+            np.testing.assert_array_equal(state, restored.get_conservative_state())
+            np.testing.assert_array_equal(totals, restored.cells.totals.numpy())
+            np.testing.assert_array_equal(volumes, restored.get_interval_face_volumes())
+            np.testing.assert_array_equal(peak, np.maximum(maximum, state[:, 0]))
+        print("continuation", json.dumps(dict(identity=identity, cells=case.grid.n, hours=hours,
+              steps=history[-1][1], budget=budget, load_s=ready-loaded, prepare_s=constructed-ready,
+              worker_cpu_s=worker, hydraulic_s=hydraulic, binding_and_sync_s=setup, output_s=output,
+              checkpoints_s=checkpoints, wall_s=wall, restored_from_s=previous[-1][0], restore_s=restore_s,
+              bytes=(path/"checkpoint.npz").stat().st_size, replay_s=replayed["loop_seconds"],
+              exact_state_totals_peak_and_faces=True)), flush=True)
+
+
 def rank():
     """Use the same state for all schedules at the start of the high-flow pulse."""
     case, table = flood.read_case(CASE)
@@ -128,12 +259,17 @@ def rank():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=("weekly", "base", "switching", "rank"))
+    parser.add_argument("case", choices=("weekly", "base", "switching", "rank", "restart", "policies"))
+    parser.add_argument("--hours", type=int, default=6)
     parser.add_argument("--method", choices=flood.INTEGRATIONS, default="explicit")
     parser.add_argument("--compare", action="store_true", help="time Warp baseflow for this method too")
     args = parser.parse_args()
     if args.case == "weekly":
         continuous()
+    elif args.case == "policies":
+        policies()
+    elif args.case == "restart":
+        restart(args.hours)
     elif args.case == "rank":
         rank()
     else:
