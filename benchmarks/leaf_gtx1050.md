@@ -63,7 +63,7 @@ cumulative accounting. Two generations protect against partial writes.
 [Paired trials](leaf_predictor_gtx1050.json) on GPU-execution c6035cc5
 with the FloodWarp predictor binding applied to d0dde786 use the same
 60 s diagnostic. Pass `subcycle_predictor="face"` when constructing
-the Vulkan local solver with a subcycle mask. This remembers the last
+a Warp, Rust CPU or direct Vulkan local solver with a subcycle mask. This remembers the last
 accepted face bound only within an output interval. If the cell proposal
 exceeds the saved limit, try 95% of that limit, preserving all CFL checks.
 The standard proposal remains `"cell"`.

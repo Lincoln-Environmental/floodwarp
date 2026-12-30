@@ -763,8 +763,19 @@ def test_leaf_front_face_prediction():
             assert stats["pressure_max_residual_ratio"] <= 1.01
             assert abs(solver.cumulative_accounting()["residual"]) < 1.e-11
             trials[prediction] = stats["rejected_substeps"]
-            states[prediction] = solver.get_conservative_state()[:, 0].copy()
+            accepted = solver.get_conservative_state()
+            states[prediction] = accepted[:, 0].copy()
             assert states[prediction].min() >= 0.
+            reference = create_local_solver(
+                leaves, device="cpu", implicit_gravity=True, subcycle_mask=x < 12.,
+                manning_n=0., maximum_dt=8., subcycle_predictor=prediction,
+            )
+            reference.set_water_depth((x < 10.) * 1.)
+            warp = reference.run_device_loop(duration=3.)
+            for key in ("steps", "substeps", "rejected_substeps"):
+                assert warp[key] == stats[key]
+            np.testing.assert_allclose(reference.get_conservative_state(), accepted,
+                                       rtol=1.e-9, atol=1.e-11)
     assert 0 < trials["face"] < trials["cell"] // 2
     # The inner clocks differ. A 5 ms reference gives maximum errors of
     # 10.18 mm and 8.96 mm for these two choices on this advancing front.

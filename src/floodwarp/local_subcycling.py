@@ -11,7 +11,7 @@ import warp as wp
 
 from . import local_fv2 as fv
 from .leaf_transport import reduction_size
-from .local_fv1 import Cells, Faces, _begin, _draining, _finish
+from .local_fv1 import Cells, Faces, _begin, _draining, _finish, _open_step
 
 wp.set_module_options({"enable_backward": False, "fuse_fp": False})
 
@@ -148,14 +148,36 @@ def _mean(interface: _Interface, f: Faces, ctrl: wp.array(dtype=wp.float64)):
 
 
 @wp.kernel
+def _open_predicted(inner: wp.array(dtype=wp.float64), maximum: wp.float64):
+    # Compare the untruncated cell bound to the previous accepted face
+    # signal. A retry already has a smaller bound from its failed trial.
+    inner[11] = inner[6]
+    _open_step(inner, maximum)
+    if inner[2] > wp.float64(0.0) and inner[7] == wp.float64(0.0):
+        inner[2] = maximum
+
+
+@wp.kernel
+def _cap_predicted(inner: wp.array(dtype=wp.float64)):
+    if inner[7] == wp.float64(0.0):
+        cap = inner[2]
+        if inner[11] > wp.float64(0.0) and cap > inner[11]:
+            cap = wp.float64(0.95) * inner[11]
+        remaining = (inner[1] - inner[0]) + inner[5]
+        inner[2] = wp.min(cap, remaining)
+
+
+@wp.kernel
 def _start_clock(
     outer: wp.array(dtype=wp.float64),
     inner: wp.array(dtype=wp.float64),
     again: wp.array(dtype=wp.int32),
+    steps: wp.array(dtype=wp.float64),
 ):
     for j in range(11):
         inner[j] = wp.float64(0.0)
     inner[1] = outer[2]
+    inner[6] = steps[2]
     again[0] = int(outer[2] > wp.float64(0.0))
 
 
@@ -166,6 +188,8 @@ def _next(
     again: wp.array(dtype=wp.int32),
     steps: wp.array(dtype=wp.float64),
 ):
+    if inner[7] > wp.float64(0.0):
+        steps[1] += wp.float64(1.0)
     if inner[4] != wp.float64(0.0):
         outer[4] = inner[4]
         outer[2] = wp.float64(0.0)
@@ -173,7 +197,10 @@ def _next(
     elif outer[2] > outer[6]:
         again[0] = 0
     elif inner[0] >= inner[1]:
+        # Only a complete, accepted outer transaction can publish a
+        # new face bound. An interface retry keeps the previous value.
         steps[0] = steps[0] + inner[3]
+        steps[2] = inner[6]
         again[0] = 0
 
 
@@ -218,8 +245,9 @@ class Subcycle:
         interface.pressure = wp.empty(
             interface.faces.size, dtype=wp.vec2d, device=device
         )
-        self.ctrl = wp.zeros_like(s.ctrl)
-        self.steps = wp.zeros(1, dtype=wp.float64, device=device)
+        self.ctrl = wp.zeros(12, dtype=wp.float64, device=device)
+        # Accepted inner steps, rejected trials, last accepted face bound.
+        self.steps = wp.zeros(3, dtype=wp.float64, device=device)
         self.again = wp.zeros(1, dtype=wp.int32, device=device)
         self.q = wp.empty(self.cells.size, dtype=wp.vec3d, device=device)
         self.totals = wp.empty(self.cells.size, dtype=wp.vec4d, device=device)
@@ -243,13 +271,17 @@ class Subcycle:
 
     def schedule(self, s):
         if not s.device.is_cuda:
-            return lambda: self.enqueue(s)
+            def run():
+                self.enqueue(s)
+            return run
         if self.graph is None:
             wp.load_module(module=__name__, device=s.device)
             with wp.ScopedCapture(device=s.device) as capture:
                 self.enqueue(s)
             self.graph = capture.graph
-        return lambda: wp.capture_launch(self.graph)
+        def replay():
+            wp.capture_launch(self.graph)
+        return replay
 
     def enqueue(self, s):
         def launch(kernel, n, *args, block_dim=256):
@@ -349,7 +381,7 @@ class Subcycle:
         launch(
             _transaction, self.cells.size, c, self.cells, self.q, self.totals, ctrl, 1
         )
-        launch(_start_clock, 1, ctrl, self.ctrl, self.again)
+        launch(_start_clock, 1, ctrl, self.ctrl, self.again, self.steps)
         wp.capture_while(self.again, while_body=step)
         launch(fv._check, 1, ctrl, 1)
         launch(

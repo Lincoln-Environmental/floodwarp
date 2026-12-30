@@ -115,8 +115,8 @@ class Floodplain:
                 raise ValueError("Measured switching requires native auto integration")
             options["cpu_policy" if device == "rust:cpu" else "switch_policy"] = switch_policy
         if subcycle_predictor != "cell":
-            if device not in ("vulkan", "vulkan:0", "rust:cpu") or integration in ("explicit", "single-packed"):
-                raise ValueError("Face prediction requires native subcycling")
+            if integration in ("explicit", "single-packed"):
+                raise ValueError("Face prediction requires subcycling")
             options["subcycle_predictor"] = subcycle_predictor
         refined = self.grid.widths[:, 0] <= 10.0
         if integration not in ("explicit", "single-packed"):

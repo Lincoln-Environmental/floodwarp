@@ -144,16 +144,23 @@ def test_subcycled_budget_and_rollback(mixed_grid, device, implicit):
     assert np.max(abs(s.step_with_receipt(remaining_time=0.1).defect())) < 1.0e-13
 
 
-def test_dry_front_reaches_large_cells(mixed_grid, device):
+@pytest.mark.parametrize("predictor", ["cell", "face"])
+def test_dry_front_reaches_large_cells(mixed_grid, device, predictor):
     g = mixed_grid
     fast = g.centres[:, 0] < 12.0
     s = create_overland_solver(
-        grid=g, device=device, implicit_gravity=True, subcycle_mask=fast, manning_n=0.0
+        grid=g, device=device, implicit_gravity=True, subcycle_mask=fast, manning_n=0.0,
+        subcycle_predictor=predictor, explicit_maximum_dt=8.0,
     )
     s.set_water_depth((g.centres[:, 0] < 10.0) * 1.0)
     stats = s.run_device_loop(duration=3.0)
     h = s.get_water_depth()
     assert stats["steps"] > 1
+    assert stats["subcycle_predictor"] == predictor
+    if predictor == "face":
+        assert 0 < stats["rejected_substeps"] < stats["substeps"] // 2
+    else:
+        assert stats["rejected_substeps"] > stats["substeps"] // 2
     assert h.min() >= 0.0 and h[~fast].max() > 0.1 and h.max() < 1.1
     assert abs(s.cumulative_accounting()["residual"]) < 1.0e-11
 
@@ -167,6 +174,8 @@ def test_masks(mixed_grid):
         {"implicit_gravity": True, "pressure_mask": np.zeros(g.n, bool)},
         {"implicit_gravity": True, "pressure_mask": ~fast, "subcycle_mask": fast},
         {"subcycle_mask": fast.astype(float)},
+        {"subcycle_predictor": "face"},
+        {"subcycle_mask": fast, "subcycle_predictor": "bad"},
         {"pressure_preconditioner": "packed"},
         {"implicit_gravity": True, "pressure_preconditioner": "invalid"},
     ]:

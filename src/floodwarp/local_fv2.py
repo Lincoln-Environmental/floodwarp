@@ -638,7 +638,12 @@ class _LocalMUSCL(LocalFV1Solver):
             if commands is not None:
                 commands.append(command)
 
-        if not guarded:
+        predicted = subcycle is not None and self.subcycle_predictor == "face"
+        if predicted:
+            from .local_subcycling import _cap_predicted, _open_predicted
+
+            launch(_open_predicted, 1, ctrl, self.maximum_dt)
+        elif not guarded:
             launch(_begin, 1, ctrl, self.maximum_dt)
         if empty:
             # No water, momentum, rain, inflow or stage. Keep the CFL
@@ -650,6 +655,8 @@ class _LocalMUSCL(LocalFV1Solver):
             pressure.propose(self, ctrl, cells, nc)
         elif not guarded:
             launch(_propose, size, c, geom.width, ctrl, gravity, self.cfl, dry, lanes, cells, nc, block_dim=lanes)
+        if predicted:
+            launch(_cap_predicted, 1, ctrl)
         cached = guarded and self._active.regular
         launch(_start, nc, c, self._base, ctrl, gravity, dry, cells, geom.primitive, int(cached))
         size, lanes = reduction_size(nf, self.device)
@@ -705,6 +712,9 @@ class LocalHancockSolver(_LocalMUSCL):
     run_device_loop. The pressure mask defaults to these cells, or all
     cells in single-rate mode. A transfer receipt always uses one common
     step so it describes the actual flux in each direction.
+    The optional subcycle_predictor="face" uses the last accepted fast
+    face signal to cap the next cell proposal within an interval. It
+    leaves all reconstructed face checks active.
     """
     method_name = "fv1_hancock"
 
@@ -716,7 +726,12 @@ class LocalHancockSolver(_LocalMUSCL):
         return object.__new__(cls)
 
     def __init__(self, grid, *, implicit_gravity=False, pressure_mask=None, subcycle_mask=None,
-                 pressure_preconditioner=None, auto_switch=False, **kwargs):
+                 pressure_preconditioner=None, auto_switch=False, subcycle_predictor="cell", **kwargs):
+        if subcycle_predictor not in ("cell", "face"):
+            raise ValueError("Expected cell or face subcycle predictor")
+        if subcycle_predictor == "face" and subcycle_mask is None:
+            raise ValueError("The face predictor requires subcycle_mask")
+        self.subcycle_predictor = subcycle_predictor
         if not isinstance(implicit_gravity, bool):
             raise ValueError("implicit_gravity must be a boolean")  # noqa: TRY004 - same contract as raster Hancock
         if pressure_mask is not None and not implicit_gravity:
@@ -778,11 +793,16 @@ class LocalHancockSolver(_LocalMUSCL):
             schedule = ActiveSchedule(self)
             stats = self._run(duration, max_steps, scheduler=schedule) | schedule.report()
         elif sub is not None:
-            stats = self._run(duration, max_steps, scheduler=lambda *_: (sub.schedule(self), None))
+            def schedule(*_):
+                return sub.schedule(self), None
+
+            stats = self._run(duration, max_steps, scheduler=schedule)
         else:
             return super().run_device_loop(duration=duration, max_steps=max_steps)
         if sub is not None:
-            stats.update(substeps=int(sub.steps.numpy()[0]), subcycle_cells=sub.cells.size)
+            accepted, rejected, _ = sub.steps.numpy()
+            stats.update(substeps=int(accepted), rejected_substeps=int(rejected),
+                         subcycle_cells=sub.cells.size, subcycle_predictor=self.subcycle_predictor)
         return stats
 
 
