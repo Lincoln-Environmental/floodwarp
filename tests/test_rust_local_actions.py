@@ -124,8 +124,14 @@ def test_fixed_local_boundaries_dry_bank(device):
             assert len(op.schedule) == 13
             seed = rng.normal(size=len(op.predictions))
             direction["boundary"] = .001*rng.normal(size=op.boundary.shape)
-            tangent = op.jvp(direction)
             gradient = op.vjp(seed)
+            tangent = op.jvp(direction)
+            if device == "vulkan:0":
+                reverse = op.diagnostics["reverse"]
+                assert reverse["retained_steps"] == min(13, reverse["tape_steps"])
+                if reverse["tape_steps"] >= 13:
+                    assert reverse["additional_forward_steps"] == 0
+                    assert reverse["hydraulic_batches"] < 13
             dot = sum(np.vdot(v, gradient[k]) for k, v in direction.items())
             np.testing.assert_allclose(seed @ tangent, dot, atol=1.e-12)
             controls = dict(fields, boundary=op.boundary)

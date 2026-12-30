@@ -100,6 +100,8 @@ class LocalTrajectory:
         self._plan = solver._surface.from_floodwarp(solver, **options)
         try:
             ready = perf_counter()
+            if solver.backend == "direct_vulkan":
+                setup_transfers = self._plan.take_transfers()
             report = self._plan.record_observations(durations, groups, limit=limit)
             self.predictions = self._read(report.pop("predictions"))
             self.stops = report.pop("stops")
@@ -108,7 +110,11 @@ class LocalTrajectory:
             self.diagnostics = dict(report, prepare_s=ready-start, record_s=perf_counter()-ready,
                                     backend=solver.backend, checkpoints=budget)
             if solver.backend == "direct_vulkan":
-                self.diagnostics["adapter"] = self._plan.settings["device"]
+                self.diagnostics.update(adapter=self._plan.settings["device"],
+                                        pipeline_s=self._plan.settings["pipeline_s"],
+                                        allocated_bytes=self._plan.settings["allocated_bytes"],
+                                        setup_transfers=setup_transfers,
+                                        record_transfers=self._plan.take_transfers())
             else:
                 self.diagnostics["threads"] = solver.threads
         except BaseException:
@@ -162,13 +168,20 @@ class LocalTrajectory:
             result["boundary"] = values
         return result
 
+    def _account(self, kind, stats):
+        if self.diagnostics["backend"] == "direct_vulkan":
+            stats.update(self._plan.take_transfers())
+            if kind == "reverse":
+                stats["additional_forward_steps"] = stats["replay_steps"] - len(self.schedule)
+        self.diagnostics[kind] = stats
+
     def replay(self, *, controls=None):
         """Evaluate absolute replacement fields, retaining the original accepted step lengths."""
         fields = dict(self._controls)
         if controls is not None:
             fields.update(self._validate(controls))
         stats, values = self._plan.fixed_action(controls=self._planes(fields))
-        self.diagnostics["replay"] = stats
+        self._account("replay", stats)
         return self._read(values)
 
     @contextmanager
@@ -186,7 +199,7 @@ class LocalTrajectory:
         controls = self._controls
         stats, values = self._plan.fixed_action(controls=self._planes(controls),
                                                 direction=self._planes(controls, self._validate(direction)))
-        self.diagnostics["tangent"] = stats
+        self._account("tangent", stats)
         return self._read(values, tangent=True)
 
     def vjp(self, forcing, *, fields=None):
@@ -196,7 +209,7 @@ class LocalTrajectory:
         weights = _array(forcing, self.predictions.shape, "observation seed")
         stats, grad = self._plan.fixed_action(controls=self._planes(self._controls),
                                               seed=weights[self._dest]*self._scale, checkpoints=self._budget)
-        self.diagnostics["reverse"] = stats
+        self._account("reverse", stats)
         _, n, slope, rating = self._physical(self._controls)
         db = grad["boundary"]
         db[self._inlet] /= self._length[self._inlet]

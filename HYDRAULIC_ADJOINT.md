@@ -575,7 +575,8 @@ decision itself is returned. Prescribed-clock instability raises an error.
 Local derivatives include all ten explicit substeps, shared mean
 interface discharge, signed momentum, bed force and coupling to the
 pressure solve. Band membership stays fixed for differentiation.
-Refined leaf grids and tiled trajectories remain forward-only on Vulkan.
+Tiled trajectories and refined pressure remain forward-only. See the
+signed-grid section below for refined explicit trajectories.
 
 The small regression `test_gravity_trajectory_transpose_across_method_changes`
 checks a reflected wave, multiple gauges, one retained checkpoint, a
@@ -826,3 +827,36 @@ Run `benchmarks.rust_local_actions.measure("vulkan:0")` on a physical
 adapter to check the prepared 304,552-leaf river. Use `"rust:cpu"`
 for the four-thread reference. The two devices must use the same
 outputs and forcing. The short check covers initial baseflow.
+
+### Refined river history and cost
+
+The [physical GTX 1050 run](benchmarks/leaf_adjoint_gtx1050.json)
+covers eight accepted steps, 12,400 outputs and no rejections. Both
+builds gave the same tangent norm of 1.457555 and directional
+derivative 1.002204, matching the [four-thread CPU reference](benchmarks/rust_local_actions.json).
+The CPU reference ran on a different host. The maximum transpose
+difference across the GPU runs was 3.11e-15.
+
+| Elapsed time in ms | Checkpoint replay | Retained history |
+|---|---:|---:|
+| Record, worker | 73.4 | 69.3 |
+| Fixed replay, worker | 55.3 | 55.9 |
+| Tangent, public call | 159.6 | 128.4 |
+| Reverse, worker | 269.1 | 236.6 |
+| Reverse, public call | 284.2 | 265.3 |
+
+The new plan used 3.91 s of preparation, 3.62 s in pipelines.
+Device allocation for reverse rose from 485 to 522 MB. The default
+64 MiB ring held nine states, enough to consume all eight in one
+reverse submission. The previous worker needed ten extra forward
+steps. Numerical comparison and work counts provide stronger evidence
+than small elapsed differences on this thermally constrained GPU.
+
+The direct worker shares the structured settings
+`DW_VK_SURFACE_TAPE_MIB` and `DW_VK_SURFACE_TAPE_STEPS`. The ring is
+bounded independently of the checkpoint count and always reserves one
+state. The reverse diagnostics include `tape_steps`, `retained_steps`,
+`additional_forward_steps` and `hydraulic_batches`. A batch counts
+hydraulic work, excluding sparse readbacks, checkpoint copies and
+control uploads. Changing a control invalidates the previous history.
+A fresh trial or tangent can supply the history at the new controls.

@@ -1,0 +1,221 @@
+{
+  "hardware": "GeForce GTX 1050 4 GiB, i7-8750H, serial GPU runs under thermal limit. Release Rust Vulkan.",
+  "floodwarp": "7367a890bd8c8a626cac9c18c068b86a1ff8071e plus transfer reporting in this commit",
+  "method": "benchmarks.rust_local_actions.measure(\"vulkan:0\"), explicit, four checkpoints including root, records every 0.5 s through t=4 s. Public call times exclude deliberate thermal waits. Record, replay, tangent and reverse use the same worker. Worker times include requested transfers. Memory counts cover device allocations in that worker.",
+  "reference": "rust_local_actions.json (different CPU host, numerical comparison only)",
+  "binomial": {
+    "diagnostics": {
+      "steps": 8,
+      "rejected_cfl_trials": 0,
+      "loop_seconds": 0.073351421,
+      "action_bytes": 456028976,
+      "prepare_s": 4.2194328700134065,
+      "record_s": 0.08334885098156519,
+      "backend": "direct_vulkan",
+      "checkpoints": 4,
+      "adapter": "NVIDIA GeForce GTX 1050",
+      "pipeline_s": 3.887890646,
+      "allocated_bytes": 429211984,
+      "setup_transfers": {
+        "bulk_upload_bytes": 117253564,
+        "bulk_upload_seconds": 0.027715407,
+        "bulk_download_bytes": 0,
+        "bulk_download_seconds": 0.0
+      },
+      "record_transfers": {
+        "bulk_upload_bytes": 384,
+        "bulk_upload_seconds": 0.0008511090000000001,
+        "bulk_download_bytes": 115680,
+        "bulk_download_seconds": 0.0053010060000000005
+      },
+      "replay": {
+        "replay_steps": 8,
+        "seconds": 0.055258081,
+        "action_bytes": 456028976,
+        "bulk_upload_bytes": 8,
+        "bulk_upload_seconds": 0.000143272,
+        "bulk_download_bytes": 99200,
+        "bulk_download_seconds": 0.007355419
+      },
+      "tangent": {
+        "replay_steps": 8,
+        "seconds": 0.153697439,
+        "action_bytes": 456028976,
+        "bulk_upload_bytes": 2452840,
+        "bulk_upload_seconds": 0.0005434750000000001,
+        "bulk_download_bytes": 99200,
+        "bulk_download_seconds": 0.003830668
+      },
+      "reverse": {
+        "replay_steps": 18,
+        "seconds": 0.269109561,
+        "action_bytes": 485265968,
+        "bulk_upload_bytes": 198576,
+        "bulk_upload_seconds": 0.002229144,
+        "bulk_download_bytes": 17071328,
+        "bulk_download_seconds": 0.004586391,
+        "additional_forward_steps": 10
+      }
+    },
+    "seconds": 4.0,
+    "gauges": 12400,
+    "active": 304552,
+    "wet_over_1cm": 13822,
+    "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+    "construction_s": 0.8078317949839402,
+    "tangent_s": 0.15962469999794848,
+    "adjoint_s": 0.2842452249897178,
+    "prediction_norm": 44.57578564216405,
+    "forecast": 14.59158012144546,
+    "gradient_norm": {
+      "manning": 377.16405186854126,
+      "boundary": 16392.91592715159
+    },
+    "tangent_norm": 1.457555207808569,
+    "direct": 1.0022037573448273,
+    "projected": 1.0022037573448241,
+    "dot_error": 3.1086244689504383e-15,
+    "guard": [
+      [
+        "record",
+        79,
+        3610,
+        1354
+      ],
+      [
+        "replay",
+        80,
+        3167,
+        1569
+      ],
+      [
+        "tangent",
+        79,
+        3167,
+        949
+      ],
+      [
+        "reverse",
+        78,
+        3167,
+        696
+      ]
+    ],
+    "gpu_execution": "e102fbf74d518f0e4724c1858961958698380491",
+    "worker_sha256": "07e123cc66163eb5b9b95e1b66b0b651e9f4406adfe1daacb5da1b2b3f5e40a7",
+    "sampled_max_C": 80,
+    "sampled_min_free_MiB": 3162
+  },
+  "retained": {
+    "diagnostics": {
+      "steps": 8,
+      "rejected_cfl_trials": 0,
+      "loop_seconds": 0.069302698,
+      "action_bytes": 522109808,
+      "prepare_s": 3.910310594976181,
+      "record_s": 0.08016312200925313,
+      "backend": "direct_vulkan",
+      "checkpoints": 4,
+      "adapter": "NVIDIA GeForce GTX 1050",
+      "pipeline_s": 3.6184690919999998,
+      "allocated_bytes": 495292816,
+      "setup_transfers": {
+        "bulk_upload_bytes": 117253564,
+        "bulk_upload_seconds": 0.024270800000000002,
+        "bulk_download_bytes": 0,
+        "bulk_download_seconds": 0.0
+      },
+      "record_transfers": {
+        "bulk_upload_bytes": 448,
+        "bulk_upload_seconds": 0.0025013070000000004,
+        "bulk_download_bytes": 115680,
+        "bulk_download_seconds": 0.004862632
+      },
+      "replay": {
+        "replay_steps": 8,
+        "seconds": 0.05585997,
+        "action_bytes": 522109808,
+        "tape_steps": 9,
+        "hydraulic_batches": 8,
+        "retained_steps": 0,
+        "bulk_upload_bytes": 8,
+        "bulk_upload_seconds": 0.00012156800000000001,
+        "bulk_download_bytes": 99200,
+        "bulk_download_seconds": 0.006961373000000001
+      },
+      "tangent": {
+        "replay_steps": 8,
+        "seconds": 0.12272869,
+        "action_bytes": 522109808,
+        "tape_steps": 9,
+        "hydraulic_batches": 8,
+        "retained_steps": 0,
+        "bulk_upload_bytes": 2452840,
+        "bulk_upload_seconds": 0.0011341460000000002,
+        "bulk_download_bytes": 99200,
+        "bulk_download_seconds": 0.007430422000000001
+      },
+      "reverse": {
+        "replay_steps": 8,
+        "seconds": 0.236614175,
+        "action_bytes": 522109808,
+        "tape_steps": 9,
+        "hydraulic_batches": 1,
+        "retained_steps": 8,
+        "bulk_upload_bytes": 198608,
+        "bulk_upload_seconds": 0.000683669,
+        "bulk_download_bytes": 17071328,
+        "bulk_download_seconds": 0.006872943,
+        "additional_forward_steps": 0
+      }
+    },
+    "seconds": 4.0,
+    "gauges": 12400,
+    "active": 304552,
+    "wet_over_1cm": 13822,
+    "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+    "construction_s": 1.0354651410016231,
+    "tangent_s": 0.12836087998584844,
+    "adjoint_s": 0.2653289249865338,
+    "prediction_norm": 44.57578564216405,
+    "forecast": 14.59158012144546,
+    "gradient_norm": {
+      "manning": 377.16405186854126,
+      "boundary": 16392.91592715159
+    },
+    "tangent_norm": 1.457555207808569,
+    "direct": 1.0022037573448273,
+    "projected": 1.0022037573448241,
+    "dot_error": 3.1086244689504383e-15,
+    "guard": [
+      [
+        "record",
+        79,
+        3610,
+        1493
+      ],
+      [
+        "replay",
+        79,
+        3102,
+        1493
+      ],
+      [
+        "tangent",
+        79,
+        3102,
+        1493
+      ],
+      [
+        "reverse",
+        78,
+        3102,
+        696
+      ]
+    ],
+    "gpu_execution": "760b8c13cea27fc6f3c175ea3285674a41bf0b67",
+    "worker_sha256": "731b8d0fd1bd9d229fa36ae4c7a0df24fde1ec0c2123b81cb5de98c7b9b94eea",
+    "sampled_max_C": 80,
+    "sampled_min_free_MiB": 3102
+  }
+}
