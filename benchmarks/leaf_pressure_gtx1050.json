@@ -1,0 +1,1370 @@
+{
+  "grid": "5/10/20 m, 304552 leaves, 611738 faces, 62620 fast, 26516 pressure rows",
+  "source_trial": "0aad65afc7f31ef8cdc2491200eba139a6e2d60af1c33573a8c4adf51c02d52a",
+  "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+  "start": "longcuda auto 20 s outputs. Reset ledgers, retain h, hu and hv.",
+  "scope": "Two successive 4 s windows, resident plan, 1 s restored warmup. Hydraulic wall includes synchronization and native host mirrors, including first restore. Per-window setter and final extraction timed separately. Wall excludes explicit cooling delays and archives.",
+  "system": "GTX 1050, i7-8750H, FP64, Warp 1.17.0. GPU measured serially. Four CPU threads where included.",
+  "cell_Vulkan": "b96dcda0abce1a604049c8266db20a3880de9877",
+  "cell_Warp": "01cb33cbc60d279feb4595d68caab756770269c4 through 424667541554277c8d2c5434e7d1e13917934d3b",
+  "face_Warp": "3e7ffb573255658a083943c8675f5715c604d422 through 87d80d50ace4b9d59d89d9996082526d54b7089b",
+  "face_Vulkan": "b96dcda0abce1a604049c8266db20a3880de9877",
+  "timing": "Seconds, including timing overlap. Missing counters unavailable. Before GPU and after GPU diagnostics included in interval wall only when performed in run_device_loop.",
+  "crest": {
+    "trial": "795a5b59dc7ca6bfbce717a6fe7ed44530fdaa02e32b2933862cb6ff3335c2f8",
+    "start": "crest_20",
+    "state": "d1377ab02fa47c4e01a4d2abc734bc5e9ed25e4db5bed8ce5af553a1f80d58a1",
+    "inflow_m3_s": 120.0,
+    "rain_mm_h": 9.895833333333332,
+    "results": {
+      "old": {
+        "method": "packed",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "cell",
+        "setup_s": 2.089115627022693,
+        "model_s": 1.7300563449971378,
+        "warmup_s": 0.11351068600197323,
+        "wall_s": 0.5782458139874507,
+        "windows_s": [
+          0.2881177749950439,
+          0.2901280389924068
+        ],
+        "sim_per_wall": 13.83494667230504,
+        "graphs": false,
+        "allocated_bytes": 233947008,
+        "pipeline_s": 1.7819478420000001,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 22,
+        "rejected_substeps": 20,
+        "pressure_solves": 22,
+        "pressure_iterations": 132,
+        "host_state_syncs": 6,
+        "loop_seconds": 0.452076329,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.0038952410000000002,
+        "bulk_download_seconds": 0.012154503,
+        "forcing_s": 0.0033519920252729207,
+        "read_accounting_s": 0.01069387499592267,
+        "max_pressure_ratio": 0.33498078245013124,
+        "max_budget_residual_m3": 9.575160220265388e-09,
+        "outflow_m3": 60.216890254630236,
+        "max_dh_from_cell_multigrid_m": 0.0,
+        "peak_sampled_depth_m": 1.400432297810468,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              8.881784197001252e-16,
+              3.1086244689504383e-15,
+              2.130240428499519e-15
+            ],
+            "rms_depth_m": 2.1195341697288178e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              9.992007221626409e-16,
+              3.552713678800501e-15,
+              2.942091015256665e-15
+            ],
+            "rms_depth_m": 2.69025241752529e-17,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "olddiag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "cell",
+        "setup_s": 0.3552748269867152,
+        "model_s": 2.2544498209899757,
+        "warmup_s": 0.10690545500256121,
+        "wall_s": 0.3982040270057041,
+        "windows_s": [
+          0.21777198801282793,
+          0.1804320389928762
+        ],
+        "sim_per_wall": 20.090203658049404,
+        "graphs": false,
+        "allocated_bytes": 232633680,
+        "pipeline_s": 0.059121405,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 22,
+        "rejected_substeps": 20,
+        "pressure_solves": 22,
+        "pressure_iterations": 124,
+        "host_state_syncs": 6,
+        "loop_seconds": 0.270726997,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.0035449220000000003,
+        "bulk_download_seconds": 0.015778409,
+        "forcing_s": 0.0021337670041248202,
+        "read_accounting_s": 0.023129516979679465,
+        "max_pressure_ratio": 0.9767000742761923,
+        "max_budget_residual_m3": 9.575160220265388e-09,
+        "outflow_m3": 60.216890254630236,
+        "max_dh_from_cell_multigrid_m": 6.343148228893369e-12,
+        "peak_sampled_depth_m": 1.4004322978101311,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              8.881784197001252e-16,
+              2.6645352591003757e-15,
+              1.6792123247455493e-15
+            ],
+            "rms_depth_m": 2.235396788873612e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              1.1102230246251565e-15,
+              3.9968028886505635e-15,
+              2.7634144972310537e-15
+            ],
+            "rms_depth_m": 2.726494635942226e-17,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "cuda": {
+        "method": "packed",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "cell",
+        "setup_s": 8.591014193370938e-06,
+        "model_s": 1.9601396709913388,
+        "warmup_s": 0.15371415799017996,
+        "wall_s": 0.33934669799054973,
+        "windows_s": [
+          0.17850834800628945,
+          0.16083834998426028
+        ],
+        "sim_per_wall": 23.57471001595774,
+        "graphs": true,
+        "steps": 2,
+        "substeps": 22,
+        "pressure_solves": 22,
+        "pressure_iterations": 132,
+        "forcing_s": 0.0030157240107655525,
+        "read_accounting_s": 0.012835759989684448,
+        "max_pressure_ratio": 0.33498078522992913,
+        "max_budget_residual_m3": 9.604264050722122e-09,
+        "outflow_m3": 60.21689025463024,
+        "max_dh_from_cell_multigrid_m": 9.992007221626409e-16,
+        "peak_sampled_depth_m": 1.400432297810468,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "cudadiag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "cell",
+        "setup_s": 1.206898014061153e-05,
+        "model_s": 0.9674129470076878,
+        "warmup_s": 0.07435451800120063,
+        "wall_s": 0.29807676997734234,
+        "windows_s": [
+          0.15734718699241057,
+          0.14072958298493177
+        ],
+        "sim_per_wall": 26.838723462442587,
+        "graphs": true,
+        "steps": 2,
+        "substeps": 22,
+        "pressure_solves": 22,
+        "pressure_iterations": 124,
+        "forcing_s": 0.016669959004502743,
+        "read_accounting_s": 0.009993351006414741,
+        "max_pressure_ratio": 0.976700072152958,
+        "max_budget_residual_m3": 9.575160220265388e-09,
+        "outflow_m3": 60.216890254630236,
+        "max_dh_from_cell_multigrid_m": 6.343148228893369e-12,
+        "peak_sampled_depth_m": 1.4004322978101302,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "vkface": {
+        "method": "packed",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "face",
+        "setup_s": 0.34157914499519393,
+        "model_s": 0.6698303660086822,
+        "warmup_s": 0.12463929498335347,
+        "wall_s": 0.3733510409947485,
+        "windows_s": [
+          0.19339475000742823,
+          0.17995629098732024
+        ],
+        "sim_per_wall": 21.42755509315033,
+        "graphs": false,
+        "allocated_bytes": 233947008,
+        "pipeline_s": 0.052507843,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 22,
+        "rejected_substeps": 5,
+        "pressure_solves": 21,
+        "pressure_iterations": 126,
+        "host_state_syncs": 4,
+        "loop_seconds": 0.260248722,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.003610068,
+        "bulk_download_seconds": 0.017100348,
+        "forcing_s": 0.004236962995491922,
+        "read_accounting_s": 0.011655542009975761,
+        "max_pressure_ratio": 0.32304349097264545,
+        "max_budget_residual_m3": 9.371433407068253e-09,
+        "outflow_m3": 60.21686360128069,
+        "max_dh_from_cell_multigrid_m": 0.003906672415170065,
+        "peak_sampled_depth_m": 1.4011191114477164,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              8.881784197001252e-16,
+              2.6645352591003757e-15,
+              2.0816681711721685e-15
+            ],
+            "rms_depth_m": 2.179337994371209e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              8.881784197001252e-16,
+              3.9968028886505635e-15,
+              2.473715676742927e-15
+            ],
+            "rms_depth_m": 2.83494375680532e-17,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "vkfacediag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "face",
+        "setup_s": 0.3797769559896551,
+        "model_s": 1.620883285999298,
+        "warmup_s": 0.0993598859931808,
+        "wall_s": 0.4231535500148311,
+        "windows_s": [
+          0.17310389102203771,
+          0.2500496589927934
+        ],
+        "sim_per_wall": 18.905666748440627,
+        "graphs": false,
+        "allocated_bytes": 232633680,
+        "pipeline_s": 0.061840279,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 22,
+        "rejected_substeps": 5,
+        "pressure_solves": 21,
+        "pressure_iterations": 118,
+        "host_state_syncs": 4,
+        "loop_seconds": 0.307507528,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.003564975,
+        "bulk_download_seconds": 0.012377571,
+        "forcing_s": 0.0025488829996902496,
+        "read_accounting_s": 0.012548838974907994,
+        "max_pressure_ratio": 0.986100780023356,
+        "max_budget_residual_m3": 9.400537237524986e-09,
+        "outflow_m3": 60.216863601280686,
+        "max_dh_from_cell_multigrid_m": 0.003906672414771273,
+        "peak_sampled_depth_m": 1.4011191114474237,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              8.881784197001252e-16,
+              3.1086244689504383e-15,
+              2.3141211169530607e-15
+            ],
+            "rms_depth_m": 2.0987149227711856e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              1.3322676295501878e-15,
+              3.9968028886505635e-15,
+              2.1649348980190553e-15
+            ],
+            "rms_depth_m": 2.7567843090833957e-17,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "cudaface": {
+        "method": "packed",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "face",
+        "setup_s": 6.318994564935565e-06,
+        "model_s": 0.7726071979850531,
+        "warmup_s": 0.08002677600597963,
+        "wall_s": 0.2900475230126176,
+        "windows_s": [
+          0.1595117399992887,
+          0.1305357830133289
+        ],
+        "sim_per_wall": 27.581687017723592,
+        "graphs": true,
+        "steps": 2,
+        "substeps": 22,
+        "rejected_substeps": 5,
+        "pressure_solves": 21,
+        "pressure_iterations": 126,
+        "forcing_s": 0.020514411007752642,
+        "read_accounting_s": 0.009461685986025259,
+        "max_pressure_ratio": 0.3230434860530206,
+        "max_budget_residual_m3": 9.371433407068253e-09,
+        "outflow_m3": 60.216863601280686,
+        "max_dh_from_cell_multigrid_m": 0.003906672415169732,
+        "peak_sampled_depth_m": 1.4011191114477164,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "cudafacediag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "face",
+        "setup_s": 9.598996257409453e-06,
+        "model_s": 1.8592295499984175,
+        "warmup_s": 1.1434223069809377,
+        "wall_s": 0.23497802601195872,
+        "windows_s": [
+          0.11524021899094805,
+          0.11973780702101067
+        ],
+        "sim_per_wall": 34.04573668344995,
+        "graphs": true,
+        "steps": 2,
+        "substeps": 22,
+        "rejected_substeps": 5,
+        "pressure_solves": 21,
+        "pressure_iterations": 118,
+        "forcing_s": 0.010931345022981986,
+        "read_accounting_s": 0.01302882400341332,
+        "max_pressure_ratio": 0.9861007829234063,
+        "max_budget_residual_m3": 9.371433407068253e-09,
+        "outflow_m3": 60.21686360128071,
+        "max_dh_from_cell_multigrid_m": 0.003906672414771273,
+        "peak_sampled_depth_m": 1.401119111447423,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "fusediag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "cell",
+        "setup_s": 1.9117397440131754,
+        "model_s": 1.9253256630036049,
+        "warmup_s": 0.11647489300230518,
+        "wall_s": 0.3847050530021079,
+        "windows_s": [
+          0.21375042598810978,
+          0.1709546270139981
+        ],
+        "sim_per_wall": 20.79515186392981,
+        "graphs": false,
+        "allocated_bytes": 232633680,
+        "pipeline_s": 1.63786055,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 22,
+        "rejected_substeps": 20,
+        "pressure_solves": 22,
+        "pressure_iterations": 124,
+        "host_state_syncs": 6,
+        "loop_seconds": 0.27879832,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.003979118,
+        "bulk_download_seconds": 0.012361705,
+        "forcing_s": 0.0054614010150544345,
+        "read_accounting_s": 0.005954781983746216,
+        "max_pressure_ratio": 0.9767000742761923,
+        "max_budget_residual_m3": 9.575160220265388e-09,
+        "outflow_m3": 60.216890254630236,
+        "max_dh_from_cell_multigrid_m": 6.343148228893369e-12,
+        "peak_sampled_depth_m": 1.4004322978101311,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              8.881784197001252e-16,
+              2.6645352591003757e-15,
+              1.6792123247455493e-15
+            ],
+            "rms_depth_m": 2.235396788873612e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              1.1102230246251565e-15,
+              3.9968028886505635e-15,
+              2.7634144972310537e-15
+            ],
+            "rms_depth_m": 2.726494635942226e-17,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "fusefacediag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "face",
+        "setup_s": 0.34810821700375527,
+        "model_s": 0.6083261110179592,
+        "warmup_s": 0.128015238995431,
+        "wall_s": 0.3192115439742338,
+        "windows_s": [
+          0.16353608798817731,
+          0.15567545598605648
+        ],
+        "sim_per_wall": 25.061750275064444,
+        "graphs": false,
+        "allocated_bytes": 232633680,
+        "pipeline_s": 0.057278,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 22,
+        "rejected_substeps": 5,
+        "pressure_solves": 21,
+        "pressure_iterations": 118,
+        "host_state_syncs": 4,
+        "loop_seconds": 0.212208476,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.0038563210000000002,
+        "bulk_download_seconds": 0.01251321,
+        "forcing_s": 0.0057323320070281625,
+        "read_accounting_s": 0.012645970011362806,
+        "max_pressure_ratio": 0.986100780023356,
+        "max_budget_residual_m3": 9.400537237524986e-09,
+        "outflow_m3": 60.216863601280686,
+        "max_dh_from_cell_multigrid_m": 0.003906672414771273,
+        "peak_sampled_depth_m": 1.4011191114474237,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              8.881784197001252e-16,
+              3.1086244689504383e-15,
+              2.3141211169530607e-15
+            ],
+            "rms_depth_m": 2.0987149227711856e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              1.3322676295501878e-15,
+              3.9968028886505635e-15,
+              2.1649348980190553e-15
+            ],
+            "rms_depth_m": 2.7567843090833957e-17,
+            "different_1mm": 0
+          }
+        ]
+      }
+    },
+    "difference_vs_explicit_50ms": {
+      "ref0.1": {
+        "maximum_head_mm": 4.422170763826783,
+        "rms_head_mm": 0.02499715455481282,
+        "different_1mm": 0,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.01851390154924737,
+          0.0056492220597921805
+        ],
+        "peak_cell": 146580,
+        "method": "explicit",
+        "maximum_dt": 0.1,
+        "device": "rust:cpu",
+        "outer_steps": 80,
+        "inner_steps": 0
+      },
+      "old": {
+        "maximum_head_mm": 44.7172715305133,
+        "rms_head_mm": 0.3129826083785548,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.16994248286171332,
+          0.06934879783652781
+        ],
+        "peak_cell": 146597,
+        "method": "packed",
+        "maximum_dt": null,
+        "device": "vulkan:0",
+        "outer_steps": 2,
+        "inner_steps": 22
+      },
+      "vkface": {
+        "maximum_head_mm": 45.321559138810194,
+        "rms_head_mm": 0.3172603843362857,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.1877302303334052,
+          0.06961497373803299
+        ],
+        "peak_cell": 146605,
+        "method": "packed",
+        "maximum_dt": null,
+        "device": "vulkan:0",
+        "outer_steps": 2,
+        "inner_steps": 22
+      },
+      "vkfacediag": {
+        "maximum_head_mm": 45.3215591384114,
+        "rms_head_mm": 0.31726038434076487,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.18773023033179426,
+          0.06961497373676029
+        ],
+        "peak_cell": 146605,
+        "method": "diagonal",
+        "maximum_dt": null,
+        "device": "vulkan:0",
+        "outer_steps": 2,
+        "inner_steps": 22
+      },
+      "olddiag": {
+        "maximum_head_mm": 44.717271530496646,
+        "rms_head_mm": 0.3129826083812183,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.16994248285880909,
+          0.06934879783554959
+        ],
+        "peak_cell": 146597,
+        "method": "diagonal",
+        "maximum_dt": null,
+        "device": "vulkan:0",
+        "outer_steps": 2,
+        "inner_steps": 22
+      },
+      "cross-packed": {
+        "maximum_head_mm": 29.387094197569464,
+        "rms_head_mm": 0.2297314286568354,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.12952023961953651,
+          0.05250456400423653
+        ],
+        "peak_cell": 146597,
+        "method": "packed",
+        "maximum_dt": 0.5,
+        "device": "rust:cpu",
+        "outer_steps": 16,
+        "inner_steps": 32
+      },
+      "cross-subcycled": {
+        "maximum_head_mm": 15.937751694116765,
+        "rms_head_mm": 0.10254653695637592,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.07300665120445093,
+          0.02415579640055987
+        ],
+        "peak_cell": 152370,
+        "method": "subcycled",
+        "maximum_dt": null,
+        "device": "rust:cpu",
+        "outer_steps": 2,
+        "inner_steps": 30
+      },
+      "cross-single-packed": {
+        "maximum_head_mm": 44.71727153051308,
+        "rms_head_mm": 0.3129826061679799,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.16994248286171354,
+          0.06934879783652798
+        ],
+        "peak_cell": 146597,
+        "method": "single-packed",
+        "maximum_dt": null,
+        "device": "rust:cpu",
+        "outer_steps": 22,
+        "inner_steps": 0
+      },
+      "cross-explicit": {
+        "maximum_head_mm": 15.937751694116765,
+        "rms_head_mm": 0.10254653006111623,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.07300665120445093,
+          0.02415579640055987
+        ],
+        "peak_cell": 152370,
+        "method": "explicit",
+        "maximum_dt": null,
+        "device": "rust:cpu",
+        "outer_steps": 30,
+        "inner_steps": 0
+      }
+    }
+  },
+  "recession": {
+    "trial": "92ab59c994a46cd2575288769d3dc403f8d6c24f9099aab09c436d68472c0146",
+    "start": "high_river_240",
+    "state": "93e74e40281715057e60b0408cacaacc002ef19c148e01234536baaece20d549",
+    "inflow_m3_s": 7.317073170731708,
+    "rain_mm_h": 0.0,
+    "results": {
+      "old": {
+        "method": "packed",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "cell",
+        "setup_s": 0.43176051700720564,
+        "model_s": 0.7824735749745741,
+        "warmup_s": 0.07411650900030509,
+        "wall_s": 0.4309634230157826,
+        "windows_s": [
+          0.1806875710026361,
+          0.2502758520131465
+        ],
+        "sim_per_wall": 18.56306028019233,
+        "graphs": false,
+        "allocated_bytes": 233947008,
+        "pipeline_s": 0.062407575,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 14,
+        "rejected_substeps": 11,
+        "pressure_solves": 13,
+        "pressure_iterations": 91,
+        "host_state_syncs": 4,
+        "loop_seconds": 0.298823099,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.0038149650000000005,
+        "bulk_download_seconds": 0.018026131,
+        "forcing_s": 0.004372133989818394,
+        "read_accounting_s": 0.011974312976235524,
+        "max_pressure_ratio": 0.3383679000719288,
+        "max_budget_residual_m3": 9.89530235528946e-10,
+        "outflow_m3": 60.36123419533588,
+        "max_dh_from_cell_multigrid_m": 0.0,
+        "peak_sampled_depth_m": 1.9035387543188274,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              1.1102230246251565e-15,
+              2.6645352591003757e-15,
+              1.887379141862766e-15
+            ],
+            "rms_depth_m": 2.696013200022691e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              1.3322676295501878e-15,
+              4.440892098500626e-15,
+              2.060851489460447e-15
+            ],
+            "rms_depth_m": 2.8631086570372275e-17,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "olddiag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "cell",
+        "setup_s": 0.435926495003514,
+        "model_s": 0.6338538020208944,
+        "warmup_s": 0.06366993600386195,
+        "wall_s": 0.4089644089981448,
+        "windows_s": [
+          0.27372947699041106,
+          0.13523493200773373
+        ],
+        "sim_per_wall": 19.56160444278732,
+        "graphs": false,
+        "allocated_bytes": 232633680,
+        "pipeline_s": 0.077785694,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 14,
+        "rejected_substeps": 11,
+        "pressure_solves": 13,
+        "pressure_iterations": 118,
+        "host_state_syncs": 4,
+        "loop_seconds": 0.285035195,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.003521313,
+        "bulk_download_seconds": 0.016391979,
+        "forcing_s": 0.004386075015645474,
+        "read_accounting_s": 0.008222075004596263,
+        "max_pressure_ratio": 0.8664589847262432,
+        "max_budget_residual_m3": 1.0186340659856796e-09,
+        "outflow_m3": 60.36123419533589,
+        "max_dh_from_cell_multigrid_m": 3.885070043452288e-11,
+        "peak_sampled_depth_m": 1.9035387543166642,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              8.881784197001252e-16,
+              2.6645352591003757e-15,
+              5.200700980978468e-15
+            ],
+            "rms_depth_m": 2.808875151690631e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              1.5543122344752192e-15,
+              4.440892098500626e-15,
+              3.1988300897012323e-15
+            ],
+            "rms_depth_m": 2.880339819134289e-17,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "cuda": {
+        "method": "packed",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "cell",
+        "setup_s": 8.620991138741374e-06,
+        "model_s": 0.9566206680028699,
+        "warmup_s": 0.06891960199573077,
+        "wall_s": 0.2597360820218455,
+        "windows_s": [
+          0.1346638340037316,
+          0.1250722480181139
+        ],
+        "sim_per_wall": 30.80049540181771,
+        "graphs": true,
+        "steps": 2,
+        "substeps": 14,
+        "pressure_solves": 13,
+        "pressure_iterations": 91,
+        "forcing_s": 0.01502806498319842,
+        "read_accounting_s": 0.02276043000165373,
+        "max_pressure_ratio": 0.3383678733704317,
+        "max_budget_residual_m3": 9.89530235528946e-10,
+        "outflow_m3": 60.36123419533588,
+        "max_dh_from_cell_multigrid_m": 1.3322676295501878e-15,
+        "peak_sampled_depth_m": 1.903538754318827,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "cudadiag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "cell",
+        "setup_s": 6.538990419358015e-06,
+        "model_s": 1.2356710669992026,
+        "warmup_s": 0.06223528500413522,
+        "wall_s": 0.23337621602695435,
+        "windows_s": [
+          0.12124150802264921,
+          0.11213470800430514
+        ],
+        "sim_per_wall": 34.27941431305074,
+        "graphs": true,
+        "steps": 2,
+        "substeps": 14,
+        "pressure_solves": 13,
+        "pressure_iterations": 118,
+        "forcing_s": 0.012892218976048753,
+        "read_accounting_s": 0.012902648973977193,
+        "max_pressure_ratio": 0.8664589829381892,
+        "max_budget_residual_m3": 9.89530235528946e-10,
+        "outflow_m3": 60.361234195335896,
+        "max_dh_from_cell_multigrid_m": 3.885047838991795e-11,
+        "peak_sampled_depth_m": 1.9035387543166638,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "vkface": {
+        "method": "packed",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "face",
+        "setup_s": 0.33147600101074204,
+        "model_s": 0.7333678459981456,
+        "warmup_s": 0.07364275399595499,
+        "wall_s": 0.39903712103841826,
+        "windows_s": [
+          0.19487384802778251,
+          0.20416327301063575
+        ],
+        "sim_per_wall": 20.048260119713976,
+        "graphs": false,
+        "allocated_bytes": 233947008,
+        "pipeline_s": 0.05110524,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 16,
+        "rejected_substeps": 2,
+        "pressure_solves": 14,
+        "pressure_iterations": 96,
+        "host_state_syncs": 3,
+        "loop_seconds": 0.23853702599999999,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.003937218,
+        "bulk_download_seconds": 0.017436541,
+        "forcing_s": 0.004712417023256421,
+        "read_accounting_s": 0.013614468014566228,
+        "max_pressure_ratio": 0.6184440476642693,
+        "max_budget_residual_m3": 8.149072527885437e-10,
+        "outflow_m3": 60.361514041827604,
+        "max_dh_from_cell_multigrid_m": 0.009498322984407226,
+        "peak_sampled_depth_m": 1.9052502614505218,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              1.1102230246251565e-15,
+              2.6645352591003757e-15,
+              1.9532986339498848e-15
+            ],
+            "rms_depth_m": 2.825036548212082e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              1.3322676295501878e-15,
+              3.552713678800501e-15,
+              2.8831104170734534e-15
+            ],
+            "rms_depth_m": 3.316911805644296e-17,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "vkfacediag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "face",
+        "setup_s": 0.37278607397456653,
+        "model_s": 0.6375073750095908,
+        "warmup_s": 0.06512456201016903,
+        "wall_s": 0.26600390500971116,
+        "windows_s": [
+          0.14617591400747187,
+          0.11982799100223929
+        ],
+        "sim_per_wall": 30.07474645798128,
+        "graphs": false,
+        "allocated_bytes": 232633680,
+        "pipeline_s": 0.052105312,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 16,
+        "rejected_substeps": 2,
+        "pressure_solves": 14,
+        "pressure_iterations": 122,
+        "host_state_syncs": 4,
+        "loop_seconds": 0.148047274,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.0036707770000000005,
+        "bulk_download_seconds": 0.013497876,
+        "forcing_s": 0.00608721500611864,
+        "read_accounting_s": 0.009131594008067623,
+        "max_pressure_ratio": 0.8658028155053672,
+        "max_budget_residual_m3": 8.149072527885437e-10,
+        "outflow_m3": 60.36151404182736,
+        "max_dh_from_cell_multigrid_m": 0.009498322983647167,
+        "peak_sampled_depth_m": 1.9052502614465214,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              1.1102230246251565e-15,
+              2.6645352591003757e-15,
+              1.7590096046404824e-15
+            ],
+            "rms_depth_m": 2.994546905137029e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              1.1102230246251565e-15,
+              4.440892098500626e-15,
+              2.0712598303163077e-15
+            ],
+            "rms_depth_m": 3.4065897056776495e-17,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "cudaface": {
+        "method": "packed",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "face",
+        "setup_s": 1.1841999366879463e-05,
+        "model_s": 0.7689238709863275,
+        "warmup_s": 0.07271519300411455,
+        "wall_s": 0.2212877799756825,
+        "windows_s": [
+          0.1134332159999758,
+          0.1078545639757067
+        ],
+        "sim_per_wall": 36.152018881833996,
+        "graphs": true,
+        "steps": 2,
+        "substeps": 16,
+        "rejected_substeps": 2,
+        "pressure_solves": 14,
+        "pressure_iterations": 96,
+        "forcing_s": 0.012112947006244212,
+        "read_accounting_s": 0.011015835014404729,
+        "max_pressure_ratio": 0.618444059087408,
+        "max_budget_residual_m3": 8.149072527885437e-10,
+        "outflow_m3": 60.36151404182762,
+        "max_dh_from_cell_multigrid_m": 0.009498322984407448,
+        "peak_sampled_depth_m": 1.9052502614505218,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "cudafacediag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "face",
+        "setup_s": 5.804002285003662e-06,
+        "model_s": 0.6663025209854823,
+        "warmup_s": 0.06267314101569355,
+        "wall_s": 0.20697324196225964,
+        "windows_s": [
+          0.11382027398212813,
+          0.0931529679801315
+        ],
+        "sim_per_wall": 38.65233942394715,
+        "graphs": true,
+        "steps": 2,
+        "substeps": 16,
+        "rejected_substeps": 2,
+        "pressure_solves": 14,
+        "pressure_iterations": 122,
+        "forcing_s": 0.0058715640334412456,
+        "read_accounting_s": 0.00915180699666962,
+        "max_pressure_ratio": 0.8658028134969514,
+        "max_budget_residual_m3": 8.149072527885437e-10,
+        "outflow_m3": 60.36151404182739,
+        "max_dh_from_cell_multigrid_m": 0.009498322983647167,
+        "peak_sampled_depth_m": 1.9052502614465212,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rms_depth_m": 0.0,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "fusediag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "cell",
+        "setup_s": 0.41054477999568917,
+        "model_s": 0.7896818069857545,
+        "warmup_s": 0.0664327529957518,
+        "wall_s": 0.2976409580151085,
+        "windows_s": [
+          0.16478610300691798,
+          0.1328548550081905
+        ],
+        "sim_per_wall": 26.878021268813125,
+        "graphs": false,
+        "allocated_bytes": 232633680,
+        "pipeline_s": 0.076727609,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 14,
+        "rejected_substeps": 11,
+        "pressure_solves": 13,
+        "pressure_iterations": 118,
+        "host_state_syncs": 4,
+        "loop_seconds": 0.16743256299999998,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.004078727000000001,
+        "bulk_download_seconds": 0.0136448,
+        "forcing_s": 0.004423125006724149,
+        "read_accounting_s": 0.011812678974820301,
+        "max_pressure_ratio": 0.8664589847262432,
+        "max_budget_residual_m3": 1.0186340659856796e-09,
+        "outflow_m3": 60.36123419533589,
+        "max_dh_from_cell_multigrid_m": 3.885070043452288e-11,
+        "peak_sampled_depth_m": 1.9035387543166642,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              8.881784197001252e-16,
+              2.6645352591003757e-15,
+              5.200700980978468e-15
+            ],
+            "rms_depth_m": 2.808875151690631e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              1.5543122344752192e-15,
+              4.440892098500626e-15,
+              3.1988300897012323e-15
+            ],
+            "rms_depth_m": 2.880339819134289e-17,
+            "different_1mm": 0
+          }
+        ]
+      },
+      "fusefacediag": {
+        "method": "diagonal",
+        "device": "NVIDIA GeForce GTX 1050",
+        "predictor": "face",
+        "setup_s": 0.3651885610015597,
+        "model_s": 0.5829975029919297,
+        "warmup_s": 0.06283995500416495,
+        "wall_s": 0.27638571299030446,
+        "windows_s": [
+          0.18367379700066522,
+          0.09271191598963924
+        ],
+        "sim_per_wall": 28.945056216710586,
+        "graphs": false,
+        "allocated_bytes": 232633680,
+        "pipeline_s": 0.05150078,
+        "steps": 2,
+        "rejected_cfl_trials": 0,
+        "substeps": 16,
+        "rejected_substeps": 2,
+        "pressure_solves": 14,
+        "pressure_iterations": 122,
+        "host_state_syncs": 4,
+        "loop_seconds": 0.143638235,
+        "bulk_upload_bytes": 17054992,
+        "bulk_download_bytes": 34109824,
+        "bulk_upload_seconds": 0.0038688230000000004,
+        "bulk_download_seconds": 0.013133572,
+        "forcing_s": 0.004271181998774409,
+        "read_accounting_s": 0.009918171970639378,
+        "max_pressure_ratio": 0.8658028155053672,
+        "max_budget_residual_m3": 8.149072527885437e-10,
+        "outflow_m3": 60.36151404182736,
+        "max_dh_from_cell_multigrid_m": 0.009498322983647167,
+        "peak_sampled_depth_m": 1.9052502614465214,
+        "vs_matched_cuda": [
+          {
+            "components_max": [
+              1.1102230246251565e-15,
+              2.6645352591003757e-15,
+              1.7590096046404824e-15
+            ],
+            "rms_depth_m": 2.994546905137029e-17,
+            "different_1mm": 0
+          },
+          {
+            "components_max": [
+              1.1102230246251565e-15,
+              4.440892098500626e-15,
+              2.0712598303163077e-15
+            ],
+            "rms_depth_m": 3.4065897056776495e-17,
+            "different_1mm": 0
+          }
+        ]
+      }
+    },
+    "difference_vs_explicit_50ms": {
+      "ref0.1": {
+        "maximum_head_mm": 3.812245307209805,
+        "rms_head_mm": 0.042201698868385804,
+        "different_1mm": 0,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.021226071230678212,
+          0.01273315383042789
+        ],
+        "peak_cell": 152319,
+        "method": "explicit",
+        "maximum_dt": 0.1,
+        "device": "rust:cpu",
+        "outer_steps": 80,
+        "inner_steps": 0
+      },
+      "old": {
+        "maximum_head_mm": 64.8698885353256,
+        "rms_head_mm": 0.5687856583321684,
+        "different_1mm": 3,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.19773773869968714,
+          0.47069350231645213
+        ],
+        "peak_cell": 146526,
+        "method": "packed",
+        "maximum_dt": null,
+        "device": "vulkan:0",
+        "outer_steps": 2,
+        "inner_steps": 14
+      },
+      "vkface": {
+        "maximum_head_mm": 65.90246499553487,
+        "rms_head_mm": 0.5655333395782491,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.2030107612241956,
+          0.48306326690273793
+        ],
+        "peak_cell": 146526,
+        "method": "packed",
+        "maximum_dt": null,
+        "device": "vulkan:0",
+        "outer_steps": 2,
+        "inner_steps": 16
+      },
+      "vkfacediag": {
+        "maximum_head_mm": 65.90246499520048,
+        "rms_head_mm": 0.5655333396159988,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.2030107612094516,
+          0.48306326690299595
+        ],
+        "peak_cell": 146526,
+        "method": "diagonal",
+        "maximum_dt": null,
+        "device": "vulkan:0",
+        "outer_steps": 2,
+        "inner_steps": 16
+      },
+      "olddiag": {
+        "maximum_head_mm": 64.86988853180331,
+        "rms_head_mm": 0.568785658364252,
+        "different_1mm": 3,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.19773773869351874,
+          0.4706935023270191
+        ],
+        "peak_cell": 146526,
+        "method": "diagonal",
+        "maximum_dt": null,
+        "device": "vulkan:0",
+        "outer_steps": 2,
+        "inner_steps": 14
+      },
+      "cross-packed": {
+        "maximum_head_mm": 62.91496528382101,
+        "rms_head_mm": 0.5500064280887461,
+        "different_1mm": 3,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.17800882467435863,
+          0.520005375754911
+        ],
+        "peak_cell": 146526,
+        "method": "packed",
+        "maximum_dt": 0.5,
+        "device": "rust:cpu",
+        "outer_steps": 16,
+        "inner_steps": 17
+      },
+      "cross-subcycled": {
+        "maximum_head_mm": 18.167895134370447,
+        "rms_head_mm": 0.19013222469117672,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.09246012777023882,
+          0.06515866397592263
+        ],
+        "peak_cell": 152290,
+        "method": "subcycled",
+        "maximum_dt": null,
+        "device": "rust:cpu",
+        "outer_steps": 2,
+        "inner_steps": 28
+      },
+      "cross-single-packed": {
+        "maximum_head_mm": 64.86988853532583,
+        "rms_head_mm": 0.5687856469779673,
+        "different_1mm": 3,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.19773773869968758,
+          0.4706935023164517
+        ],
+        "peak_cell": 146526,
+        "method": "single-packed",
+        "maximum_dt": null,
+        "device": "rust:cpu",
+        "outer_steps": 14,
+        "inner_steps": 0
+      },
+      "cross-explicit": {
+        "maximum_head_mm": 18.167895134370447,
+        "rms_head_mm": 0.19013218580120173,
+        "different_1mm": 2,
+        "different_5cm": 0,
+        "max_momentum_differences": [
+          0.09246012777023882,
+          0.06515866397592263
+        ],
+        "peak_cell": 152290,
+        "method": "explicit",
+        "maximum_dt": null,
+        "device": "rust:cpu",
+        "outer_steps": 28,
+        "inner_steps": 0
+      }
+    }
+  },
+  "fused_Vulkan": "e4c6b4ef08ae86f7f8be092bd5498ad72b2cde04 plus diagonal PCG pair reduction in this series",
+  "methods": "old and cuda are cell multigrid, vkface and cudaface are face multigrid. diag suffix selects one-level preconditioning. fuse prefix indicates the new Vulkan single-level reduction.",
+  "accuracy_reference": "Final values after 8 s vs Rust CPU dense explicit capped at 50 ms. 13aed541d2f5e35f4072ef8a097f5c9f0bd94063 with bed gauges as in 62881765. Four threads, thermal pauses, accuracy only."
+}

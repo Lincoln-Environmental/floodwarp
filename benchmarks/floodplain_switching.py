@@ -2,6 +2,7 @@
 """Time local Hancock through a river flood and a second shower without resets."""
 
 import argparse
+from dataclasses import replace
 import hashlib
 import json
 import platform
@@ -63,15 +64,36 @@ def windows(phases, maximum):
     return result
 
 
+def pressure_window(case, table, identity, source, phase):
+    """Start a short comparison from the same saved one-hour hydrograph state."""
+    previous = {"crest": "crest_20", "recession": "high_river_240"}[phase]
+    receipt = json.loads((source / "auto.json").read_text())
+    if receipt["inputs"] != identity or receipt["method"] != "auto":
+        raise ValueError("Pressure window requires the corresponding auto hydrograph")
+    record = next(row for row in receipt["intervals"] if row["phase"] == previous)
+    with np.load(source / f"auto_{previous}.npz", allow_pickle=False) as stored:
+        state = stored["q"]
+        if (str(stored["key"]) != receipt["trial_sha256"]
+                or hashlib.sha256(state.tobytes()).hexdigest() != record["state_sha256"]):
+            raise ValueError("Pressure window state does not match its receipt")
+    start = replace(case, depth=state[:, 0].copy(), hu=state[:, 1].copy(), hv=state[:, 2].copy())
+    _, _, flow, rain = next(row for row in hydrograph(table) if row[0] == phase)
+    return start, windows([(phase, 8, flow, rain)], 4)
+
+
 def benchmark(case, phases, method, device, directory, identity, *,
               reference="explicit", reference_dir=None, before_interval=None,
               resume=False, short=False, compact=True,
-              switch_policy="hydraulic", subcycle_predictor="cell"):
+              switch_policy="hydraulic", subcycle_predictor="cell", maximum_dt=None):
+    if maximum_dt is not None and (not np.isfinite(maximum_dt) or maximum_dt <= 0.):
+        raise ValueError("Expected a positive finite maximum timestep")
     clock = perf_counter()
     s = case.solver(
         device, integration=method, switch_policy=switch_policy,
         subcycle_predictor=subcycle_predictor,
     )
+    if maximum_dt is not None:
+        s.maximum_dt = maximum_dt
     built = perf_counter()
     native = getattr(s, "backend", None) in ("direct_vulkan", "rust_cpu")
     backend = s.prepare() if native else {"device": wp.get_device(s.device).name}
@@ -96,6 +118,7 @@ def benchmark(case, phases, method, device, directory, identity, *,
     ).hexdigest()
     report = {
         "method": method,
+        "maximum_dt": maximum_dt,
         "compact_explicit": compact,
         "switch_policy": switch_policy,
         "subcycle_predictor": subcycle_predictor,
@@ -131,6 +154,7 @@ def benchmark(case, phases, method, device, directory, identity, *,
             or report["device"] != device
             or report["reference"] != reference
             or report["method"] != method
+            or report.get("maximum_dt") != maximum_dt
             or report["compact_explicit"] != compact
             or report.get("switch_policy", "hydraulic") != switch_policy
             or report.get("subcycle_predictor", "cell") != subcycle_predictor
@@ -252,26 +276,38 @@ def main():
     parser.add_argument("--dense-explicit", action="store_true")
     parser.add_argument("--switch-policy", choices=("hydraulic", "measured"), default="hydraulic")
     parser.add_argument("--subcycle-predictor", choices=("cell", "face"), default="cell")
+    parser.add_argument("--pressure-window", choices=("crest", "recession"))
+    parser.add_argument("--hydrograph-dir", type=Path)
+    parser.add_argument("--maximum-dt", type=float)
     args = parser.parse_args()
+    if (args.pressure_window is None) != (args.hydrograph_dir is None):
+        parser.error("Supply --pressure-window and --hydrograph-dir together")
+    if args.pressure_window and (args.diagnostic or args.output_seconds is not None):
+        parser.error("A pressure window has two fixed four-second output intervals")
     args.output.mkdir(exist_ok=True, parents=True)
     case, table = flood.read_case(CASE)
-    phases = diagnostic(table) if args.diagnostic else hydrograph(table)
+    identity = flood.input_id(CASE)
+    if args.pressure_window:
+        case, phases = pressure_window(case, table, identity, args.hydrograph_dir, args.pressure_window)
+    else:
+        phases = windows(diagnostic(table) if args.diagnostic else hydrograph(table), args.output_seconds)
     results = {}
     for method in args.methods:
         results[method] = benchmark(
             case,
-            windows(phases, args.output_seconds),
+            phases,
             method,
             args.device,
             args.output,
-            flood.input_id(CASE),
+            identity,
             reference=args.reference,
             reference_dir=args.reference_dir,
             resume=args.resume,
-            short=args.diagnostic,
+            short=args.diagnostic or bool(args.pressure_window),
             compact=not args.dense_explicit,
             switch_policy=args.switch_policy,
             subcycle_predictor=args.subcycle_predictor,
+            maximum_dt=args.maximum_dt,
         )
     for method, report in results.items():
         wall = report["wall_s"]

@@ -252,3 +252,29 @@ def test_leaf_switch_measured_schedule(strip, fraction):
             manual.run_device_loop(duration=.05*sample["steps"], sparse=mode == "compact")
             q = manual.get_conservative_state()
         np.testing.assert_allclose(solver.get_conservative_state(), q, rtol=0., atol=2.e-12)
+
+
+@pytest.mark.parametrize("device", ["vulkan:0", "rust:cpu"])
+def test_leaf_switch_surveys_across_short_gauge_windows(strip, device):
+    flag = "FLOODWARP_VULKAN" if device == "vulkan:0" else "FLOODWARP_RUST_CPU"
+    if os.getenv(flag) != "1":
+        pytest.skip(f"Requires {flag}=1")
+    x, y = strip.centres.T
+    policy = dict(switch_policy="measured") if device == "vulkan:0" else dict(cpu_policy="measured")
+    with create_local_solver(strip, device=device, implicit_gravity=True, auto_switch=True,
+                             pressure_mask=x < 20, subcycle_mask=x < 50, maximum_dt=.05, **policy) as solver:
+        solver.set_water_depth(.5 + .005*np.sin(y))
+        before = solver.get_conservative_state().copy()
+        options = dict(times=np.arange(1, 9)/32., gauges=[("depth", [0, 117])])
+        failure = ArithmeticError if device == "vulkan:0" else RuntimeError
+        with pytest.raises(failure, match="step limit"):
+            solver.run_gauges(max_steps=5, **options)
+        np.testing.assert_array_equal(before, solver.get_conservative_state())
+        stats = solver.run_gauges(**options)
+        assert stats["steps"] == 8
+        assert [event["mode"] for event in stats["schedules"]] == [
+            "packed", "packed", "subcycled", "subcycled", "single-packed", "single-packed",
+            "dense", "dense",
+        ]
+        np.testing.assert_array_equal(stats["gauges"][-1], solver.get_conservative_state()[[0, 117], 0])
+        assert abs(solver.cumulative_accounting()["residual"]) < 1.e-10

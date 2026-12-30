@@ -226,3 +226,71 @@ were 27.39 mm and 0.166 mm. The 1 mm classification matched at all
 three samples. Maximum cumulative imbalance was 1.74e-8 m³ or less.
 Keep the hydraulic selector as default. A timing survey changes the
 simulated trajectory even when it finds no faster method.
+
+## Replaying the crest and recession from common states
+
+The [eight-second comparisons](leaf_pressure_gtx1050.json) use the CUDA
+hour at 920 s (peak rain, 120 m³/s inflow) and 1260 s (switch to no
+rain and 7.317 m³/s). Restore all conservative fields and start new
+ledgers. Each measurement follows a one-second warmup and restore.
+Two 4 s windows include full state exchange. Deliberate cooling pauses,
+setup and budget extraction are separate. All GPU runs used the same
+GTX 1050 serially in FP64, with graphs on CUDA.
+
+| Method | Crest CUDA / Vulkan s | Recession CUDA / Vulkan s |
+|---|---:|---:|
+| Three levels, cell predictor | 0.339 / 0.578 | 0.260 / 0.431 |
+| Three levels, face predictor | 0.290 / 0.373 | 0.221 / 0.399 |
+| Diagonal, cell predictor | 0.298 / 0.385 | 0.233 / 0.298 |
+| Diagonal, face predictor | 0.235 / 0.319 | 0.207 / 0.276 |
+
+The diagonal rows use the combined Vulkan reduction. The four earlier
+diagonal trials took 1.496 s in total versus 1.278 s with fusion.
+The recession face trial alone was slightly slower (0.266 to 0.276 s).
+The face predictor cut rejected substeps from 20 to 5 at the crest and
+11 to 2 in recession. Matched CUDA and Vulkan depths agreed within
+2e-15 m at both outputs. The largest absolute water imbalance was
+9.61e-9 m³ or less. CUDA remained faster on these windows. Do not
+assume the cheaper diagonal treatment will win on stiffer systems.
+
+| Final depth difference vs 50 ms explicit, maximum / RMS mm | Crest | Recession |
+|---|---:|---:|
+| 100 ms explicit | 4.42 / 0.025 | 3.81 / 0.042 |
+| Explicit, single rate or local subcycling | 15.94 / 0.103 | 18.17 / 0.190 |
+| Packed pressure, single rate or local subcycling | 44.72 / 0.313 | 64.87 / 0.569 |
+| Packed pressure, 500 ms outer cap | 29.39 / 0.230 | 62.91 / 0.550 |
+| Packed pressure, face predictor | 45.32 / 0.317 | 65.90 / 0.566 |
+
+The four-thread Rust reference is a refinement check with residual
+temporal error. All variants agree at 5 cm, with up to three leaf
+disagreements at 1 mm. Local peak discrepancies at these output times
+depend on the split and hydraulic clock. They persist with single-rate
+pressure and are much larger than device differences. For depth-sensitive
+work compare with refined explicit integration before choosing pressure.
+The cap changes the outer partition and can reduce the substep count.
+
+Retain the hourly output files (including the saved states) from the
+20 s CUDA command above. Substitute recession for crest for the second test.
+
+```sh
+python -m benchmarks.floodplain_switching --device vulkan:0 \
+  --pressure-window crest --hydrograph-dir CUDAHOUR --methods packed \
+  --reference packed --output BASE
+python -m benchmarks.floodplain_switching --device cuda:0 \
+  --pressure-window crest --hydrograph-dir CUDAHOUR --methods diagonal \
+  --reference packed --reference-dir BASE --subcycle-predictor face --output CUDA
+python -m benchmarks.floodplain_switching --device rust:cpu \
+  --pressure-window crest --hydrograph-dir CUDAHOUR --methods explicit \
+  --dense-explicit --maximum-dt 0.05 --reference packed --reference-dir BASE --output REF
+```
+
+### Fixed-clock uniform pressure calibration
+
+[Three updates](pressure_fixed_gtx1050.json) with
+`benchmarks.pressure_calibration.fit_pool("vulkan:0", iterations=3, fixed_clock=True)`
+reduced the objective from 6185.935 to 664.352229. The last objective
+differed by 8.63e-8 from the corresponding adaptive evaluation. Median
+forward and reverse times were 26.03 and 22.39 ms over five calls.
+There were no extra reverse replay steps and the largest budget error
+was 9.10e-13 m³ or less. Final held-out depth RMS was 1.372 µm. This
+short synthetic test checks clock reuse. Field identifiability remains open.
