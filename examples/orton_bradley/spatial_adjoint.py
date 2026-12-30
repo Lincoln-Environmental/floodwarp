@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Synthetic parameter recovery on the published Orton Bradley grid.
+
+This is a conditional short-window inverse problem. The wet initial state
+is shared by all evaluations. Targets are simulated, not survey data.
+The forward worker and its checkpoints remain open throughout the fit.
+"""
+from time import perf_counter
+
+import numpy as np
+
+from examples.orton_bradley.run_model import build_model
+from floodwarp.hydraulic_adjoint import Observation
+
+
+def interpolation(shape, active, spacing):
+    """Bilinear log multipliers. Remove control nodes with no hydraulic support."""
+    from scipy.sparse import csr_matrix
+
+    y, x = np.divmod(active, shape[1])
+    width = (shape[1]-1)//spacing + 2
+    node = y//spacing*width + x//spacing
+    u, v = x % spacing / spacing, y % spacing / spacing
+    values = np.column_stack(((1-u)*(1-v), u*(1-v), (1-u)*v, u*v))
+    cols = np.column_stack((node, node+1, node+width, node+width+1))
+    matrix = csr_matrix((values.ravel(), cols.ravel(), np.arange(len(active)+1)*4))
+    return matrix[:, np.asarray(matrix.sum(axis=0)).ravel() > 0]
+
+
+def prior_precision(x):
+    return .04*x
+
+
+def rms(error):
+    return np.sqrt(np.mean(error**2, axis=-1)).tolist()
+
+
+def recover(directory, *, iterations=12, device="vulkan:0"):
+    """Fit Manning and initial infiltration capacity using Model Optimizers."""
+    from model_optimizer.adjoint import calibrate_adjoint
+
+    if device != "vulkan:0":
+        raise ValueError("This benchmark requires the direct Vulkan trajectory")
+    start = perf_counter()
+    model = build_model(directory=directory, method="hancock", device=device, maximum_dt=.18,
+                        rainfall_start_s=86250., timestep_predictor="damped")
+    with model.solver as solver:
+        receipt = dict(construction_s=perf_counter()-start)
+        setup = perf_counter()
+        receipt["worker"] = solver.prepare(linearize=True)
+        receipt["prepare_s"] = perf_counter()-setup
+        receipt["spinup"] = solver.run_device_loop(duration=30.)
+        initial = solver.capture_device_state()
+        shape = solver.ny, solver.nx
+        fields = solver._fields
+        active = np.flatnonzero(fields["active"].numpy())
+        y, x = np.divmod(active, shape[1])
+        mapping = interpolation(shape, active, 32)
+        count = mapping.shape[1]
+        base = np.stack([fields[name].numpy().copy() for name in ("manning", "f0")])
+        fd = fields["fd"].numpy().copy().reshape(shape)
+        conductivity = fields["conductivity"].numpy().copy().reshape(shape)
+        reference = base[:, active].copy()
+        reference[1] -= conductivity.ravel()[active]
+        # Independent target surfaces. Do not generate the targets on the
+        # fitted control grid. Hold back entire 80 m blocks in both axes.
+        truth = np.stack((.2*np.cos(x/79.)*np.sin(y/87.), .25*np.sin((x+y)/63.)))
+        held = (x//16 + 3*(y//16)) % 5 == 0
+        rng = np.random.default_rng(1395)
+        train = rng.choice(active[~held], size=4096, replace=False)
+        test = rng.choice(active[held], size=1024, replace=False)
+        nodes = np.r_[train, test]
+        rows = [Observation(30.68, nodes, "q", component) for component in range(3)]
+        receipt.update(active_cells=len(active), control_nodes=count, training=len(train),
+                       withheld=len(test), evaluations=[])
+        clock = None
+
+        def bind(log_values):
+            solver.restore_device_state(state=initial)
+            factors = reference*np.exp(log_values)
+            trial = base.copy()
+            trial[:, active] = factors
+            trial[1, active] += conductivity.ravel()[active]
+            solver.set_manning(manning_n=trial[0].reshape(shape))
+            solver.set_exponential_infiltration(f0=trial[1].reshape(shape), fd=fd, conductivity=conductivity)
+            return factors
+
+        bind(truth)
+        with solver.record_trajectory(rows, checkpoint_budget=2, linearize=True) as op:
+            clock = op.schedule.copy()
+            targets = op.predictions.copy()
+        # Scales condition depth and momentum residuals. The held observations
+        # have zero weight and are never used for optimisation or stopping.
+        weights = np.zeros((3, len(nodes)))
+        weights[:, :len(train)] = np.array([2.e6, 2.e5, 2.e5])[:, None]
+
+        def evaluate(parameters, observed, weights):
+            started = perf_counter()
+            solver.take_transfers()
+            log_values = (mapping @ parameters.reshape(2, count).T).T
+            factors = bind(log_values)
+            ready = perf_counter()
+            with solver.record_trajectory(rows, checkpoint_budget=2, linearize=True) as op:
+                np.testing.assert_array_equal(op.schedule, clock)
+                forward = perf_counter()
+                residual = op.predictions-observed
+                seed = residual*weights**2
+                grad = op.vjp(seed, fields=["manning", "f0"])
+                reverse = perf_counter()
+                g = np.stack([grad[key][active] for key in ("manning", "f0")])
+                projected = (mapping.T @ (g*factors).T).T.ravel()
+                errors = residual.reshape(3, -1)
+                row = dict(binding_s=ready-started, forward_s=forward-ready, reverse_s=reverse-forward,
+                           projection_s=perf_counter()-reverse, transfers=solver.take_transfers(),
+                           train_rms=rms(errors[:, :len(train)]), withheld_rms=rms(errors[:, len(train):]),
+                           log_parameter_rms=rms(log_values-truth), diagnostics=op.diagnostics)
+                receipt["evaluations"].append(row)
+                print(len(receipt["evaluations"]), row["train_rms"], row["reverse_s"], flush=True)
+                return op.predictions.copy(), projected
+
+        fit_start = perf_counter()
+        fit = calibrate_adjoint(evaluate=evaluate, observed=targets, weights=weights.ravel(),
+                                initial=np.zeros(2*count), lower=np.full(2*count, -.5),
+                                upper=np.full(2*count, .5), prior_precision=prior_precision,
+                                max_iterations=iterations)
+        receipt.update(fit_s=perf_counter()-fit_start, total_s=perf_counter()-start, history=fit.history,
+                       iterations=fit.iterations, message=fit.message, converged=fit.converged)
+        initial["checkpoint"].release()
+    return receipt
+
+
+def check_gradient(directory, *, spinup=30., duration=.36, budget=1):
+    """Profile conditional spatial actions with sparse gauges on the full grid."""
+    start = perf_counter()
+    model = build_model(directory=directory, method="hancock", device="vulkan:0", maximum_dt=.18,
+                        rainfall_start_s=86250., timestep_predictor="damped")
+    with model.solver as solver:
+        report = dict(construct_s=perf_counter()-start)
+        setup = perf_counter()
+        report["settings"] = solver.prepare(linearize=True)
+        report["setup_s"] = perf_counter()-setup
+        report["transfer_setup"] = solver.take_transfers()
+        if spinup:
+            report["spinup"] = solver.run_device_loop(duration=spinup)
+        cells = np.flatnonzero(solver._fields["active"].numpy())
+        coast = np.flatnonzero(solver._fields["types_y"].numpy() == 3)
+        gauges = cells[np.linspace(0, len(cells)-1, 512, dtype=int)]
+        rows = [Observation(spinup+duration, gauges), Observation(spinup+duration, coast, "volume_y")]
+        direction = {key: solver._fields[key].numpy().copy()*scale
+                     for key, scale in (("manning", .1), ("multiplier", .01), ("f0", .01))}
+        begin = perf_counter()
+        with solver.record_trajectory(rows, checkpoint_budget=budget, linearize=True) as op:
+            report["record_s"] = perf_counter()-begin
+            report["record"] = dict(op.diagnostics)
+            report["transfer_record"] = solver.take_transfers()
+            weights = np.random.default_rng(312).normal(size=op.predictions.shape)
+            begin = perf_counter()
+            jvp = op.jvp(direction)
+            report["jvp_s"] = perf_counter()-begin
+            report["transfer_jvp"] = solver.take_transfers()
+            begin = perf_counter()
+            grad = op.vjp(weights, fields=direction)
+            report["vjp_s"] = perf_counter()-begin
+            report["transfer_vjp"] = solver.take_transfers()
+            report["reverse"] = op.diagnostics
+            report["dot"] = float(jvp @ weights)
+            report["transpose"] = sum(float(np.sum(direction[k]*grad[k])) for k in direction)
+            report["nonzero"] = {k: int(np.count_nonzero(v)) for k, v in grad.items()}
+            report["time_s"] = perf_counter()-start
+            np.testing.assert_allclose(report["dot"], report["transpose"], atol=1.e-13, rtol=1.e-9)
+    return report

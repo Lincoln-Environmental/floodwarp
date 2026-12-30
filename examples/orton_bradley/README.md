@@ -419,3 +419,58 @@ has **not** established convergence of peak depths or mapped extent.
 Use the damped predictor for throughput studies and test timestep
 refinement for the intended output before interpreting flood thresholds.
 These first 30 seconds do not measure peak flooding or recession.
+
+### Native spatial adjoint on the 5 m grid
+
+See [the timing and recovery record](spatial_gtx1050.json). A conditional
+test on the published DEM uses a common dry-start 30 s spin-up at storm
+offset 86,250 s, then four explicit steps to 30.68 s with a 0.18 s cap.
+The experiment uses 4,096 training gauges and 1,024 held gauges sampled
+from separate 80 m blocks. Each reports depth and the two momenta.
+The synthetic targets use smooth, known log multipliers for Manning
+roughness and the excess initial capacity f0 minus conductivity.
+All evaluations use the same accepted clock. A changed clock fails
+the test. No observations come from a measured flood.
+
+Install Model Optimizers with the adjoint module from
+`Lincoln-Environmental/model_optimizers` at
+`b57548a39d9b3f5db5f13d528183b9f578c4e7c4` to run the fit. This optional dependency
+is unnecessary for forward or derivative execution. The qualification
+used that module directly with SciPy 1.16.3. From this checkout run
+
+```python
+from pathlib import Path
+from examples.orton_bradley.spatial_adjoint import check_gradient, recover
+
+directory = Path("orton_bradley_v0.1.0")
+profile = check_gradient(directory)
+fit = recover(directory)
+```
+
+A sparse bilinear map projects the two cellwise gradients onto 674
+control nodes per field at 160 m spacing. This gives 1,348 unknowns,
+with a weak diagonal prior in log space. The residual scales condition
+the fit. They are not estimates of field measurement noise.
+
+On a GTX 1050, 12 L-BFGS-B updates used 14 evaluations. The weighted
+sum of squares fell from 4,109.86 to 31.93. Held depth RMS dropped from
+3.695e-7 to 4.102e-8 m. Log multiplier RMS fell from 0.102 to 0.020
+for Manning and 0.176 to 0.023 for excess infiltration capacity.
+Median binding, recording, reverse and projection times were respectively
+102, 153, 608 and 57 ms. The fit took 79.45 s including cooling pauses,
+93.90 s including construction, spin-up and generation of targets.
+The iteration limit stopped the run. The final gradient infinity norm
+was 26.31. This tests a noiseless, short-window inverse problem with
+a known initial state. It provides no evidence of practical field-scale
+identifiability or long-storm calibration time.
+
+The action records labelled 5 and 1.8 use `check_gradient` with
+`spinup=0., duration=5., budget=4` and
+`spinup=30., duration=1.8, budget=4` respectively before the contact
+transpose optimisation. The latter activated 273,685 Manning entries.
+The two-step profile uses the default arguments with DW_VK_PROFILE=1.
+
+The tested FloodWarp solver was 95af12045858c98f45525754cdbcc81b24cc0773.
+The before and after GPU Execution revisions were
+63e7d4f93ddf0888f43705f5288b700d089eee01 and
+819bbfa33d5e5537e5303a25f76626d760d376bd. Recovery used the latter.
