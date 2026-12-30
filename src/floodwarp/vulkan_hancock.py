@@ -32,6 +32,7 @@ class VulkanHancock(HancockSolver):
         self._plan = None
         self._ledger = None
         self._slots = {}
+        self._forcing = {}
         self._closed = False
         self._restoring = False
         # Only allocate native input/checkpoint arrays on the host. In
@@ -54,6 +55,7 @@ class VulkanHancock(HancockSolver):
             raise ValueError("Direct Vulkan uses a fixed 8 by 32 workgroup")
         if self._plan is not None:
             self._bind_inputs()
+        self._tiles = self._hybrid = None
         self._requested_mode = mode
         self.execution_mode = "tiles" if mode == "sparse" else mode
 
@@ -72,7 +74,6 @@ class VulkanHancock(HancockSolver):
         by_row = np.logical_or.reduceat(wet, np.arange(0, ny, 32), axis=0)
         tiles = np.logical_or.reduceat(by_row, np.arange(0, nx, 8), axis=1)
         return "tiles" if np.count_nonzero(tiles) * 4 <= tiles.size else "dense"
-        self._tiles = self._hybrid = None
 
     def execution_diagnostics(self):
         result = dict(backend=self.backend, device=str(self.device), execution=self.execution_mode)
@@ -80,10 +81,13 @@ class VulkanHancock(HancockSolver):
             result.update(adapter=self._plan.settings["device"], allocated_bytes=self._plan.settings["allocated_bytes"])
         return result
 
-    def prepare(self):
-        """Upload the current inputs once. Further intervals reuse the same plan."""
+    def _require_open(self):
         if self._closed:
             raise RuntimeError("Vulkan solver is closed")
+
+    def prepare(self):
+        """Upload the current inputs once. Further intervals reuse the same plan."""
+        self._require_open()
         if self._plan is None:
             if self._requested_mode == "auto":
                 self.execution_mode = self._automatic_mode()
@@ -98,6 +102,7 @@ class VulkanHancock(HancockSolver):
 
     def _discard_plan(self):
         self._slots.clear()
+        self._forcing.clear()
         if self._plan is not None:
             self._plan.close()
             self._plan = None
@@ -108,12 +113,14 @@ class VulkanHancock(HancockSolver):
         self._closed = True
 
     def __enter__(self):
+        self._require_open()
         return self
 
     def __exit__(self, *_):
         self.close()
 
     def _bind_inputs(self):
+        self._require_open()
         if self._plan is not None and not self._restoring:
             if self.steps:
                 self._download()
@@ -130,15 +137,24 @@ class VulkanHancock(HancockSolver):
         super().set_momentum(hu=hu, hv=hv)
 
     def _boundary(self, *, axis, values, stage):
+        self._require_open()
         if not stage:
             self._bind_inputs()
         super()._boundary(axis=axis, values=values, stage=stage)
         if stage and self._plan is not None:
+            self._forcing.pop("stages_" + axis, None)
             self._plan.set_stages(stage_x=self._fields["stages_x"].numpy().reshape(self._plan.x_faces),
                                   stage_y=self._fields["stages_y"].numpy().reshape(self._plan.y_faces))
 
     def set_source_rates(self, *, rain=None, infil=None):
+        self._require_open()
+        if rain is None and infil is None:
+            return
         super().set_source_rates(rain=rain, infil=infil)
+        if rain is not None:
+            self._forcing.pop("rain", None)
+        if infil is not None:
+            self._forcing.pop("infil", None)
         if self._plan is not None:
             self._plan.set_source_rates(rain=self._fields["rain"].numpy().reshape(self._shape),
                                         infiltration=self._fields["infil"].numpy().reshape(self._shape))
@@ -198,11 +214,13 @@ class VulkanHancock(HancockSolver):
         return self._advance(cap, 1, True)["dt_mean_s"]
 
     def get_conservative_state(self):
+        self._require_open()
         if self._plan is None:
             return super().get_conservative_state()
         return self._plan.get_conservative_state()
 
     def get_water_depth(self):
+        self._require_open()
         if self._plan is None:
             return super().get_water_depth()
         return self._plan.get_water_depth()
@@ -212,25 +230,31 @@ class VulkanHancock(HancockSolver):
         return state[..., 1], state[..., 2]
 
     def get_qx(self):
+        self._require_open()
         return super().get_qx() if self._plan is None else self._plan.get_face_discharge()["qx"]
 
     def get_qy(self):
+        self._require_open()
         return super().get_qy() if self._plan is None else self._plan.get_face_discharge()["qy"]
 
     def get_max_water_depth(self):
+        self._require_open()
         return super().get_max_water_depth() if self._plan is None else self._plan.get_max_water_depth()
 
     def cumulative_infiltration_m(self):
+        self._require_open()
         if self._plan is None:
             return super().cumulative_infiltration_m()
         return self._plan.get_infiltration_depth()
 
     def cumulative_accounting(self):
+        self._require_open()
         if self._ledger is not None:
             return self._ledger.copy()
         return super().cumulative_accounting()
 
     def get_cumulative_face_volumes(self):
+        self._require_open()
         if self._plan is None:
             return super().get_cumulative_face_volumes()
         return self._plan.get_cumulative_face_volumes()
@@ -248,11 +272,13 @@ class VulkanHancock(HancockSolver):
             self._fields["volume_" + axis].numpy()[:] = volume["q" + axis].ravel()
 
     def capture_state(self):
+        self._require_open()
         if self._plan is not None:
             self._download()
         return super().capture_state()
 
     def restore_state(self, *, state):
+        self._require_open()
         self._restoring = True
         try:
             super().restore_state(state=state)
@@ -266,11 +292,17 @@ class VulkanHancock(HancockSolver):
         checkpoint = self._plan.checkpoint()
         if state:
             state["checkpoint"].release()
+        # The worker checkpoint already owns the device planes. Share
+        # immutable host mirrors across slots until a setter changes one.
+        for key in ("rain", "infil", "stages_x", "stages_y"):
+            if key not in self._forcing:
+                field = self._fields[key].numpy().copy()
+                field.flags.writeable = False
+                self._forcing[key] = field
         state.update(checkpoint=checkpoint, time=self.time, steps=self.steps, ledger=self._ledger,
                      histogram=self._fields["dt_histogram"].numpy().copy(),
                      proposal=self._fields["fv2_cfl_predictor"].numpy().copy(),
-                     forcing={key: self._fields[key].numpy().copy()
-                              for key in ("rain", "infil", "stages_x", "stages_y")})
+                     forcing=self._forcing.copy())
         return state
 
     def restore_device_state(self, *, state):
@@ -281,7 +313,9 @@ class VulkanHancock(HancockSolver):
         self._fields["dt_histogram"].assign(state["histogram"])
         self._fields["fv2_cfl_predictor"].assign(state["proposal"])
         for name, values in state["forcing"].items():
-            self._fields[name].assign(values)
+            if self._forcing.get(name) is not values:
+                self._fields[name].assign(values)
+                self._forcing[name] = values
         self._ledger = state["ledger"]
 
     def _validate_transport_receipts(self):

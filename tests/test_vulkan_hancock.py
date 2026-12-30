@@ -123,3 +123,30 @@ def test_auto_selects_tiles_for_narrow_wet_columns():
         assert solver.execution_diagnostics()["execution"] == "dense"
         assert solver.steps == 6
         assert solver.cumulative_accounting()["storage"] == pytest.approx(4.*depth.sum())
+
+
+@hardware
+def test_checkpoint_forcing_shares_only_unchanged_planes():
+    with storm("vulkan:0").solver as solver:
+        solver.step()
+        first = solver.capture_device_state(slot="first")
+        solver.step()
+        second = solver.capture_device_state(slot="second")
+        for key, field in first["forcing"].items():
+            assert second["forcing"][key] is field
+            assert not field.flags.writeable
+        solver.set_source_rates(rain=.01)
+        solver.set_boundary_stage_qx(stage=np.full((8, 30), .25))
+        changed = solver.capture_device_state(slot="second")
+        for key in ("rain", "stages_x"):
+            assert changed["forcing"][key] is not first["forcing"][key]
+        for key in ("infil", "stages_y"):
+            assert changed["forcing"][key] is first["forcing"][key]
+        for saved in (first, changed, first):
+            solver.restore_device_state(state=saved)
+            snapshot = solver.capture_state()
+            for key, field in saved["forcing"].items():
+                np.testing.assert_array_equal(snapshot["arrays"][key], field)
+    for read in (solver.capture_state, solver.get_water_depth, solver.cumulative_accounting):
+        with pytest.raises(RuntimeError, match="closed"):
+            read()

@@ -39,7 +39,9 @@ of tiles initially wet and no rain forcing. Otherwise it uses the dense
 row-bounded schedule. Set `execution_mode="tiles"` or `"dense"` to
 override. Call `prepare()` before inspecting the resolved mode. Switching
 schedules preserves the hydraulic state and replaces the worker. A
-device checkpoint belongs to the plan that created it.
+device checkpoint belongs to the plan that created it. Checkpoints share
+unchanged host copies of rates and boundary stages. Read outputs or save
+a portable checkpoint before closing the solver.
 
 This path supports explicit structured Hancock on uniform or graded grids,
 contact HLL, velocity-extrapolated stages, exponential infiltration and
