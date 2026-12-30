@@ -837,6 +837,16 @@ adapter to check the prepared 304,552-leaf river. Use `"rust:cpu"`
 for the four-thread reference. The two devices must use the same
 outputs and forcing. The short check covers initial baseflow.
 
+For regional Manning calibration use `trial.vjp(seed, fields=["manning"])`.
+Current direct workers download only the requested planes and any
+boundary gradients needed by the normal-depth chain rule. Older workers
+send the full result. The transpose calculation and derivative
+conventions are the same. On the 304,552-leaf projected river, Manning
+and boundary values used 2.45 MB per action versus 17.07 MB for the
+full result. Five alternating calls returned identical Manning gradients.
+See the [transfer receipt](https://github.com/pdurney93/Gpu-execution/blob/058fd3e02f1a07a7233e54ae7feb2bedde6a4ba2/platform/results/surface-gtx1050/leaf-gradient-selection.json)
+and the [spatial inverse problems](benchmarks/leaf_gtx1050.md#regional-pressure-derivatives-and-fit).
+
 ### Refined river history and cost
 
 The [physical GTX 1050 run](benchmarks/leaf_adjoint_gtx1050.json)

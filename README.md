@@ -101,6 +101,11 @@ select a CPU solver. To check the worker and CUDA restart on hardware, set
 On a signed local mesh, use [Vulkan trajectory derivatives](HYDRAULIC_ADJOINT.md#signed-grid-vulkan-derivatives)
 for single-rate Hancock with explicit or semi-implicit gravity. Subcycling
 and automatic switching on this mesh support forward simulation only.
+For a fixed single-rate method on Vulkan or Rust CPU, pass `sparse=True`
+to `run_device_loop` to compact hydraulic work around wet cells and
+active forcing. The pressure graph retains its full prescribed mask.
+See the [river comparison](benchmarks/leaf_gtx1050.md#sustained-baseflow-with-compact-pressure)
+for a case where explicit steps cost less per simulated minute.
 
 [Grid refinement](docs/grid_refinement.md) covers graded rectilinear grids,
 balanced blocks and quadtrees, active masks and conservative transfers.

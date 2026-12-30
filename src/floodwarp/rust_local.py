@@ -19,6 +19,7 @@ class _NativeLocalHancock(LocalHancockSolver):
 
     def __init__(self, grid, **options):
         self._plan = self._mirror = None
+        self._can_undo = False
         self._closed = False
         super().__init__(grid, device="cpu", **options)
 
@@ -38,6 +39,7 @@ class _NativeLocalHancock(LocalHancockSolver):
         if self._plan is not None:
             self._plan.close()
         self._plan = self._mirror = None
+        self._can_undo = False
 
     def close(self):
         self._discard()
@@ -55,13 +57,25 @@ class _NativeLocalHancock(LocalHancockSolver):
 
     def _restore_previous_state(self, time, steps):
         super()._restore_previous_state(time, steps)
-        self._mirror = None
+        if not self._can_undo:
+            self._mirror = None
+            return
+        self._can_undo = False
+        try:
+            self._plan.undo_interval()
+            # Preserve independent comparisons against subsequent host edits.
+            # The next backup overwrites both host checkpoint arrays.
+            np.copyto(self._mirror[0], self.cells.q.numpy())
+            np.copyto(self._mirror[1], self.cells.totals.numpy())
+        except BaseException:
+            self._discard()
+            raise
 
     def _check_sparse(self):
         if self._subcycle is not None or self.auto_switch:
             raise ValueError("sparse=True requires a fixed single-rate method")
         if self.implicit_gravity and not getattr(self._surface, "supports_sparse_pressure", False):
-            raise ValueError("sparse=True with pressure requires a compatible Rust CPU worker")
+            raise ValueError("Update GPU Execution for compact single-rate pressure")
 
     def run_device_loop(self, *, duration, max_steps=1000000, sparse=False):
         if sparse:
@@ -92,6 +106,7 @@ class _NativeLocalHancock(LocalHancockSolver):
         self.prepare()
         c = self.cells
         before = self.time, self.steps
+        self._can_undo = False
         for backup, field in zip(self._backup, (c.q, c.totals, c.returned), strict=True):
             wp.copy(backup, field)
         try:
@@ -132,6 +147,7 @@ class _NativeLocalHancock(LocalHancockSolver):
             np.copyto(c.q.numpy(), q)
             np.copyto(c.totals.numpy(), totals)
             self._mirror = q, totals
+            self._can_undo = self._plan.settings.get("leaf_undo", False)
             self.steps += stats["steps"]
             self.time += stats["duration_s"]
             stats.update(setup_seconds=ready-started, interval_seconds=perf_counter()-started)

@@ -380,3 +380,38 @@ and 0.50 ms projection. Active optimisation took 2.87 s, deliberate
 cooling during optimisation 116.05 s and wall time through the fit
 135.94 s. All four steps were retained. The last reverse needed eight
 pressure solves and 48 iterations with zero extra steps.
+
+### Sustained baseflow with compact pressure
+
+[Matched 60 s comparison](leaf_baseflow_gtx1050.json) on the original
+304,552-leaf mesh. Keep the initial forcing for one minute and request
+the complete conservative state every 20 seconds. Use
+`case.solver(device, integration="single-diagonal")` for pressure or
+`integration="explicit"` otherwise. Apply the first forcing record.
+Warm up for 0.62 s and restore the initial state before starting the
+clock. Pass `sparse=True` on both native workers and on Warp explicit.
+Warp pressure uses the full hydraulic domain with the same pressure
+mask. CUDA graphs were active in every interval.
+
+| Public advance plus output, ms | Explicit | Single-rate pressure |
+|---|---:|---:|
+| Warp CUDA | 88.8 | 316.3 |
+| Vulkan | 197.3 | 232.1 |
+| Rust CPU, four threads | 380.1 | 437.5 |
+
+Vulkan hydraulic loops took 114.4 and 120.1 ms. Each schedule read
+17.05 MB per interval and uploaded only 40 bytes. Vulkan undo of the
+warmup took 4.12 and 3.57 ms respectively, outside these times.
+Both native workers recorded 98 explicit steps without retries, or
+33 pressure steps, five retries and 454 PCG iterations. CUDA matched
+the step and iteration counts. Maximum difference across all three
+outputs was below 1.6e-15 for h, hu and hv. Mass residuals stayed below
+3e-9 m³. The receipt includes setup, transfer and sampling costs.
+The four-thread timings include contention on the shared laptop.
+
+Against a separate 600-step explicit CUDA control capped at 0.1 s,
+final depth RMS errors were 0.158 mm explicit and 0.163 mm pressure.
+Maximum errors were 4.49 and 5.16 mm. At 5 cm the explicit wet set
+matched the reference and pressure changed four classifications.
+Prefer compact explicit for this baseflow. Pressure can reduce the
+number of accepted steps without reducing time per simulated second.

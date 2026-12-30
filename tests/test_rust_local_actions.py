@@ -83,14 +83,18 @@ def test_fixed_local_boundaries(device):
             with op.linearized_trial({"manning": 1.1*inputs["manning"]}) as trial:
                 np.testing.assert_array_equal(trial.predictions, trial.replay())
                 pulled = trial.vjp(seed)
-                if device == "rust:cpu":
-                    for name in ("manning", "boundary", "q"):
-                        single = trial.vjp(seed, fields=[name])
-                        np.testing.assert_array_equal(single[name], pulled[name])
-                        expected = single[name].nbytes
-                        if name == "manning":
-                            expected += pulled["boundary"].nbytes
+                for fields in (("manning",), ("q", "infil"), ("boundary",)):
+                    part = trial.vjp(seed, fields=fields)
+                    assert set(part) == set(fields)
+                    for name in fields:
+                        np.testing.assert_array_equal(part[name], pulled[name])
+                    if trial._plan.settings.get("leaf_selected_gradients"):
+                        expected = sum(v.nbytes for v in part.values())
+                        if "manning" in fields:
+                            expected += op.boundary.nbytes
                         assert trial.diagnostics["reverse"]["gradient_bytes"] == expected
+                        if device == "vulkan:0":
+                            assert trial.diagnostics["reverse"]["bulk_download_bytes"] == expected
                 dot = sum(np.vdot(value, pulled[k]) for k, value in direction.items())
                 np.testing.assert_allclose(dot, seed @ trial.jvp(direction), atol=1.e-12, rtol=1.e-10)
             fast = inputs["q"].copy()
@@ -222,12 +226,16 @@ def test_leaf_gravity_actions(monkeypatch, pc, device):
             np.testing.assert_array_equal(op.predictions, op.replay())
 
 
-@pytest.mark.skipif(os.getenv("FLOODWARP_RUST_CPU") != "1", reason="Requires CPU wheel")
-def test_sparse_pressure_windows():
+@pytest.mark.parametrize("device", ["rust:cpu", "vulkan:0"])
+def test_sparse_pressure_windows(device):
+    flag = "FLOODWARP_VULKAN" if device == "vulkan:0" else "FLOODWARP_RUST_CPU"
+    if os.getenv(flag) != "1":
+        pytest.skip(f"Requires {flag}=1")
     grid, inputs = local_case()
     x, y = grid.centres.T
-    channel = x > 12
-    opts = dict(device="rust:cpu", bed_elevation=np.where(channel, inputs["bed"], 2.),
+    # Keep the two-ring footprint below half the Vulkan domain.
+    channel = x > (15 if device == "vulkan:0" else 12)
+    opts = dict(device=device, bed_elevation=np.where(channel, inputs["bed"], 2.),
                 manning_n=inputs["manning"], maximum_dt=.12,
                 implicit_gravity=True, pressure_mask=channel)
     with create_local_solver(grid, **opts) as full, create_local_solver(grid, **opts) as compact:
@@ -235,6 +243,9 @@ def test_sparse_pressure_windows():
             solver.set_water_depth(np.where(channel, 1.-inputs["bed"]+.005*np.cos(y), 0.))
         gauges = [("depth", np.arange(grid.n)), ("volume", np.arange(full.faces.axis.size))]
         for t, rain in ((0., 0.), (.48, np.where((y > 5) & (x < 4), .002, 0.))):
+            before = compact.time, compact.steps
+            if t:
+                previous_faces = compact.get_interval_face_volumes().copy()
             for solver in (full, compact):
                 solver.set_source_rates(rain=rain)
             times = t+np.array([.24, .48])
@@ -242,8 +253,24 @@ def test_sparse_pressure_windows():
             report = compact.run_gauges(times=times, gauges=gauges, sparse=True)
             assert report["pressure_solves"] == ref["pressure_solves"] > 0
             assert report["cells"] < ref["cells"]
+            assert report["pressure_max_residual_ratio"]**2 <= 1.01
+            if device == "vulkan:0":
+                assert report["backend"] == "direct_vulkan"
             np.testing.assert_array_equal(report["gauges"], ref["gauges"])
             np.testing.assert_array_equal(compact.get_conservative_state(), full.get_conservative_state())
             np.testing.assert_array_equal(compact.get_interval_face_volumes(), full.get_interval_face_volumes())
             assert abs(compact.cumulative_accounting()["residual"]) < 1.e-10
+            if t and compact._plan.settings.get("leaf_undo"):
+                compact._plan.take_transfers()
+                compact._restore_previous_state(*before)
+                assert compact._plan.take_transfers()["bulk_upload_bytes"] == 0
+                np.testing.assert_array_equal(compact.get_interval_face_volumes(), previous_faces)
+                repeated = compact.run_gauges(times=times, gauges=gauges, sparse=True)
+                np.testing.assert_array_equal(repeated["gauges"], ref["gauges"])
+                assert compact._plan.take_transfers()["bulk_upload_bytes"] < grid.n*8
+                # A host edit following undo must still replace the saved state.
+                compact._restore_previous_state(*before)
+                compact.cells.q.numpy()[0, 0] = .01
+                compact.run_device_loop(duration=.01, sparse=True)
+                assert compact._plan.take_transfers()["bulk_upload_bytes"] >= grid.n*7*8
         assert np.all(compact.get_conservative_state()[(y > 5) & (x < 4), 0] > 0.)

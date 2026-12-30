@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CUDA_VISIBLE_DEVICES: ""
-      GPU_EXECUTION_REV: e4077f8fb134ff88411d16f3b816ba354ade00c2
+      GPU_EXECUTION_REV: 00c9879167067ba483fad8a608257ebf73177891
     steps:
       - uses: actions/checkout@v6
         with:
@@ -72,4 +72,4 @@ jobs:
           export VK_DRIVER_FILES="$icd" VK_ICD_FILENAMES="$icd" DW_VK_PCI=lavapipe LP_NUM_THREADS=2
           FLOODWARP_VULKAN=1 python -I -m pytest --import-mode=importlib -q \
             "$GITHUB_WORKSPACE/tests/test_vulkan_hancock.py" "$GITHUB_WORKSPACE/tests/test_hancock_structures.py" "$GITHUB_WORKSPACE/tests/test_hancock_opening_adjoint.py" "$GITHUB_WORKSPACE/tests/test_rust_hancock.py" "$GITHUB_WORKSPACE/tests/test_rust_local_actions.py" "$GITHUB_WORKSPACE/tests/local/test_auto_switch.py" \
-            -k 'public_advance or bounded_observation or initial_state_trial or stage_trials or fixed_clock_trials or cfl_violation or resident_control_trials or gravity or split_interface or leaf_front or local_pressure_and_subcycling or leaf_switch or fixed_local_boundaries or native_face_options or characteristic_requires or unmet_contact or vulkan_structure or native_links_graded'
+            -k 'public_advance or bounded_observation or initial_state_trial or stage_trials or fixed_clock_trials or cfl_violation or resident_control_trials or gravity or split_interface or leaf_front or local_pressure_and_subcycling or leaf_switch or fixed_local_boundaries or sparse_pressure_windows or native_face_options or characteristic_requires or unmet_contact or vulkan_structure or native_links_graded'
