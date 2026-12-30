@@ -222,6 +222,15 @@ including resident snapshots. This excludes allocator overhead, host
 arrays and the Python process. The 93,816 samples and all five gradient
 fields matched exactly at both budgets.
 
+A separate [pressure inversion](../benchmarks/rust_pressure_fit.json) uses
+the shared 48 × 24 smooth pool benchmark. Run
+`python -m benchmarks.rust_inverse --optimizer scipy`. Each evaluation
+uses a fixed schedule of 12 pressure steps and fits 30 parameters for
+Manning and infiltration. The last time and 24 sites are held out. On a
+Xeon 8573C the 23 evaluations averaged 4.39 ms forward and 53.20 ms
+reverse. The fit took 1.39 s with four threads. It stopped at the limit of
+20 iterations. Held depth RMS fell from 2.09 to 0.23 micrometres.
+
 The [six-output fit](../examples/orton_bradley/rust_series.json) held out
 1,024 gauges in whole spatial blocks. On EPYC 7763 each of the nine
 evaluations averaged 0.161 s binding, 1.632 s forward, 34.571 s reverse
@@ -372,6 +381,15 @@ does not cover major overbank flow. Reloading the last interior checkpoint
 and repeating the last 900 s gave identical state, totals, sampled peaks
 and interval face volumes. The six-week test on the small mesh remains
 separate.
+
+To isolate the large flood, run
+`python -m benchmarks.rust_cpu restart --start-hour 431 --hours 48`.
+This restarts from the supplied initial conditions one hour before the
+inflow rises. It includes the original 12-hour rise, six hours at
+120 m³/s, 24 hours of recession and five hours back at base discharge.
+Rainfall uses the unmodified 15-minute record. The time offset selects
+forcing only. Earlier storms and 431 hours of spin-up are absent from
+this independent event window.
 
 ### Separating backend error from integration error
 

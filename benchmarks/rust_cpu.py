@@ -149,16 +149,25 @@ def policies():
                   loop_s=sum(i["stats"]["loop_seconds"] for i in intervals))), flush=True)
 
 
-def restart(hours):
-    """Real forcing from time zero. Check the last interval against a fresh process."""
-    if not 1 <= hours <= 42*24:
-        raise ValueError("Select one to 1008 hours of the forcing record")
+def restart(hours, start_hour=0):
+    """Use the original 15-minute forcing with the supplied initial state.
+
+    A nonzero start selects an independent event window. No earlier
+    simulated water or catchment history is implied by this time offset.
+    """
+    if start_hour < 0 or hours < 1 or start_hour + hours > flood.END//flood.HOUR:
+        raise ValueError("Select an interval within the 1008-hour forcing record")
     loaded = perf_counter()
     case, table = flood.read_case(CASE)
     assert case.grid.n == 304552
     identity = flood.input_id(CASE)+"/auto"
     ready = perf_counter()
-    records = table[:hours*flood.HOUR//flood.PERIOD]
+    offset = start_hour*flood.HOUR
+    if start_hour:
+        identity += f"/initial-at-{start_hour}h"
+    first = offset//flood.PERIOD
+    records = table[first:first+hours*flood.HOUR//flood.PERIOD].copy()
+    records[:, :2] -= offset
     plain = case.roughness != flood.CHANNEL_N
     maximum_extent = maximum_plain_depth = worst_residual = 0.
     worst_pressure = 0.
@@ -172,6 +181,7 @@ def restart(hours):
     expected = np.zeros(2)
     area = case.grid.areas.sum()
     cpu = runtime()
+    previous_outflow = 0.
     with TemporaryDirectory() as tmp:
         path = Path(tmp)
         with case.solver("rust:cpu", integration="auto") as solver:
@@ -193,12 +203,19 @@ def restart(hours):
                 assert stats["pressure_max_residual_ratio"]**2 <= 1.01
                 worst_pressure = max(worst_pressure, stats["pressure_max_residual_ratio"])
                 worst_residual = max(worst_residual, abs(budget["residual"]))
+                outflow = (budget["boundary_outflow"]-previous_outflow)/(right-left)
+                previous_outflow = budget["boundary_outflow"]
                 maximum_extent = max(maximum_extent, float(case.grid.areas[plain & (h>.05)].sum()))
                 maximum_plain_depth = max(maximum_plain_depth, float(h[plain].max()))
                 for key in work:
                     work[key] += stats.get(key, 0)
                 phase = "dry"
-                if rain > 0.:
+                if start_hour:
+                    phase = "base"
+                    for edge, name in zip(flood.FLOOD, ("rise", "plateau", "recession", "after"), strict=True):
+                        if left + offset >= edge:
+                            phase = name
+                elif rain > 0.:
                     phase = "excess" if rain > flood.INFILTRATION_MM_H else "rain_within_loss"
                 elif left >= (flood.STORMS[0][0]+flood.STORMS[0][1]/2)*flood.HOUR:
                     phase = "after_rain"
@@ -216,7 +233,8 @@ def restart(hours):
                     flood.save_progress(path, solver, identity, history, peak)
                     checkpoints += perf_counter()-start
                 if right % flood.HOUR == 0:
-                    print("hour", json.dumps(dict(time=right, steps=solver.steps, hydraulic_s=hydraulic,
+                    print("hour", json.dumps(dict(time=right, forcing_hour=(offset+right)/flood.HOUR,
+                          last_inlet_m3_s=q, last_outlet_m3_s=outflow, steps=solver.steps, hydraulic_s=hydraulic,
                           output_s=output, checkpoints_s=checkpoints, budget=budget,
                           plain_max_m=float(h[plain].max()), plain_over_5cm_m2=float(case.grid.areas[plain & (h>.05)].sum()),
                           final_interval_rain_mm_h=rain)), flush=True)
@@ -237,7 +255,7 @@ def restart(hours):
             np.testing.assert_array_equal(totals, restored.cells.totals.numpy())
             np.testing.assert_array_equal(volumes, restored.get_interval_face_volumes())
             np.testing.assert_array_equal(peak, np.maximum(maximum, state[:, 0]))
-        print("continuation", json.dumps(dict(identity=identity, cells=case.grid.n, hours=hours,
+        print("continuation", json.dumps(dict(identity=identity, cells=case.grid.n, hours=hours, start_hour=start_hour,
               steps=history[-1][1], budget=budget, load_s=ready-loaded, prepare_s=constructed-ready,
               worker_cpu_s=worker, hydraulic_s=hydraulic, binding_and_sync_s=setup, output_s=output,
               checkpoints_s=checkpoints, wall_s=wall, restored_from_s=previous[-1][0], restore_s=restore_s,
@@ -358,6 +376,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=("weekly", "base", "switching", "rank", "restart", "policies", "accuracy"))
     parser.add_argument("--hours", type=int, default=6)
+    parser.add_argument("--start-hour", type=int, default=0, help="Start forcing at this hour with the supplied initial state")
     parser.add_argument("--method", choices=flood.INTEGRATIONS, default="explicit")
     parser.add_argument("--compare", action="store_true", help="time Warp baseflow for this method too")
     args = parser.parse_args()
@@ -368,7 +387,7 @@ if __name__ == "__main__":
     elif args.case == "policies":
         policies()
     elif args.case == "restart":
-        restart(args.hours)
+        restart(args.hours, args.start_hour)
     elif args.case == "rank":
         rank()
     else:

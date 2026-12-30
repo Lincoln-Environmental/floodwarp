@@ -30,7 +30,7 @@ permissions:
 jobs:
   installed:
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ contains(github.event.head_commit.message, '[first-storm-cpu]') && 85 || 40 }}
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[event-cpu]') && 210 || contains(github.event.head_commit.message, '[first-storm-cpu]') && 85 || 40 }}
     env:
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: pdurney93/Gpu-execution
-          ref: bc4ec0a6b6bc312caeaf6847b31de15dd57fe5c5
+          ref: e7cec74cd5f14ec80a1029e1fd7410080b15555c
           persist-credentials: false
           path: peer
       - uses: actions/setup-python@v6
@@ -132,3 +132,9 @@ jobs:
           python -m pip install 'shapely>=2.0'
           cd "$RUNNER_TEMP"
           PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_cpu restart --hours 105
+      - name: Independent 48-hour major river event on the 304552-cell mesh
+        if: contains(github.event.head_commit.message, '[event-cpu]')
+        run: |
+          python -m pip install 'shapely>=2.0'
+          cd "$RUNNER_TEMP"
+          PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_cpu restart --start-hour 431 --hours 48
