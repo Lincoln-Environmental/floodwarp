@@ -143,11 +143,15 @@ def test_fixed_local_boundaries_dry_bank(device):
             np.testing.assert_array_equal(op.replay(), op.predictions)
 
 
-@pytest.mark.skipif(os.getenv("FLOODWARP_VULKAN") != "1", reason="Requires direct Vulkan")
+@pytest.mark.parametrize("device", ["rust:cpu", "vulkan:0"])
 @pytest.mark.parametrize("pc", ["packed", "diagonal"])
-def test_leaf_gravity_actions(monkeypatch, pc):
+def test_leaf_gravity_actions(monkeypatch, pc, device):
     """Differentiate coarse/fine fluxes and a partially projected channel."""
-    monkeypatch.setenv("DW_VK_SURFACE_TAPE_STEPS", "2")
+    flag = "FLOODWARP_VULKAN" if device == "vulkan:0" else "FLOODWARP_RUST_CPU"
+    if os.getenv(flag) != "1":
+        pytest.skip(f"Requires {flag}=1")
+    if device == "vulkan:0":
+        monkeypatch.setenv("DW_VK_SURFACE_TAPE_STEPS", "2")
     grid, fields = local_case()
     fields["q"][:, 0] += .68
     x = grid.centres[:, 0]
@@ -156,7 +160,7 @@ def test_leaf_gravity_actions(monkeypatch, pc):
     opts = dict(bed_elevation=fields["bed"], manning_n=fields["manning"], maximum_dt=dt,
                 implicit_gravity=True, pressure_mask=x < (14 if pc == "packed" else 20),
                 pressure_preconditioner=pc)
-    with create_local_solver(grid, device="vulkan:0", **opts) as solver:
+    with create_local_solver(grid, device=device, **opts) as solver:
         ref = create_local_solver(grid, device="cpu", **opts)
         for m in (solver, ref):
             m.set_water_depth(fields["q"][:, 0])
@@ -167,7 +171,7 @@ def test_leaf_gravity_actions(monkeypatch, pc):
                 Observation(3*dt, cells, "q", 2), Observation(3*dt, fs, "volume")]
         rng = np.random.default_rng(192)
         with solver.record_trajectory(rows, checkpoint_budget=2, max_steps=30) as op:
-            assert op.diagnostics["backend"] == "direct_vulkan"
+            assert op.diagnostics["backend"] == ("direct_vulkan" if device == "vulkan:0" else "rust_cpu")
             assert op.diagnostics["pressure_solves"] == len(op.schedule) == 3
             if pc == "packed":
                 assert op.diagnostics["pressure_rows"] < grid.n
@@ -191,8 +195,12 @@ def test_leaf_gravity_actions(monkeypatch, pc):
             dot = sum(np.vdot(value, gradient[k]) for k, value in direction.items())
             np.testing.assert_allclose(dot, seed @ tangent, atol=1.e-10, rtol=2.e-9)
             reverse = op.diagnostics["reverse"]
-            assert reverse["retained_steps"] == 2 and reverse["additional_forward_steps"] == 1
-            assert reverse["pressure_solves"] == 7
+            if device == "vulkan:0":
+                assert reverse["retained_steps"] == 2 and reverse["additional_forward_steps"] == 1
+                assert reverse["pressure_solves"] == 7
+            else:
+                assert reverse["replay_steps"] == 5
+                assert reverse["pressure_solves"] == 8
             assert reverse["pressure_max_residual_ratio"]**2 <= 1.01
             answers = []
             for eps in (-1.e-5, 1.e-5):

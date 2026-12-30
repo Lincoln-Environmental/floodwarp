@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: pdurney93/Gpu-execution
-          ref: 2129905a0c143497939a4f9253d8c53a0145bcb2
+          ref: 6b2a9d71e603f9bd90d8c0dfd1cbb6d918c38ed2
           persist-credentials: false
           path: peer
       - uses: actions/setup-python@v6
@@ -71,6 +71,7 @@ jobs:
           python -m pip install 'shapely>=2.0'
           cd "$RUNNER_TEMP"
           PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_local_actions
+          PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_local_actions --integration single-packed
       - name: Fit longitudinal channel roughness on the refined river
         if: contains(github.event.head_commit.message, '[river-fit-cpu]')
         run: |

@@ -107,14 +107,14 @@ state are restored after replay.
 With implicit gravity, replay differentiates the accepted links, both
 sides of the pressure equation, velocity and hydrostatic corrections.
 When the explicit band is active it also differentiates all ten substeps
-and their time-averaged fluxes. On a local quadtree, derivatives currently require
-single-rate explicit execution. A fixed-clock derivative does not account for
+and their time-averaged fluxes. On a local quadtree, derivatives require
+a fixed single-rate method. A fixed-clock derivative does not account for
 changes in step length, active branches or threshold crossings.
 
-### Explicit local trajectories
+### Single-rate local trajectories
 
-Use the same Observation type with a single-rate explicit Rust local
-solver. The trajectory creates a separate resident worker from the current
+Use the same Observation type with a single-rate explicit or semi-implicit
+Rust local solver. The trajectory creates a separate resident worker from the current
 state. It leaves the live solver and its face ledger unchanged. A record
 uses one fixed set of source rates and boundary types. Observation times
 are absolute and after the current time.
@@ -129,6 +129,16 @@ with solver.record_trajectory(rows, checkpoint_budget=3) as op:
     gradient = op.vjp([1., -1., 0.5], fields=["manning", "boundary"])
     response = op.jvp({"manning": gradient["manning"]})
 ```
+
+For pressure derivatives, set `implicit_gravity=True` and pass the
+usual `pressure_mask` to `create_local_solver`. Both diagonal and packed
+preconditioners work. The operator differentiates the accepted
+provisional flux, pressure load, conductance and corrected flux. The
+same packed matrix and verified residual are used for the tangent and
+transpose. Solver counts in derivative reports include primal replay.
+Leave automatic switching and local subcycling off when recording.
+The pressure variant of the river check uses eight one-second windows.
+Run `python -m benchmarks.rust_local_actions --integration single-packed`.
 
 The [river action check](../benchmarks/rust_local_actions.json) samples
 depth and x momentum at 512 wet cells and signed outlet volumes at
@@ -151,6 +161,12 @@ The retained Vulkan run took 69 ms for its forward loop and 128 and
 storage policies. The seeded prediction differed by less than 2e-14
 and the directional projection by less than 3e-15. Compare worker
 allocations only where the totals include the same arrays.
+
+With [active checkpoints and the signed interior flux transpose](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/compression-history.json)
+on EPYC 9V74, the same explicit river reverse took 206 ms, down from
+446 ms in a paired run. The tangent took 184 ms. The reverse used 18
+hydraulic step evaluations and 148 MB of action storage. The two
+directional projections agreed to 2.23e-16.
 
 The [spatial river fit](../benchmarks/rust_river_fit.json) uses
 51 log Manning nodes, 200 m apart along the x axis. Run
@@ -180,8 +196,9 @@ slope. Wall and free-outflow faces have zero boundary sensitivity.
 `op.replay(controls=...)` accepts replacement fields. Use
 `with op.linearized_trial(controls) as trial` for a derivative at a new
 point on the same clock. Inadmissible steps raise an error. Checkpoint
-budgets include the root. Additional slots use three FP64 values per
-cell, and binomial replay reconstructs the rest of the stencil.
+budgets include the root. Additional slots store three FP64 values per
+cell. Sparse checkpoints store only nonzero states with their indices.
+Binomial replay reconstructs the rest of the stencil.
 Differentiation follows the accepted limiter, dry and donor branches.
 It excludes changes of boundary type and derivatives of timestep
 choices. A new record is needed when forcing changes between windows.

@@ -71,7 +71,7 @@ class _NativeLocalHancock(LocalHancockSolver):
         if self._subcycle is not None or self.auto_switch:
             raise NotImplementedError("Local trajectories require single-rate Hancock with fixed method")
         if self.implicit_gravity and not getattr(self._surface, "supports_pressure_actions", False):
-            raise NotImplementedError("Local pressure trajectories require a compatible direct Vulkan wheel")
+            raise NotImplementedError("Update GPU Execution for single-rate local pressure trajectories")
         if linearize is not True:
             raise ValueError("Use run_gauges for forward-only local observations")
         return LocalTrajectory(self, observations, checkpoint_budget, max_steps)
