@@ -756,3 +756,33 @@ def test_leaf_front_face_prediction():
     # The inner clocks differ. A 5 ms reference gives maximum errors of
     # 10.18 mm and 8.96 mm for these two choices on this advancing front.
     np.testing.assert_allclose(states["cell"], states["face"], rtol=0., atol=.002)
+
+
+@hardware
+def test_resident_control_trials_reverse_gauge_series(monkeypatch):
+    """Multiple output times and duplicates share a bounded reverse tape."""
+    from floodwarp.hydraulic_adjoint import Observation
+
+    probes = [1, 3, 3, 5, 7, 9]
+    rows = [Observation(i/32., probes, ("q", "volume_y", "soil", "flux_x")[i % 4])
+            for i in range(1, 25)]
+    rng = np.random.default_rng(33437)
+    weights = rng.normal(size=len(probes)*len(rows))
+    direction = dict(manning=rng.normal(size=8*29)*.01, levels_x=np.array([.01, -.02, .01]))
+    with storm("vulkan:0", manning_precision="fp64").solver as solver:
+        with solver.record_trajectory(rows, linearize=True, checkpoint_budget=1) as op:
+            live = solver.get_conservative_state()
+            jt = op.vjp(weights, fields=direction)
+            assert op.diagnostics["reverse_intervals"] == 1
+            assert op.diagnostics["reverse_replay_steps"] < 2*len(op.schedule)
+            dot = sum(jt[field] @ vector for field, vector in direction.items())
+            np.testing.assert_allclose(dot, op.jvp(direction) @ weights, atol=1.e-11)
+            # Force multiple groups within one checkpoint, then the
+            # single-output protocol used by older workers.
+            for limit in (25, 0):
+                monkeypatch.setitem(solver._plan.settings, "surface_reverse_seeds", limit)
+                reference = op.vjp(weights, fields=direction)
+                assert op.diagnostics["reverse_intervals"] > 1
+                for name in direction:
+                    np.testing.assert_allclose(jt[name], reference[name], rtol=0., atol=1.e-13)
+                np.testing.assert_array_equal(live, solver.get_conservative_state())

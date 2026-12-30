@@ -604,3 +604,23 @@ a transpose error of 2.22e-16 and maximum central difference error
 1.18e-8 at step 1e-7. At step 3e-7 this direction gave 1.83e-6.
 Check the active branch and perturbation scale before using these
 actions for calibration.
+
+### Sparse gauge histories
+
+The Vulkan trajectory groups observations between saved checkpoints.
+`reverse_intervals` counts worker reverse requests and
+`reverse_replay_steps` counts reconstructed timesteps including
+prefixes. The scratch limit comes from the installed worker. Multiple
+gauge rows, duplicate cells and groups split inside a checkpoint
+interval all retain their original time and weight. Dense observations
+can still use the single-time seed interface.
+
+A software Vulkan work-count check on a 7 × 31 mesh used 48 observation
+times, eight samples per time and two saved checkpoints. At 48 accepted
+steps the reverse pass reconstructed 64 steps, down from 825 with
+individual requests. Uploads fell from 20,080 to 7,040 bytes and
+downloads from 58,312 to 8,680 bytes. Manning, rain and initial-state
+gradients were identical. The pressure variant used 214 accepted steps
+including 26 pressure steps, with a transpose discrepancy of 1.35e-12.
+These checks measure repeated work and transfer counts. They do not
+measure physical GPU speed.

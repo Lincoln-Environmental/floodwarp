@@ -494,7 +494,18 @@ class VulkanTrajectory:
             raise ValueError("Each observation must follow the initial time")
         # Checkpoint only at accepted output boundaries. The native reverse
         # schedule chooses the cuts, with the initial checkpoint in slot zero.
-        cuts = _frontier(len(self.targets), min(checkpoint_budget, len(self.targets)))
+        count = len(self.targets)
+        slots = min(checkpoint_budget, count)
+        if solver._plan is not None and solver._plan.settings.get("surface_reverse_seeds"):
+            # Grouped observations reuse each saved interval for every VJP.
+            # Space permanent roots evenly so no one root pays most of the
+            # prefix replays. Keep scratch slots for long inner histories.
+            tape = solver._plan.settings["surface_tape_steps"]
+            while slots > 1 and checkpoint_budget-slots < 32 and count > 4*tape*slots*(1 << (checkpoint_budget-slots)):
+                slots -= 1
+            cuts = {count*i//slots for i in range(1, slots)}
+        else:
+            cuts = _frontier(count, slots)
         self._reverse_budget = min(32, checkpoint_budget-len(cuts)-1)
         self.slots = {0: solver.capture_device_state()}
         self.times = {}
@@ -586,18 +597,41 @@ class VulkanTrajectory:
         try:
             plan.begin_reverse()
             replayed = 0
-            for index in range(len(self.targets)-1, -1, -1):
-                target = self.targets[index]
-                group = self.rows[target]
-                plan.seed_reverse([(name, ids, weights[dest]*scale) for name, ids, scale, _, dest in group])
-                root = max(slot for slot in self.slots if slot <= index)
+            calls = 0
+            capacity = plan.settings.get("surface_reverse_seeds", 0)
+            stop = len(self.targets)
+            # Group consecutive sparse samples from the same checkpoint.
+            # Each cotangent is applied at its own accepted endpoint.
+            while stop:
+                root = max(slot for slot in self.slots if slot < stop)
                 begin = self.times[self.targets[root-1]] if root else 0
-                first = self.times[self.targets[index-1]] if index else 0
-                block = plan.reverse_steps(self.slots[root]["checkpoint"], self.schedule[begin:self.times[target]],
-                                           first=first-begin, checkpoints=self._reverse_budget)
+                end = self.times[self.targets[stop-1]]
+                start = stop
+                remaining = capacity
+                observations = []
+                while start > root:
+                    target = self.targets[start-1]
+                    group = self.rows[target]
+                    count = sum(len(ids) for _, ids, _, _, _ in group)
+                    if observations and count > remaining:
+                        break
+                    rows = [(name, ids, weights[dest]*scale) for name, ids, scale, _, dest in group]
+                    observations.append((self.times[target]-begin, rows))
+                    remaining -= count
+                    start -= 1
+                first = self.times[self.targets[start-1]] if start else 0
+                options = {}
+                if len(observations) == 1:
+                    plan.seed_reverse(observations[0][1])
+                else:
+                    options["observations"] = reversed(observations)
+                block = plan.reverse_steps(self.slots[root]["checkpoint"], self.schedule[begin:end],
+                                           first=first-begin, checkpoints=self._reverse_budget, **options)
                 replayed += block["replayed"]
+                calls += 1
+                stop = start
             self.diagnostics.update(reverse_replay_steps=replayed, tape_steps=block["block_size"],
-                                    allocated_bytes=block["allocated_bytes"])
+                                    reverse_intervals=calls, allocated_bytes=block["allocated_bytes"])
             for name in fields:
                 if name == "q":
                     gradient[name] = np.column_stack([plan.gradient(key) for key in ("depth", "hu", "hv")])

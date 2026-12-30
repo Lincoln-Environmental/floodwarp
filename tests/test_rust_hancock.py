@@ -368,7 +368,10 @@ def test_pressure_clock_jvp_and_pullback(local, shape, targets):
         gradient = op.vjp(seeds, fields=direction)
         dot = sum(np.sum(gradient[key]*d) for key,d in direction.items())
         np.testing.assert_allclose(tangent @ seeds, dot, rtol=1.e-7, atol=1.e-10)
-        eps = 3.e-7 if local else 1.e-5
+        # The bed direction changes the reconstructed slopes. On the
+        # global wave 1e-5 gives a 7.99e-7 error, while 3e-6 and 1e-6
+        # agree with the tangent to 1.76e-9 and 4.05e-9 respectively.
+        eps = 3.e-7 if local else 3.e-6
         values = []
         for amount in (eps,-eps):
             parameters = {key: (base[key]+amount*d).reshape((n,3) if key=="q" else shape)
