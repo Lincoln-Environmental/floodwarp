@@ -577,6 +577,33 @@ pressure residual divided by its tolerance was 0.985. Water budget
 error stayed below 2.39e-7 m³. Run `python -m benchmarks.rust_hour`
 with the prepared six-week case installed to reproduce this test.
 
+### Timestep sensitivity in shallow water
+
+The [5 m refinement study](../examples/orton_bradley/rust_resolution.json)
+covers the first 30 s of peak rainfall on initially dry terrain. It uses
+the same 10 s reporting times at each cap. Times below are for four
+threads on a Xeon 6973P-C. RMS compares active final depths with the
+smallest cap tested.
+
+| Clock or cap in s | Steps | Loop s | Peak mm | Coastal m³ | Final cells ≥1 mm | RMS mm |
+|---|---:|---:|---:|---:|---:|---:|
+| Damped, 1 | 110 | 3.15 | 7.270 | 0.300552 | 14,468 | 0.17754 |
+| 0.0225 | 1,335 | 36.34 | 1.649 | 0.193072 | 209 | 0.01144 |
+| 0.01125 | 2,667 | 72.48 | 1.460 | 0.190305 | 136 | 0.00377 |
+| 0.005625 | 5,334 | 146.18 | 1.431 | 0.189513 | 111 | 0.00103 |
+| 0.0028125 | 10,668 | 288.40 | 1.427 | 0.189296 | 113 | 0 |
+
+The finest pair differed by up to 0.034 mm. Eight cells changed class
+at 1 mm. With the benchmark clock the maximum difference was 6.19 mm
+and 14,355 cells changed class. The 0.01125 s result agreed with the
+[GTX 1050 at that cap](../examples/orton_bradley/temporal_refinement_gtx1050.json)
+within 2.68e-10 m on peak depth and 3.18e-9 m³ on coastal volume.
+The largest absolute budget error across the five runs was 3.28e-11 m³.
+Matching backend results, satisfying CFL and closing the budget are
+insufficient to establish time resolution. Refine the clock for the
+threshold and event of interest before interpreting inundation or fitting
+parameters. Use `python -m examples.orton_bradley.rust_resolution DIRECTORY`.
+
 ### Earlier paired studies
 
 The [expanded Orton Bradley comparison](../examples/orton_bradley/rust_graphs.json)

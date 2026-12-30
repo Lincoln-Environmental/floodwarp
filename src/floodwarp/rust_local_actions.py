@@ -207,14 +207,28 @@ class LocalTrajectory:
         if not names or not set(names).issubset(self._keys):
             raise ValueError("Invalid local gradient fields")
         weights = _array(forcing, self.predictions.shape, "observation seed")
+        options = {}
+        if self._plan.settings.get("leaf_selected_gradients"):
+            planes = set(names)
+            if "q" in planes:
+                planes.remove("q")
+                planes.update(("depth", "hu", "hv"))
+            # Normal-depth rating coefficients depend on the local n.
+            if "manning" in planes and self._normal.any():
+                planes.add("boundary")
+            options["gradients"] = planes
         stats, grad = self._plan.fixed_action(controls=self._planes(self._controls),
-                                              seed=weights[self._dest]*self._scale, checkpoints=self._budget)
+                                              seed=weights[self._dest]*self._scale,
+                                              checkpoints=self._budget, **options)
+        stats["gradient_bytes"] = sum(field.nbytes for field in grad.values())
         self._account("reverse", stats)
-        _, n, slope, rating = self._physical(self._controls)
-        db = grad["boundary"]
-        db[self._inlet] /= self._length[self._inlet]
-        np.add.at(grad["manning"], self._rating_cells, -db[self._normal]*rating/n)
-        db[self._normal] *= .5*rating/slope
+        if "boundary" in grad:
+            _, n, slope, rating = self._physical(self._controls)
+            db = grad["boundary"]
+            db[self._inlet] /= self._length[self._inlet]
+            if "manning" in names:
+                np.add.at(grad["manning"], self._rating_cells, -db[self._normal]*rating/n)
+            db[self._normal] *= .5*rating/slope
         if "q" in names:
             grad["q"] = np.column_stack((grad["depth"], grad["hu"], grad["hv"]))
         return {name: grad[name].copy() for name in names}

@@ -83,6 +83,14 @@ def test_fixed_local_boundaries(device):
             with op.linearized_trial({"manning": 1.1*inputs["manning"]}) as trial:
                 np.testing.assert_array_equal(trial.predictions, trial.replay())
                 pulled = trial.vjp(seed)
+                if device == "rust:cpu":
+                    for name in ("manning", "boundary", "q"):
+                        single = trial.vjp(seed, fields=[name])
+                        np.testing.assert_array_equal(single[name], pulled[name])
+                        expected = single[name].nbytes
+                        if name == "manning":
+                            expected += pulled["boundary"].nbytes
+                        assert trial.diagnostics["reverse"]["gradient_bytes"] == expected
                 dot = sum(np.vdot(value, pulled[k]) for k, value in direction.items())
                 np.testing.assert_allclose(dot, seed @ trial.jvp(direction), atol=1.e-12, rtol=1.e-10)
             fast = inputs["q"].copy()

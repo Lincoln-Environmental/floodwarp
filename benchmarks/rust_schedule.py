@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Compare pinned and switching CPU integrators on one hour of the same river."""
+import argparse
 import json
 from time import perf_counter
 
@@ -21,13 +22,13 @@ def mode_steps(events, steps):
     return modes
 
 
-def measure(case, phases, method, predictor, policy, reference):
+def measure(case, phases, method, predictor, policy, reference, *, pc=None, sparse_pressure=False):
     begin = perf_counter()
     wet = np.flatnonzero(case.depth > .01)
     ids = wet[np.linspace(0, len(wet)-1, 512, dtype=int)]
     plain = case.infiltration > 0.
     with case.solver("rust:cpu", integration=method, switch_policy=policy,
-                     subcycle_predictor=predictor) as solver:
+                     subcycle_predictor=predictor, pressure_preconditioner=pc) as solver:
         _forcing(solver, case, (0., 0., *phases[0][2:]))
         outlets = np.flatnonzero(solver.faces.kind.numpy() == 5)
         assert len(outlets) > 0
@@ -42,7 +43,7 @@ def measure(case, phases, method, predictor, policy, reference):
             times = solver.time+np.arange(20, seconds+1, 20)
             start = perf_counter()
             _forcing(solver, case, (0., 0., q, rate))
-            stats = solver.run_gauges(times=times, gauges=gauges, sparse=method=="explicit")
+            stats = solver.run_gauges(times=times, gauges=gauges, sparse=method == "explicit" or sparse_pressure)
             elapsed = perf_counter()-start
             samples = stats["gauges"]
             state = solver.get_conservative_state().copy()
@@ -75,6 +76,7 @@ def measure(case, phases, method, predictor, policy, reference):
             print("schedule phase", method, policy, name, elapsed, modes, flush=True)
         assert solver.time == 3600. and sum(row["windows"] for row in rows) == 180
         return dict(method=method, policy=policy, predictor=predictor, settings=settings,
+                    pressure_preconditioner=pc, sparse_pressure=sparse_pressure,
                     build_s=built-begin, prepare_s=prepared-built, phases=rows,
                     wall_s=sum(row["wall_s"] for row in rows), loop_s=sum(row["loop_seconds"] for row in rows),
                     steps=solver.steps, rejected_substeps=sum(row["rejected_substeps"] for row in rows),
@@ -83,12 +85,25 @@ def measure(case, phases, method, predictor, policy, reference):
                     maximum_ledger_error_m3=max(abs(row["budget"]["residual"]) for row in rows))
 
 
-def run():
+def run(*, pressure=False):
     case, table = flood.read_case(CASE)
     assert case.grid.n == 304552
     phases = hydrograph(table)
     print("schedule input", flood.input_id(CASE), flush=True)
     reference = {}
+    if pressure:
+        for mode, predictor, pc in (
+            ("auto", "cell", "packed"),
+            ("auto", "cell", "diagonal"),
+            ("auto", "face", "diagonal"),
+            ("single-diagonal", "cell", None),
+            ("single-packed", "cell", None),
+        ):
+            report = measure(case, phases, mode, predictor, "hydraulic", reference,
+                             pc=pc, sparse_pressure=mode.startswith("single-"))
+            assert sum(p["pressure_solves"] for p in report["phases"]) > 0
+            print("pressure schedule", json.dumps(report), flush=True)
+        return
     for mode, predictor, policy in (
         ("auto", "cell", "hydraulic"),
         ("auto", "face", "hydraulic"),
@@ -104,4 +119,6 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pressure", action="store_true", help="compare diagonal and packed V-cycle PCG")
+    run(pressure=parser.parse_args().pressure)

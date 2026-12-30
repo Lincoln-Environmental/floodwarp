@@ -107,7 +107,7 @@ class Floodplain:
     inlet_weights: np.ndarray
 
     def solver(self, device, *, integration="explicit", switch_policy="hydraulic",
-               subcycle_predictor="cell"):
+               subcycle_predictor="cell", pressure_preconditioner=None):
         if integration not in INTEGRATIONS:
             raise ValueError("Unknown floodplain integration")
         options = {}
@@ -138,6 +138,10 @@ class Floodplain:
                 if integration in ("diagonal", "single-diagonal")
                 else "packed",
             )
+        if pressure_preconditioner is not None:
+            if integration != "auto":
+                raise ValueError("Use auto to override the pressure preconditioner")
+            options["pressure_preconditioner"] = pressure_preconditioner
         model = create_local_solver(
             self.grid,
             solver_method="hancock",
