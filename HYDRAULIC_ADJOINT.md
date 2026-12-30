@@ -532,7 +532,8 @@ gradient use the trajectory interface below.
 
 Use a dense Hancock plan. For global semi-implicit pressure, set
 `implicit_gravity=True, local_switching=False` on a uniform square grid.
-Prepare a new solver with those options before the first advance.
+Use `local_switching=True` for a moving explicit band within the same
+pressure step. Prepare the linearized solver before the first advance.
 
 ```python
 with solver.record_trajectory(rows, linearize=True, checkpoint_budget=2) as track:
@@ -556,8 +557,10 @@ The derivative holds the accepted clock, selected pressure links, switches,
 wet cells, limiters and donor branches fixed. At a branch threshold a
 two-sided derivative can fail to exist. No gradient of the adaptive
 decision itself is returned. Prescribed-clock instability raises an error.
-The current derivative path excludes local subcycles and refined leaf
-grids. These are forward capabilities.
+Local derivatives include all ten explicit substeps, shared mean
+interface discharge, signed momentum, bed force and coupling to the
+pressure solve. Band membership stays fixed for differentiation.
+Refined leaf grids and tiled trajectories remain forward-only on Vulkan.
 
 The small regression `test_gravity_trajectory_transpose_across_method_changes`
 checks a reflected wave, multiple gauges, one retained checkpoint, a
@@ -566,3 +569,12 @@ trajectory included six projected steps. Maximum directional error was
 3.24e-10, transpose discrepancy 1.17e-12 and maximum interval balance
 error 1.28e-13 m³. Warp's own hydraulic derivative path rejects implicit
 gravity, so that comparison uses the forward solver and analytic identities.
+
+
+With local switching the same test uses a 39 × 97 pressure pulse.
+It samples the band, both interfaces and the surrounding water.
+The ten accepted steps include one local projection. On Lavapipe the
+transpose difference was 3.5e-18. Directional differences at perturbations
+1e-5, 1e-6 and 3e-7 were 3.55e-5, 8.91e-8 and 4.32e-9 respectively.
+Perturbations that change the limiter are unsuitable for a central
+difference check on the original trajectory.

@@ -105,8 +105,8 @@ class VulkanHancock(HancockSolver):
     def prepare(self, *, linearize=False):
         """Upload the current inputs once. Further intervals reuse the same plan."""
         self._require_open()
-        if linearize and ((self._gravity and self._local_switching) or self._requested_mode not in ("auto", "dense")):
-            raise NotImplementedError("Vulkan trajectory derivatives require dense Hancock without local switching")
+        if linearize and self._requested_mode not in ("auto", "dense"):
+            raise NotImplementedError("Vulkan trajectory derivatives require dense Hancock")
         if self._plan is None:
             if linearize:
                 self.execution_mode = "dense"
