@@ -209,6 +209,7 @@ def test_resident_tangent_and_reverse():
 
 @pytest.mark.parametrize("device,worker_options", [
     pytest.param("rust:cpu", dict(threads=4), marks=installed),
+    pytest.param("rust:cpu", dict(threads=1, warm_pressure=True), marks=installed),
     pytest.param("vulkan:0", {}, marks=pytest.mark.skipif(
         os.getenv("FLOODWARP_VULKAN") != "1", reason="requires direct Vulkan wheel")),
 ])
@@ -233,6 +234,8 @@ def test_local_pressure_and_subcycling(height, initial, device, worker_options):
             prev = worker.get_conservative_state().copy()
             reference = model.run_device_loop(duration=3.)
             result = worker.run_device_loop(duration=3.)
+            if device == "rust:cpu":
+                assert result["warm_pressure"] == worker_options.get("warm_pressure", False)
             expected = "implicit" if rain else initial
             assert result["schedules"][0]["mode"] == reference["schedules"][0]["mode"] == expected
             assert result["schedules"][0]["list_cells"] == reference["schedules"][0]["list_cells"]

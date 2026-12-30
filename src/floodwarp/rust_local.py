@@ -162,7 +162,8 @@ class RustLocalHancock(_NativeLocalHancock):
     backend = "rust_cpu"
 
     def __init__(self, grid, *, device, threads=4, implicit_gravity=False,
-                 subcycle_mask=None, subcycle_predictor="cell", cpu_policy="hydraulic", **options):
+                 subcycle_mask=None, subcycle_predictor="cell", cpu_policy="hydraulic",
+                 warm_pressure=False, **options):
         try:
             from gpu_execution.leaf_cpu import LeafSurface
         except ImportError as exc:
@@ -174,14 +175,22 @@ class RustLocalHancock(_NativeLocalHancock):
             raise RuntimeError("Update GPU Execution to the release with local Rust CPU pressure and subcycles")
         self._surface = LeafSurface
         super().__init__(grid, implicit_gravity=implicit_gravity, subcycle_mask=subcycle_mask, **options)
-        self.configure_cpu_schedule(cpu_policy=cpu_policy, subcycle_predictor=subcycle_predictor)
+        self.configure_cpu_schedule(cpu_policy=cpu_policy, subcycle_predictor=subcycle_predictor,
+                                    warm_pressure=warm_pressure)
 
-    def configure_cpu_schedule(self, *, cpu_policy="hydraulic", subcycle_predictor="cell"):
+    def configure_cpu_schedule(self, *, cpu_policy="hydraulic", subcycle_predictor="cell", warm_pressure=False):
         """Set the local scheduling and inner trial policy before preparing a worker."""
         self._validate_schedule(cpu_policy, subcycle_predictor)
         if (cpu_policy == "measured" or subcycle_predictor == "face") and not hasattr(
                 self._surface, "configure_policy"):
             raise RuntimeError("Update GPU Execution for the selected CPU policy")
+        if not isinstance(warm_pressure, bool):
+            raise TypeError("warm_pressure must be boolean")
+        if warm_pressure and (not self.implicit_gravity or self._subcycle is None):
+            raise ValueError("Warm pressure requires implicit gravity and subcycling")
+        if warm_pressure and not hasattr(self._surface, "set_warm_pressure"):
+            raise RuntimeError("Update GPU Execution to use warm pressure")
+        self.warm_pressure = warm_pressure
         self.cpu_policy = cpu_policy
         self.subcycle_predictor = subcycle_predictor
 
@@ -190,10 +199,17 @@ class RustLocalHancock(_NativeLocalHancock):
             raise RuntimeError("Rust CPU worker is closed")
         if self._plan is None:
             self._plan = self._surface.from_floodwarp(self, threads=self.threads)
+            if self.warm_pressure:
+                try:
+                    self._plan.set_warm_pressure(True)
+                except BaseException:
+                    self._discard()
+                    raise
             self._mirror = self.cells.q.numpy().copy(), self.cells.totals.numpy().copy()
         elif self.threads != self._plan.threads:
             raise RuntimeError("Select threads before preparing a resident worker")
         return dict(backend=self.backend, threads=self.threads, cpu_policy=self.cpu_policy,
+                    warm_pressure=self.warm_pressure,
                     subcycle_predictor=self.subcycle_predictor, cells=self.graph.n,
                     faces=self.faces.axis.size)
 

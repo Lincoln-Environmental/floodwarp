@@ -231,6 +231,12 @@ Xeon 8573C the 23 evaluations averaged 4.39 ms forward and 53.20 ms
 reverse. The fit took 1.39 s with four threads. It stopped at the limit of
 20 iterations. Held depth RMS fell from 2.09 to 0.23 micrometres.
 
+A subsequent [source transpose comparison](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/inner.json)
+reduced reverse time from 20.79 to 15.55 s at eight slots on a Xeon
+6973P-C. The worker contracts the nonlinear second source step before
+scattering the three state sensitivities to faces and bed terms. Relative
+gradient norm differences stayed below 6.01e-16 on all five fields.
+
 The [six-output fit](../examples/orton_bradley/rust_series.json) held out
 1,024 gauges in whole spatial blocks. On EPYC 7763 each of the nine
 evaluations averaged 0.161 s binding, 1.632 s forward, 34.571 s reverse
@@ -272,7 +278,7 @@ state at the onset of the storm.
 
 ## Optional refined schedules
 
-Two controls on the local Rust model are independent. The default
+The default
 `subcycle_predictor="cell"` uses the original fast-cell proposal. With a
 subcycle mask, `"face"` uses 95% of the previous accepted face bound
 when that bound is tighter. A clipped final step never becomes the
@@ -293,8 +299,20 @@ in cost over a 12-step block. Every sample advances the same state.
 
 Timing-dependent decisions can change the accepted clock. Use hydraulic
 selection or a pinned method for reproducible replay. See the interval
-report's `schedules` for actual transitions. The two controls are also
+report's `schedules` for actual transitions. The controls are also
 available through `solver.configure_cpu_schedule` before preparation.
+
+For implicit local subcycling, `warm_pressure=True` tries the previous
+inner depth increment scaled by the timestep ratio. Each outer trial
+starts from zero. The worker assembles the new system first and keeps
+the guess only when it at least halves the residual norm. The convergence
+criterion and independent residual check stay unchanged. On the
+[crest and recession comparison](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/inner.json)
+the multigrid pressure solve took 1.82 s cold and 1.74 s warm.
+Diagonal preconditioning was faster at 0.68 s cold and 0.72 s warm.
+Total run times on the Xeon 6973P-C were 9.53, 9.17, 8.04 and 8.23 s,
+respectively. The largest change in depth from warm starts was
+2.04e-11 m. Cold starts remain the default.
 
 Run `python -m benchmarks.rust_cpu policies` to compare seven choices on
 the [60 s GPU diagnostic](../benchmarks/leaf_gtx1050.md). Run
@@ -331,7 +349,18 @@ readback 132 ms. The initial worker allocation was 526 MB. Process CPU
 time was 112.37 s during a 29.13 s run. The runner has two exposed cores.
 These figures cannot predict performance on four physical desktop cores.
 
-The three Rust thread counts agreed exactly on conservative state, peak
+A later [four-face AVX2 run](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/contact.json)
+on another Xeon 6975P-C runner used the same dry start, mask, forcing,
+output times and 745/1 step counts. With four threads it reduced face
+time from 7.16 to 4.01 s and total hydraulic time from 27.69 to 24.41 s
+(32.76 ms/step and 17.09 million nominal active cell-steps/s). Wall time
+through final readback was 25.40 s. All eight compared fields matched
+the preceding CPU release exactly. This is within 0.4% of GTX 1050 Vulkan
+time and about 3.0% slower than CUDA graphs. Small differences across
+hosts do not establish a speed advantage. The measured 1/2/4-thread
+streaming bandwidth on that runner was 18.26/36.62/37.47 GB/s.
+
+In the original scaling study all three Rust thread counts agreed exactly on conservative state, peak
 depth, both face discharges and cumulative volumes. Relative to Warp the
 maximum absolute errors were 3.82e-10 m in depth and peak, 2.15e-9 m²/s
 in momentum and 9.16e-9 m³ in integrated face volume. Peak depth was

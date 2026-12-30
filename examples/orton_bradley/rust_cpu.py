@@ -110,10 +110,7 @@ def run(directory, seconds, threads, mode, output, *, cpu_graph=False):
     return row
 
 
-def qualify(directory, output):
-    """Select the Warp CPU comparator on the short window before scaling."""
-    short = run(directory, 30, 4, "dense", output)
-    assert short["matched_work"]
+def screen(directory, output):
     times = {}
     for graph in (False, True):
         for mode in ("dense", "sparse", "dynamic", "tiles", "hybrid"):
@@ -124,6 +121,22 @@ def qualify(directory, output):
             gc.collect()
     best = min(times, key=times.get)
     print("screen", json.dumps(dict(warp_s=times, selected=best)), flush=True)
+    return best
+
+
+def qualify(directory, output, *, rescale=False):
+    """Select the Warp CPU comparator on the short window before scaling."""
+    short = run(directory, 30, 4, "dense", output)
+    assert short["matched_work"]
+    if rescale:
+        # Use the fastest mode from the full ten-way screening recorded
+        # in rust_graphs.json. Recheck this comparator on the same host.
+        best = "sparse-graph"
+        row = run(directory, 30, 0, "sparse", output, cpu_graph=True)
+        assert row["matched_work"] and row["max_error"]["depth"] < 1.e-6
+        gc.collect()
+    else:
+        best = screen(directory, output)
     for threads in (4, 2, 1, 0):
         row = run(directory, 180, threads, "dense" if threads else best.removesuffix("-graph"),
                   output, cpu_graph=not threads and best.endswith("-graph"))
@@ -144,12 +157,14 @@ def main():
     parser.add_argument("--seconds", type=int, choices=(30, 180, 600), nargs="+", default=[30, 180])
     parser.add_argument("--threads", type=int, nargs="+", default=[4, 1, 2, 0],
                         help="zero selects original Warp CPU")
-    parser.add_argument("--qualify", action="store_true", help="screen five Warp modes with and without graph capture and scale the full window")
+    method = parser.add_mutually_exclusive_group()
+    method.add_argument("--rescale", action="store_true", help="reuse the screened Warp sparse graph comparator")
+    method.add_argument("--qualify", action="store_true", help="screen five Warp modes with and without graph capture and scale the full window")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     print(platform.platform(), os.cpu_count(), platform.python_version(), np.__version__, flush=True)
-    if args.qualify:
-        qualify(args.directory, args.output)
+    if args.qualify or args.rescale:
+        qualify(args.directory, args.output, rescale=args.rescale)
         return
     for seconds in args.seconds:
         for threads in args.threads:
