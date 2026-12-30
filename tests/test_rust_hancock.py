@@ -252,13 +252,20 @@ def test_local_pressure_and_subcycling(height, initial, device, worker_options):
             assert abs(worker.cumulative_accounting()["residual"]) < 1.e-9
 
 
-@installed
-def test_unmet_contact_demand_at_receiving_cell():
+native_devices = pytest.mark.parametrize("device", [
+    pytest.param("rust:cpu", marks=installed),
+    pytest.param("vulkan:0", marks=pytest.mark.skipif(
+        os.getenv("FLOODWARP_VULKAN") != "1", reason="requires direct Vulkan wheel")),
+])
+
+
+@native_devices
+def test_unmet_contact_demand_at_receiving_cell(device):
     x = np.indices((4, 12))[1]
     options = dict(nx=12, ny=4, dx=1., dy=1., bed_elevation=np.zeros_like(x),
                    active_mask=np.ones_like(x, bool), manning_n=.02, explicit_maximum_dt=.02)
     warp = create_overland_solver(device="cpu", routed_contact_infiltration=True, **options)
-    with create_overland_solver(device="rust:cpu", routed_contact_infiltration=True, **options) as solver:
+    with create_overland_solver(device=device, routed_contact_infiltration=True, **options) as solver:
         for model in (warp, solver):
             model.set_water_depth(depth=np.where(x<5, .3, 0.))
             model.set_source_rates(infil=np.where(x==5, .001, 0.))
@@ -388,13 +395,6 @@ def test_pressure_clock_jvp_and_pullback(local, shape, targets, include_bed):
         np.testing.assert_allclose(op.replay(controls={}), op.predictions, rtol=1.e-11, atol=1.e-12)
 
 
-native_devices = pytest.mark.parametrize("device", [
-    pytest.param("rust:cpu", marks=installed),
-    pytest.param("vulkan:0", marks=pytest.mark.skipif(
-        os.getenv("FLOODWARP_VULKAN") != "1", reason="requires direct Vulkan wheel")),
-])
-
-
 @native_devices
 @pytest.mark.parametrize("momentum,scheme", [
     ("discharge_extrapolation", "low_froude_hll"),
@@ -495,3 +495,37 @@ def test_native_face_options_derivatives(device, law, scheme):
                 controls = {key: base[key]+amount*d for key, d in direction.items()}
                 values.append(op.replay(controls=controls))
             np.testing.assert_allclose(tangent, (values[0]-values[1])/(2*eps), rtol=1.e-5, atol=1.e-8)
+
+
+@native_devices
+def test_unmet_contact_derivative_and_dry_rain_knots(device):
+    from floodwarp.hydraulic_adjoint import Observation
+
+    x = np.indices((4, 12))[1]
+    nodes = np.arange(5, x.size, 12)
+    rows = [Observation(.02, nodes, "soil"), Observation(.02, nodes)]
+    with create_overland_solver(nx=12, ny=4, dx=1., dy=1., bed_elevation=np.zeros_like(x),
+                                active_mask=x >= 0, device=device, explicit_maximum_dt=.05,
+                                routed_contact_infiltration=True, execution_mode="dense") as model:
+        model.set_water_depth(depth=np.where(x < 5, .3, 0.))
+        infil = np.where(x == 5, .001, 0.)
+        rain = np.where(x == 5, .0002, 0.)
+        model.set_source_rates(infil=infil, rain=rain)
+        times = np.array([0., .02, .04])
+        model.set_rainfall_hyetograph(times_s=times, rates_m_s=np.zeros_like(times))
+        with model.record_trajectory(rows, linearize=True, checkpoint_budget=1) as op:
+            direction = dict(rain=rain, infil=infil)
+            tangent = op.jvp(direction)
+            np.testing.assert_allclose(tangent[:4], .02*.001, atol=1.e-15)
+            weights = np.arange(8.)+.25
+            grad = op.vjp(weights, fields=direction)
+            total = sum(d.ravel() @ grad[key].ravel() for key, d in direction.items())
+            np.testing.assert_allclose(tangent @ weights, total, atol=1.e-13)
+            values = []
+            for scale in (1.001, .999):
+                values.append(op.replay(controls=dict(rain=scale*rain, infil=scale*infil)))
+            np.testing.assert_allclose(tangent, (values[0]-values[1])/.002, atol=1.e-11)
+        checkpoint = model.capture_device_state()
+        model.set_rainfall_hyetograph(times_s=times, rates_m_s=np.full(3, 1.e-4))
+        model.restore_device_state(state=checkpoint)
+        np.testing.assert_array_equal(model.capture_state()["rain_rates"], np.zeros(3))

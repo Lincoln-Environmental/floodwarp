@@ -641,3 +641,8 @@ The pressure path retains one-sided reconstruction and contact HLL.
 both exterior x-face stages against central differences and a transpose
 identity on the accepted clock. Branch changes at a dry threshold, a
 sonic limit or a flow reversal are outside that linearisation.
+
+The direct uniform worker also implements the routed contact option
+described above, including the derivative of unmet demand with respect
+to first uptake. Dry hyetograph knots are retained for timing and
+subsequent parameter updates. Keep forcing times fixed during replay.
