@@ -365,3 +365,57 @@ coastal volume by −1.2% and the number of cells at or above 100 mm
 from 245 to 233. Backend agreement alone cannot establish temporal
 accuracy. Check timestep refinement and local discharge sensitivity
 before changing an existing calibration.
+
+### Dry-start timestep sensitivity
+
+The [resolution receipt](temporal_gtx1050.json) uses the full 559,985
+active cells, rainfall offset 86,250 s, original losses, 212 coastal faces,
+the standard CFL and outputs at 10, 20 and 30 s. All cases start dry.
+See `time_resolution.sample` and `time_resolution.score` for the model
+and comparisons. Run one device at a time, for example from the repository root.
+
+```python
+from pathlib import Path
+from examples.orton_bradley.time_resolution import sample, score
+
+directory = Path("orton_bradley_v0.1.0")
+fine, timing = sample(directory, device="vulkan:0", maximum_dt=.0225)
+fields, trial = sample(directory, device="vulkan:0", predictor="damped")
+print(score(fields, fine))
+```
+
+| GTX 1050 unless stated | Steps / rejections | Loop s | Coastal m³ | Peak mm | Cells ≥ 1 mm at 30 s |
+|---|---:|---:|---:|---:|---:|
+| Vulkan legacy, profiled | 143 / 127 | 6.992 | .28856 | 6.348 | 11,951 |
+| Vulkan geometric, profiled | 108 / 40 | 4.013 | .30502 | 7.411 | 14,988 |
+| Vulkan damped | 110 / 1 | 3.069 | .30055 | 7.270 | 14,468 |
+| Warp CUDA damped, graphs | 110 / 1 | 3.426 | .30055 | 7.270 | 14,468 |
+| Rust CPU damped, four cores | 110 / 1 | 15.768 | .30055 | 7.270 | 14,468 |
+| Vulkan global gravity enabled | 143 / 127 | 7.394 | .28856 | 6.348 | 11,951 |
+| Vulkan local gravity enabled | 143 / 127 | 7.668 | .28856 | 6.348 | 11,951 |
+| Vulkan explicit cap .18 s | 168 / 0 | 4.640 | .26939 | 5.684 | 9,944 |
+| Vulkan explicit cap .09 s | 336 / 0 | 9.008 | .22237 | 3.168 | 3,103 |
+| Vulkan explicit cap .045 s | 669 / 0 | 17.700 | .20120 | 2.075 | 692 |
+| Vulkan explicit cap .0225 s | 1,335 / 0 | 35.940 | .19307 | 1.649 | 209 |
+
+The first two rows reuse diagnostic runs with per-trial fences. Use the
+unprofiled measurements above for speed comparisons. Numerical loop time
+excludes initialisation, compilation, verification, readback and cooling.
+The finest run inserted cooling breaks after 148 and 296 capped steps
+in each 10 s interval. All three intervals used exactly 445 accepted steps.
+The comparison script omits cooling breaks. The four-thread worker used
+CPU affinity 0–3. Its maximum depth difference from damped Vulkan was
+3.55e-10 m. At the same cap and predictor, agreement across backends
+supports a temporal explanation for the differences between schedules.
+
+No Orton trial selected pressure in this window. The screen retained
+explicit dynamics. Total water storage differed by less than 0.12 m³
+across the table, out of about 7,237 m³. This is compatible with the
+changes in coastal exchange. Spatial differences remain important near
+the 0.1 mm dry threshold. From .045 to .0225 s the depth RMS difference
+was .0194 mm but 483 cells changed 1 mm class and cumulative coastal
+volume changed by 4%. The finest run is a comparison point. This sequence
+has **not** established convergence of peak depths or mapped extent.
+Use the damped predictor for throughput studies and test timestep
+refinement for the intended output before interpreting flood thresholds.
+These first 30 seconds do not measure peak flooding or recession.

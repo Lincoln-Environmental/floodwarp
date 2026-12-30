@@ -513,3 +513,22 @@ def test_gravity_wet_front_rollback_and_restart(local):
         reference.run_device_loop(duration=.1)
         np.testing.assert_allclose(solver.get_conservative_state(),
                                    reference.get_conservative_state(), atol=1.e-10)
+
+
+@hardware
+def test_gravity_pressure_actions_share_the_accepted_graph():
+    with gravity_pulse("vulkan:0") as solver:
+        initial = solver.capture_device_state()
+        report = solver.run_device_loop(duration=1.2)
+        assert report["pressure_steps"] == 2
+        snapshot = solver.get_conservative_state()
+        y, x = np.indices(snapshot.shape[:2])
+        direction = np.sin(x/10.) + np.cos(y/20.)
+        tangent = solver.pressure_jvp(rhs=direction)
+        reverse = solver.pressure_vjp(direction)
+        np.testing.assert_allclose(tangent["delta"], reverse["rhs"], atol=1.e-10)
+        np.testing.assert_array_equal(solver.get_conservative_state(), snapshot)
+        solver.restore_device_state(state=initial)
+        initial["checkpoint"].release()
+        with pytest.raises(RuntimeError, match="projected final step"):
+            solver.pressure_system()

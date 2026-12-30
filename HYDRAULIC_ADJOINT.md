@@ -510,3 +510,21 @@ recovers from an unstable prescribed clock by restoring the initial
 checkpoint and recomputing every requested interval adaptively. Inspect
 `last_replay["adaptive_retry"]`. A new clock changes the conditional
 derivative, so record a fresh trajectory there before differentiating.
+
+## Vulkan pressure operator
+
+After an accepted projected step on a uniform square grid, call
+`solver.pressure_jvp(rhs=db, east=de, north=dn)` to obtain the directional
+change in the solved depth increment under the key `delta`. These inputs
+perturb the assembled right hand side and the two positive face weights of
+the symmetric system. Call `solver.pressure_vjp(seed)` for its transpose
+action, returning `rhs`, `east` and `north`. Inputs accept scalars or raster
+planes. Both actions return `residual_fraction` and preserve accepted state.
+
+The timestep, pressure graph and branch decisions stay fixed. An absent
+link has zero sensitivity. Use `solver.pressure_system()` only for
+diagnostics. The next explicit step, a restore or a control update
+invalidates this workspace. Recompute the projected step before reuse.
+These are derivatives with respect to assembled coefficients. A calibration
+gradient still needs the chain through hydraulic inputs and every accepted
+state. `HydraulicLinearization` does not yet supply this chain on Vulkan.

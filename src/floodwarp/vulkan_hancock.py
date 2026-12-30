@@ -271,6 +271,9 @@ class VulkanHancock(HancockSolver):
                         "pressure_retries", "pressure_residual_fraction", "local_steps",
                         "local_substeps", "local_cell_steps", "local_peak_cells"):
                 result[key] = report[key]
+            for key in ("packed_pressure_solves", "packed_pressure_rows"):
+                if key in report:
+                    result[key] = report[key]
         if record_clock:
             result["schedule"] = report["schedule"]
         return result
@@ -282,6 +285,24 @@ class VulkanHancock(HancockSolver):
         if record_clock and not hasattr(self._surface, "gauges"):
             raise RuntimeError("Update GPU Execution for accepted clocks and gauge reads")
         return self._advance(duration, max_steps, False, record_clock)
+
+    def _projected_step(self):
+        self._require_open()
+        if not self._gravity or self._plan is None or not hasattr(self._plan, "pressure_jvp"):
+            raise RuntimeError("Run a projected step with a pressure-enabled GPU Execution worker first")
+        return self._plan
+
+    def pressure_system(self):
+        """Read the last assembled system for diagnostics."""
+        return self._projected_step().pressure_system()
+
+    def pressure_jvp(self, *, rhs=0., east=0., north=0.):
+        """Linearize the converged pressure solve for assembled coefficient directions."""
+        return self._projected_step().pressure_jvp(rhs=rhs, east=east, north=north)
+
+    def pressure_vjp(self, delta):
+        """Return RHS and link cotangents for the last converged projection."""
+        return self._projected_step().pressure_vjp(delta)
 
     def record_trajectory(self, observations, *, checkpoint_budget=1):
         """Record accepted observations on this plan for bounded device replay."""
