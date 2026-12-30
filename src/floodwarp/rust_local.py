@@ -22,6 +22,18 @@ class _NativeLocalHancock(LocalHancockSolver):
         self._closed = False
         super().__init__(grid, device="cpu", **options)
 
+    def _validate_schedule(self, policy, predictor):
+        if self._plan is not None:
+            raise RuntimeError("Configure the schedule before preparing a resident worker")
+        if policy not in ("hydraulic", "measured"):
+            raise ValueError("Expected hydraulic or measured switching")
+        if policy == "measured" and not (self.implicit_gravity and self.auto_switch):
+            raise ValueError("Measured switching requires auto_switch and implicit_gravity")
+        if predictor not in ("cell", "face"):
+            raise ValueError("Expected cell or face subcycle predictor")
+        if predictor == "face" and self._subcycle is None:
+            raise ValueError("The face predictor requires subcycle_mask")
+
     def _discard(self):
         if self._plan is not None:
             self._plan.close()
@@ -129,16 +141,7 @@ class RustLocalHancock(_NativeLocalHancock):
 
     def configure_cpu_schedule(self, *, cpu_policy="hydraulic", subcycle_predictor="cell"):
         """Set the local scheduling and inner trial policy before preparing a worker."""
-        if self._plan is not None:
-            raise RuntimeError("Configure the schedule before preparing a resident worker")
-        if cpu_policy not in ("hydraulic", "measured"):
-            raise ValueError("Expected hydraulic or measured CPU policy")
-        if cpu_policy == "measured" and not (self.implicit_gravity and self.auto_switch):
-            raise ValueError("Measured CPU scheduling requires auto_switch and implicit_gravity")
-        if subcycle_predictor not in ("cell", "face"):
-            raise ValueError("Expected cell or face subcycle predictor")
-        if subcycle_predictor == "face" and self._subcycle is None:
-            raise ValueError("The face predictor requires subcycle_mask")
+        self._validate_schedule(cpu_policy, subcycle_predictor)
         if (cpu_policy == "measured" or subcycle_predictor == "face") and not hasattr(
                 self._surface, "configure_policy"):
             raise RuntimeError("Update GPU Execution for the selected CPU policy")
@@ -164,22 +167,22 @@ class VulkanLocalHancock(_NativeLocalHancock):
     backend = "direct_vulkan"
 
     def __init__(self, grid, *, device, implicit_gravity=False, subcycle_mask=None,
-                 subcycle_predictor="cell", **options):
-        if subcycle_predictor not in ("cell", "face"):
-            raise ValueError("Expected cell or face subcycle predictor")
-        if subcycle_predictor == "face" and subcycle_mask is None:
-            raise ValueError("Face prediction requires a subcycle mask")
-        self.subcycle_predictor = subcycle_predictor
+                 subcycle_predictor="cell", switch_policy="hydraulic", **options):
         try:
             from gpu_execution.leaf import LeafSurface
         except ImportError as exc:
             raise ImportError("Install the GPU Execution direct wheel with leaf support") from exc
         if (implicit_gravity or subcycle_mask is not None) and not getattr(LeafSurface, "supports_subcycles", False):
             raise RuntimeError("Update the GPU Execution direct wheel for local pressure and subcycling")
+        if switch_policy == "measured" and not getattr(LeafSurface, "supports_measured_switching", False):
+            raise RuntimeError("Update GPU Execution for measured switching")
         if subcycle_predictor == "face" and not getattr(LeafSurface, "supports_face_prediction", False):
             raise RuntimeError("Update GPU Execution for local face prediction")
         self._surface = LeafSurface
         super().__init__(grid, implicit_gravity=implicit_gravity, subcycle_mask=subcycle_mask, **options)
+        self._validate_schedule(switch_policy, subcycle_predictor)
+        self.switch_policy = switch_policy
+        self.subcycle_predictor = subcycle_predictor
         self.device = device
 
     def prepare(self):

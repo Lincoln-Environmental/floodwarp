@@ -85,3 +85,19 @@ on a split mesh used maximum_dt=0.005 s on Warp CPU as a temporal
 reference. Depth RMSE was 2.553 mm with cell prediction and 2.269 mm
 with face prediction. The 0.010 s cap differed from the 0.005 s cap by
 0.310 mm RMS. This evidence covers one moving front and one short event.
+
+## Cost-aware switching
+
+For a local Vulkan solver with `implicit_gravity=True, auto_switch=True`
+pass `switch_policy="measured"` to try the available methods on real
+accepted steps. The six-week benchmark accepts `--methods auto
+--switch-policy measured` on Vulkan and Rust CPU. Add
+`--subcycle-predictor face` to use face feedback. The default hydraulic
+policy uses occupancy and hysteresis and preserves the original clock
+selection. The measured option uses wall time per simulated second.
+A candidate must improve cost by 12% to displace the incumbent. Each
+survey consumes simulated time. No hydraulic state is reset between
+methods. At short output intervals a survey can consume the whole
+window, so inspect the returned `method_samples` on Vulkan. A measured
+trajectory depends on device timing. Use fixed methods for deterministic
+manual replay and derivative qualification.

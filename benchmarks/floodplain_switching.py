@@ -65,9 +65,13 @@ def windows(phases, maximum):
 
 def benchmark(case, phases, method, device, directory, identity, *,
               reference="explicit", reference_dir=None, before_interval=None,
-              resume=False, short=False, compact=True):
+              resume=False, short=False, compact=True,
+              switch_policy="hydraulic", subcycle_predictor="cell"):
     clock = perf_counter()
-    s = case.solver(device, integration=method)
+    s = case.solver(
+        device, integration=method, switch_policy=switch_policy,
+        subcycle_predictor=subcycle_predictor,
+    )
     built = perf_counter()
     native = getattr(s, "backend", None) in ("direct_vulkan", "rust_cpu")
     backend = s.prepare() if native else {"device": wp.get_device(s.device).name}
@@ -93,6 +97,8 @@ def benchmark(case, phases, method, device, directory, identity, *,
     report = {
         "method": method,
         "compact_explicit": compact,
+        "switch_policy": switch_policy,
+        "subcycle_predictor": subcycle_predictor,
         "reference": reference,
         "device": device,
         "device_name": backend.get("device", device),
@@ -126,6 +132,8 @@ def benchmark(case, phases, method, device, directory, identity, *,
             or report["reference"] != reference
             or report["method"] != method
             or report["compact_explicit"] != compact
+            or report.get("switch_policy", "hydraulic") != switch_policy
+            or report.get("subcycle_predictor", "cell") != subcycle_predictor
         ):
             raise ValueError("Checkpoint configuration mismatch")
         last = report["intervals"][-1]
@@ -242,6 +250,8 @@ def main():
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--diagnostic", action="store_true")
     parser.add_argument("--dense-explicit", action="store_true")
+    parser.add_argument("--switch-policy", choices=("hydraulic", "measured"), default="hydraulic")
+    parser.add_argument("--subcycle-predictor", choices=("cell", "face"), default="cell")
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     case, table = flood.read_case(CASE)
@@ -260,6 +270,8 @@ def main():
             resume=args.resume,
             short=args.diagnostic,
             compact=not args.dense_explicit,
+            switch_policy=args.switch_policy,
+            subcycle_predictor=args.subcycle_predictor,
         )
     for method, report in results.items():
         wall = report["wall_s"]

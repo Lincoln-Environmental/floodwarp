@@ -206,3 +206,49 @@ def test_thinning_film_shrinks_the_work_list(strip, device):
         s.get_conservative_state(), ref.get_conservative_state()
     )
     np.testing.assert_array_equal(s.cells.totals.numpy(), ref.cells.totals.numpy())
+
+
+@pytest.mark.skipif(os.getenv("FLOODWARP_VULKAN") != "1", reason="requires installed direct worker")
+@pytest.mark.parametrize("fraction", [.21, 1.])
+def test_leaf_switch_measured_schedule(strip, fraction):
+    """Reproduce each selected interval with manual Warp CPU hydraulics."""
+    x, y = strip.centres.T
+    active = x < 120 * fraction
+    fast = x < 50
+    options = dict(maximum_dt=.05, bed_elevation=np.where(active, 0., 1.), manning_n=.03)
+    pressure = dict(implicit_gravity=True, pressure_mask=x < 20)
+    with create_local_solver(
+        strip, device="vulkan:0", auto_switch=True, switch_policy="measured",
+        subcycle_mask=fast, **pressure, **options,
+    ) as solver:
+        solver.set_water_depth(np.where(active, .5 + .005*np.sin(y), 0.))
+        q = solver.get_conservative_state().copy()
+        with pytest.raises(ArithmeticError, match="step limit"):
+            solver.run_device_loop(duration=.75, max_steps=7)
+        np.testing.assert_array_equal(solver.get_conservative_state(), q)
+        stats = solver.run_device_loop(duration=.75)
+        assert stats["backend"] == "direct_vulkan"
+        samples = stats["method_samples"]
+        explicit = "dense" if fraction == 1. else "compact"
+        assert [s["mode"] for s in samples[:4]] == ["packed", "subcycled", "single-packed", explicit]
+        assert sum(s["steps"] for s in samples) == stats["steps"] == 15
+        assert sum(s["pressure_iterations"] for s in samples) == stats["pressure_iterations"]
+        assert sum(s["duration_s"] for s in samples) == pytest.approx(.75)
+        assert abs(solver.cumulative_accounting()["residual"]) < 1.e-10
+        residual = strip.areas*(solver.get_conservative_state()[:, 0] - q[:, 0])
+        volumes = solver.get_interval_face_volumes()
+        for sign, cells in ((1., solver.faces.conn.left), (-1., solver.faces.conn.right)):
+            ids = cells.numpy()
+            np.add.at(residual, ids[ids >= 0], sign*volumes[ids >= 0])
+        np.testing.assert_allclose(residual, 0., atol=1.e-12)
+        for sample in samples:
+            assert sample["wall_s"] > 0.
+            mode = sample["mode"]
+            mask = fast if mode in ("packed", "subcycled") else None
+            gravity = pressure if mode in ("packed", "single-packed") else {}
+            manual = create_local_solver(strip, device="cpu", subcycle_mask=mask, **options, **gravity)
+            manual.set_water_depth(q[:, 0])
+            manual.set_momentum(hu=q[:, 1], hv=q[:, 2])
+            manual.run_device_loop(duration=.05*sample["steps"], sparse=mode == "compact")
+            q = manual.get_conservative_state()
+        np.testing.assert_allclose(solver.get_conservative_state(), q, rtol=0., atol=2.e-12)

@@ -105,10 +105,19 @@ class Floodplain:
     infiltration: np.ndarray
     inlet_weights: np.ndarray
 
-    def solver(self, device, *, integration="explicit"):
+    def solver(self, device, *, integration="explicit", switch_policy="hydraulic",
+               subcycle_predictor="cell"):
         if integration not in INTEGRATIONS:
             raise ValueError("Unknown floodplain integration")
         options = {}
+        if switch_policy != "hydraulic":
+            if device not in ("vulkan", "vulkan:0", "rust:cpu") or integration != "auto":
+                raise ValueError("Measured switching requires native auto integration")
+            options["cpu_policy" if device == "rust:cpu" else "switch_policy"] = switch_policy
+        if subcycle_predictor != "cell":
+            if device not in ("vulkan", "vulkan:0", "rust:cpu") or integration in ("explicit", "single-packed"):
+                raise ValueError("Face prediction requires native subcycling")
+            options["subcycle_predictor"] = subcycle_predictor
         refined = self.grid.widths[:, 0] <= 10.0
         if integration not in ("explicit", "single-packed"):
             # Substep the 5 m and 10 m leaves. The 20 m plain can take up
