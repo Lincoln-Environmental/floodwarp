@@ -220,6 +220,76 @@ def restart(hours):
               exact_state_totals_peak_and_faces=True)), flush=True)
 
 
+def crest_accuracy():
+    """Separate differences between implementations, timestep choices and integration methods."""
+    case, table = flood.read_case(CASE)
+    base, storm = hydrograph(table)[:2]
+    assert case.grid.n == 304552
+    with case.solver("rust:cpu", integration="explicit") as initial:
+        _forcing(initial, case, (0, 0, *base[2:]))
+        initial.run_device_loop(duration=base[1], sparse=True)
+        q = initial.get_conservative_state().copy()
+    duration = storm[1]
+    expected = [storm[2]*duration, storm[3]*duration*case.grid.areas.sum()/3.6e6]
+    print("accuracy inputs", flood.input_id(CASE), *storm, flush=True)
+    variants = (
+        ("packed","rust:cpu",None,"cell","hydraulic"),
+        ("packed","cpu",None,"cell","hydraulic"),
+        ("explicit","rust:cpu",None,"cell","hydraulic"),
+        ("subcycled","rust:cpu",None,"cell","hydraulic"),
+        ("packed","rust:cpu",None,"face","hydraulic"),
+        ("auto","rust:cpu",None,"face","measured"),
+        ("packed","rust:cpu",2.,"cell","hydraulic"),
+        ("explicit","rust:cpu",.1,"cell","hydraulic"),
+        ("explicit","rust:cpu",.05,"cell","hydraulic"),
+    )
+    records = []
+    fields = []
+    for method,device,cap,predictor,policy in variants:
+        solver = case.solver(device, integration=method)
+        if cap is not None:
+            solver.maximum_dt = cap
+        _set_state(solver, q)
+        _forcing(solver, case, (0, 0, *storm[2:]))
+        if device == "cpu":
+            solver.run_device_loop(duration=1.)
+            solver._restore_previous_state(0.,0)
+        else:
+            solver.configure_cpu_schedule(cpu_policy=policy, subcycle_predictor=predictor)
+            solver.prepare()
+        np.testing.assert_array_equal(q, solver.get_conservative_state())
+        before = perf_counter()
+        stats = solver.run_device_loop(duration=duration)
+        wall = perf_counter()-before
+        state = solver.get_conservative_state().copy()
+        budget = solver.cumulative_accounting()
+        if device == "rust:cpu":
+            solver.close()
+        assert stats.get("pressure_max_residual_ratio",0.)**2 <= 1.01
+        assert abs(budget["residual"]) <= 1.e-4 and solver.time == duration
+        assert np.isfinite(state).all() and state[:,0].min()>=0.
+        np.testing.assert_allclose([budget["boundary_inflow"],budget["rain"]], expected, rtol=1.e-8, atol=1.e-6)
+        fields.append(state)
+        record = dict(method=method, device=device, cap=cap, predictor=predictor, policy=policy,
+                      wall_s=wall, stats=stats, budget=budget)
+        records.append(record)
+        print("crest run", json.dumps(record), flush=True)
+    focus = int(abs(fields[0][:,0]-fields[2][:,0]).argmax())
+    print("focus", json.dumps(dict(index=focus, xy=case.grid.centres[focus].tolist(),
+          cell_m=case.grid.widths[focus].tolist(), z=case.bed[focus], roughness=case.roughness[focus],
+          initial=q[focus].tolist(), final=[state[focus].tolist() for state in fields])), flush=True)
+    for i, state in enumerate(fields):
+        error = differences(case,state,fields[-1])
+        error["rms_depth_m"] = float(np.mean((state[:,0]-fields[-1][:,0])**2)**.5)
+        print("short step difference", i, json.dumps(error), flush=True)
+    delta = np.abs(fields[0]-fields[1])
+    print("backend difference", json.dumps(dict(maximum=delta.max(axis=0).tolist(),
+          rms=np.sqrt(np.mean(delta**2,axis=0)).tolist())), flush=True)
+    for key in ("steps","substeps","pressure_solves"):
+        assert records[0]["stats"][key] == records[1]["stats"][key]
+    np.testing.assert_allclose(fields[0],fields[1],rtol=1.e-6,atol=1.e-6)
+
+
 def rank():
     """Use the same state for all schedules at the start of the high-flow pulse."""
     case, table = flood.read_case(CASE)
@@ -259,13 +329,15 @@ def rank():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=("weekly", "base", "switching", "rank", "restart", "policies"))
+    parser.add_argument("case", choices=("weekly", "base", "switching", "rank", "restart", "policies", "accuracy"))
     parser.add_argument("--hours", type=int, default=6)
     parser.add_argument("--method", choices=flood.INTEGRATIONS, default="explicit")
     parser.add_argument("--compare", action="store_true", help="time Warp baseflow for this method too")
     args = parser.parse_args()
     if args.case == "weekly":
         continuous()
+    elif args.case == "accuracy":
+        crest_accuracy()
     elif args.case == "policies":
         policies()
     elif args.case == "restart":

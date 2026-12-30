@@ -1,0 +1,321 @@
+{
+  "floodwarp": "895fcb439e210fca4d5e08fc798085962e2e45d4",
+  "gpu_execution": "4ebf2e147a6f1b8dd36ce9dda0bd1f2ddf12b0e2",
+  "runner": "AMD EPYC 7763, 2 cores with SMT2, 4 vCPU, 15 GiB, release Rust 1.100.1",
+  "job": "https://github.com/Lincoln-Environmental/FloodWarp/actions/runs/52732826423/job/163206404178",
+  "inputs": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73 120 120.0 9.895833333333332",
+  "results": [
+    {
+      "method": "explicit",
+      "construction_s": 0.40583988399998816,
+      "prepare_s": 0.3323269859999982,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 433,
+        "rejected_cfl_trials": 4,
+        "cells": 133089224,
+        "faces": 267329506,
+        "rebuilds": 1,
+        "list_s": 0.003435552,
+        "loop_seconds": 29.72203656,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "setup_seconds": 0.01878847299985864,
+        "interval_seconds": 29.77512632899993
+      },
+      "budget": {
+        "storage": 233003.31938140202,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14399.999999999996,
+        "boundary_outflow": 903.9314966722361,
+        "residual": 1.1458178050816059e-7
+      },
+      "differences": {
+        "max_depth_error_m": 0,
+        "mean_abs_depth_error_m": 0,
+        "channel_mean_abs_depth_error_m": 0,
+        "flooded_plain_mean_abs_depth_error_m": 0,
+        "relative_l1_h_hu_hv": [
+          0,
+          0,
+          0
+        ],
+        "floodplain_over_5cm_m2": 900,
+        "extent_disagreement_m2": 0
+      }
+    },
+    {
+      "method": "subcycled",
+      "construction_s": 0.4180707650000386,
+      "prepare_s": 0.3748437589999867,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 15,
+        "rejected_cfl_trials": 0,
+        "cells": 31369640,
+        "faces": 63714398,
+        "rebuilds": 1,
+        "list_s": 0.003424304,
+        "loop_seconds": 7.193315694,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 0,
+        "pressure_levels": 0,
+        "pressure_solves": 0,
+        "pressure_iterations": 0,
+        "pressure_max_residual_ratio": 0,
+        "pressure_prepare_s": 0,
+        "pressure_s": 0,
+        "correction_s": 0,
+        "subcycle_cells": 62620,
+        "substeps": 439,
+        "rejected_substeps": 4,
+        "setup_seconds": 0.022348505999843837,
+        "interval_seconds": 7.251530356999865
+      },
+      "budget": {
+        "storage": 233003.31796940198,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14399.999999999996,
+        "boundary_outflow": 903.9329086728263,
+        "residual": 1.1402880772948265e-7
+      },
+      "differences": {
+        "max_depth_error_m": 0.0004655364455836697,
+        "mean_abs_depth_error_m": 0.000001073573402978821,
+        "channel_mean_abs_depth_error_m": 0.000005815999233373642,
+        "flooded_plain_mean_abs_depth_error_m": 0.000018335013554991923,
+        "relative_l1_h_hu_hv": [
+          0.00046075455312354134,
+          0.0001895705000180462,
+          0.006641852628774613
+        ],
+        "floodplain_over_5cm_m2": 900,
+        "extent_disagreement_m2": 0
+      }
+    },
+    {
+      "method": "single-packed",
+      "construction_s": 0.5702082389998395,
+      "prepare_s": 0.37813618500013035,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 276,
+        "rejected_cfl_trials": 275,
+        "cells": 167808152,
+        "faces": 337067638,
+        "rebuilds": 1,
+        "list_s": 0.003417681,
+        "loop_seconds": 32.13301408,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 271,
+        "pressure_iterations": 1627,
+        "pressure_max_residual_ratio": 0.9969340321646994,
+        "pressure_prepare_s": 7.179483959000005,
+        "pressure_s": 1.2860917339999989,
+        "correction_s": 0.03527504900000002,
+        "setup_seconds": 0.018089613000029203,
+        "interval_seconds": 32.1861730600001
+      },
+      "budget": {
+        "storage": 233003.355633027,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14399.999999999996,
+        "boundary_outflow": 903.8952450475043,
+        "residual": 1.1434894986450672e-7
+      },
+      "differences": {
+        "max_depth_error_m": 0.06462984555538476,
+        "mean_abs_depth_error_m": 9.726908319614653e-7,
+        "channel_mean_abs_depth_error_m": 0.00021308952828392072,
+        "flooded_plain_mean_abs_depth_error_m": 0.0017327277729170206,
+        "relative_l1_h_hu_hv": [
+          0.00041745792915906115,
+          0.0028678323815058897,
+          0.030569419190670608
+        ],
+        "floodplain_over_5cm_m2": 850,
+        "extent_disagreement_m2": 50
+      }
+    },
+    {
+      "method": "diagonal",
+      "construction_s": 0.4103142220001246,
+      "prepare_s": 0.4162766360000205,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 15,
+        "rejected_cfl_trials": 0,
+        "cells": 37882120,
+        "faces": 76966702,
+        "rebuilds": 1,
+        "list_s": 0.003385982,
+        "loop_seconds": 8.384662123,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 1,
+        "pressure_solves": 270,
+        "pressure_iterations": 1762,
+        "pressure_max_residual_ratio": 0.9948533824508035,
+        "pressure_prepare_s": 1.7865184910000007,
+        "pressure_s": 0.4681021980000001,
+        "correction_s": 0.031896465,
+        "subcycle_cells": 62620,
+        "substeps": 281,
+        "rejected_substeps": 266,
+        "setup_seconds": 0.018011273999945843,
+        "interval_seconds": 8.43862210799989
+      },
+      "budget": {
+        "storage": 233003.3566021352,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14400.000000000002,
+        "boundary_outflow": 903.894275939673,
+        "residual": 1.1397060006856918e-7
+      },
+      "differences": {
+        "max_depth_error_m": 0.0652096742698064,
+        "mean_abs_depth_error_m": 0.00000203146911776642,
+        "channel_mean_abs_depth_error_m": 0.00022177014137180666,
+        "flooded_plain_mean_abs_depth_error_m": 0.0017142277284626201,
+        "relative_l1_h_hu_hv": [
+          0.0008718627370458604,
+          0.0030026632084976944,
+          0.03563762104768462
+        ],
+        "floodplain_over_5cm_m2": 850,
+        "extent_disagreement_m2": 50
+      }
+    },
+    {
+      "method": "packed",
+      "construction_s": 0.45775047600000107,
+      "prepare_s": 0.3423278319999099,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 15,
+        "rejected_cfl_trials": 0,
+        "cells": 37882120,
+        "faces": 76966702,
+        "rebuilds": 1,
+        "list_s": 0.003441455,
+        "loop_seconds": 9.227455287,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 270,
+        "pressure_iterations": 1623,
+        "pressure_max_residual_ratio": 0.9985662292568759,
+        "pressure_prepare_s": 1.7930546849999984,
+        "pressure_s": 1.2793093849999997,
+        "correction_s": 0.032253903,
+        "subcycle_cells": 62620,
+        "substeps": 281,
+        "rejected_substeps": 266,
+        "setup_seconds": 0.014660028999969654,
+        "interval_seconds": 9.277015650000067
+      },
+      "budget": {
+        "storage": 233003.35660213497,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14400,
+        "boundary_outflow": 903.8942759396715,
+        "residual": 1.1420343071222305e-7
+      },
+      "differences": {
+        "max_depth_error_m": 0.06520967429048052,
+        "mean_abs_depth_error_m": 0.0000020314691179013198,
+        "channel_mean_abs_depth_error_m": 0.00022177014140386728,
+        "flooded_plain_mean_abs_depth_error_m": 0.0017142277286232319,
+        "relative_l1_h_hu_hv": [
+          0.0008718627371037559,
+          0.003002663208838295,
+          0.03563762104696438
+        ],
+        "floodplain_over_5cm_m2": 850,
+        "extent_disagreement_m2": 50
+      }
+    },
+    {
+      "method": "auto",
+      "construction_s": 0.4372286269999677,
+      "prepare_s": 0.34394945500002905,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 15,
+        "rejected_cfl_trials": 0,
+        "cells": 37882120,
+        "faces": 76966702,
+        "rebuilds": 1,
+        "list_s": 0.006478482,
+        "loop_seconds": 9.247476007,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 270,
+        "pressure_iterations": 1623,
+        "pressure_max_residual_ratio": 0.9985662292568759,
+        "pressure_prepare_s": 1.7917320469999996,
+        "pressure_s": 1.2917432950000005,
+        "correction_s": 0.03258160100000001,
+        "subcycle_cells": 62620,
+        "substeps": 281,
+        "rejected_substeps": 266,
+        "schedules": [
+          {
+            "mode": "implicit",
+            "step": 0,
+            "elapsed_s": 0,
+            "list_cells": 304552
+          }
+        ],
+        "setup_seconds": 0.014623473999790804,
+        "interval_seconds": 9.297206753999944
+      },
+      "budget": {
+        "storage": 233003.35660213497,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 14400,
+        "boundary_outflow": 903.8942759396715,
+        "residual": 1.1420343071222305e-7
+      },
+      "differences": {
+        "max_depth_error_m": 0.06520967429048052,
+        "mean_abs_depth_error_m": 0.0000020314691179013198,
+        "channel_mean_abs_depth_error_m": 0.00022177014140386728,
+        "flooded_plain_mean_abs_depth_error_m": 0.0017142277286232319,
+        "relative_l1_h_hu_hv": [
+          0.0008718627371037559,
+          0.003002663208838295,
+          0.03563762104696438
+        ],
+        "floodplain_over_5cm_m2": 850,
+        "extent_disagreement_m2": 50
+      }
+    }
+  ]
+}

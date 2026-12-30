@@ -87,8 +87,12 @@ class RustHancock(VulkanHancock):
 
     def prepare(self, *, linearize=False):
         self._require_open()
-        if linearize and (self._gravity or self.execution_mode == "compact"):
-            raise ValueError("Rust hydraulic derivatives require dense explicit Hancock")
+        if linearize and self.execution_mode == "compact":
+            raise ValueError("Rust hydraulic derivatives require dense Hancock")
+        if linearize and self._gravity:
+            capability = "supports_band_trajectory" if self._local_switching else "supports_projected_trajectory"
+            if not getattr(self._surface, capability, False):
+                raise RuntimeError("Update GPU Execution for CPU gravity trajectory derivatives")
         if self._plan is None:
             state = dict(configuration=self._configuration(), time=self.time, steps=self.steps,
                          initial_volume=self.initial_volume, rain_times=self._times, rain_rates=self._rates,

@@ -51,7 +51,7 @@ the same diagnostic option to reload a file checkpoint.
 
 ## Fixed-clock derivatives
 
-For dense explicit runs, request linearization when first preparing the
+For dense structured runs, request linearization when first preparing the
 worker. The automatic layout uses dense execution when recording
 derivatives. Pass FloodWarp Observation rows and use the accepted
 trajectory directly.
@@ -68,6 +68,13 @@ hydraulic branch decisions fixed. They cover initial state, roughness,
 spatial rainfall multipliers, rain and stage series and exponential
 losses. The checkpoint budget controls reverse replay. Forward steps use
 the configured worker pool and derivative accumulation runs serially.
+
+With implicit gravity, replay differentiates the accepted links, both
+sides of the pressure equation, velocity and hydrostatic corrections.
+When the explicit band is active it also differentiates all ten substeps
+and their time-averaged fluxes. Local quadtree workers currently expose
+forward simulation only. A fixed-clock derivative does not account for
+changes in step length, active branches or threshold crossings.
 
 ## Semi-implicit gravity
 
@@ -227,3 +234,51 @@ the [60 s GPU diagnostic](../benchmarks/leaf_gtx1050.md). Run
 `python -m benchmarks.rust_cpu restart --hours 6` for the original forcing
 from time zero, hourly checkpoints and a separate worker replaying the
 last 15-minute interval. The example writes only to a temporary directory.
+
+
+## Paired timing and accuracy
+
+On an EPYC 7763 with two exposed physical cores and four logical CPUs,
+the [matched Orton Bradley run](../examples/orton_bradley/rust_scaling.json)
+recorded 745 accepted steps and one rejection on every backend.
+
+| Hardware and method | 180 s loop | ms per accepted step |
+|---|---:|---:|
+| Warp CPU, sparse | 188.40 s | 252.88 |
+| Rust, 1 thread | 138.20 s | 185.51 |
+| Rust, 2 threads | 70.89 s | 95.16 |
+| Rust, 4 threads | 50.45 s | 67.72 |
+| GTX 1050, Vulkan | 24.50 s | 32.88 |
+| GTX 1050, CUDA graphs | 23.71 s | 31.82 |
+
+The 30 s screen selected sparse at 27.06 s, narrowly ahead of dense at
+27.20 s. The other Warp CPU modes took 29.30–33.66 s. The four-thread
+worker took 7.26 s. The 180 s comparison used the selected Warp mode
+and three separate Rust thread counts on that same runner. Thread
+counts agreed exactly on the checked fields. Maximum depth difference
+from Warp was 3.82e-10 m and maximum integrated face-volume difference
+was 9.16e-9 m³. The [GPU measurements](../examples/orton_bradley/damped_gtx1050.json)
+use separate hardware. Later interior specialization in GPU Execution
+took 47.28 s on a different EPYC 7763 job.
+
+The [refined crest](../benchmarks/rust_crest.json) starts each method from
+the same 900 s baseflow state. Over 120 s of heavy rain, single-rate
+explicit took 29.72 s, packed single-rate pressure 32.13 s, explicit
+subcycling 7.19 s and automatic pressure 9.25 s. Pressure with a diagonal
+preconditioner took 8.38 s. Automatic and explicit subcycling used very
+different inner clocks. Compared with single-rate explicit, their maximum
+local depth differences were 65.21 mm and 0.47 mm respectively.
+
+On the EPYC 9V74 [short diagnostic](../benchmarks/rust_policies.json),
+face prediction reduced automatic pressure retries from 100 to 16 and
+wall time from 3.36 s to 2.74 s. Peak sampled depth disagreement with the
+original clock reached 6.62 mm. Measured scheduling took 2.58 s and
+two-rate explicit 2.38 s. The two rainy and returning intervals ended
+before the survey could compare all methods. Use the per-interval
+schedule and timing receipts when interpreting these results.
+
+The [six-hour continuation](../benchmarks/rust_restart.json) ran 34,741
+steps in 88.58 s, or 94.79 s with inputs, model, checkpoints, host transfers
+and output. A fresh worker restored the 20,700 s checkpoint and reproduced
+the state, totals, sampled peaks and last interval volumes exactly. The
+water residual was 1.66e-9 m³. The first six hours cover baseflow alone.

@@ -324,3 +324,54 @@ def test_measured_cpu_switch_conserves_each_cell():
         np.testing.assert_allclose(residual, 0., atol=1.e-12)
         with pytest.raises(RuntimeError, match="before preparing"):
             solver.configure_cpu_schedule()
+
+
+@installed
+@pytest.mark.parametrize("local,shape,targets", [(False, (7, 11), (.39, 8.19)),
+                                                (True, (39, 97), (.48, .96))])
+def test_pressure_clock_jvp_and_pullback(local, shape, targets):
+    """Use the reflected-wave and compact pulse of the direct worker qualification."""
+    from floodwarp.hydraulic_adjoint import Observation
+
+    rng = np.random.default_rng(334)
+    ny, nx = shape
+    n = ny*nx
+    y, x = np.indices(shape)
+    pulse = (abs(x-nx//2)<=2) & (abs(y-ny//2)<=2) & local
+    model = create_overland_solver(device="rust:cpu", threads=4, nx=nx, ny=ny, dx=1., dy=1.,
+                                   manning_n=.023, manning_precision="fp64", implicit_gravity=True,
+                                   local_switching=local, pressure_layout="packed",
+                                   bed_elevation=.00005*np.cos(x+y), active_mask=np.ones(shape, bool))
+    model.set_water_depth(depth=1.+.08*pulse+.00004*rng.normal(size=shape))
+    model.set_momentum(hu=.021+.2*pulse+.002*rng.normal(size=shape),
+                       hv=.013+.1*pulse+.001*rng.normal(size=shape))
+    model.set_source_rates(rain=.0001, infil=.00001)
+    initial = model.get_conservative_state().reshape(-1,3).copy()
+    ids = np.unique(np.r_[0,1,nx-1,rng.integers(n, size=16)])
+    if local:
+        ids = np.unique(np.r_[ids,n//2+np.arange(-10,11)])
+    a, b = targets
+    rows = [Observation(a,ids,"q",1), Observation(a,ids,"flux_x"), Observation(b,ids,"volume_y"),
+            Observation(b,ids), Observation(b,ids,"q",2)]
+    base = dict(q=initial, manning=np.full(n,.023), rain=np.full(n,.0001), infil=np.full(n,.00001))
+    direction = dict(q=.001*rng.normal(size=initial.shape), manning=.01*rng.normal(size=n),
+                     rain=.0002*rng.normal(size=n), infil=.00001*rng.normal(size=n))
+    with model, model.record_trajectory(rows, linearize=True, checkpoint_budget=1) as op:
+        assert 0 < op.diagnostics["pressure_steps"] < len(op.schedule)
+        assert bool(op.diagnostics["local_steps"]) == local
+        assert op.diagnostics["checkpoints"] == 1
+        endpoint = model.get_conservative_state().copy()
+        tangent = op.jvp(direction)
+        seeds = rng.normal(size=tangent.size)
+        gradient = op.vjp(seeds, fields=direction)
+        dot = sum(np.sum(gradient[key]*d) for key,d in direction.items())
+        np.testing.assert_allclose(tangent @ seeds, dot, rtol=1.e-7, atol=1.e-10)
+        eps = 3.e-7 if local else 1.e-5
+        values = []
+        for amount in (eps,-eps):
+            parameters = {key: (base[key]+amount*d).reshape((n,3) if key=="q" else shape)
+                          for key,d in direction.items()}
+            values.append(op.replay(controls=parameters))
+        difference = (values[0]-values[1])/(2.*eps)
+        np.testing.assert_allclose(tangent, difference, rtol=1.e-5, atol=5.e-8)
+        np.testing.assert_array_equal(endpoint,model.get_conservative_state())
