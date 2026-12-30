@@ -73,6 +73,16 @@ explicit gravity. Use `single-packed` to disable the time partition or
 `wide-packed` to include all 5 m and 10 m cells in the pressure graph.
 The `explicit` and `auto` options both use dry-region compaction.
 
+To test channel timing independently, add `--maximum-substep 0.25` to
+a subcycled run and its resume command. Use the same option for the
+shorter `benchmarks.floodplain_switching` windows. The value limits
+the 5 m and 10 m steps in seconds. It leaves the 8 s outer limit
+and the start and end of each forcing period unchanged. A changed
+cap requires a new run. A smaller cap can keep more pressure faces
+explicit, so record the number of projections as well as the depth
+and volume differences. In automatic mode the limit applies only
+while subcycling.
+
 For the shorter [crest comparison](../validation/warp_efficiency_review/LEAF_PRESSURE.md),
 run `python -m benchmarks.floodplain_crest`. This uses a shared flooded
 restart after one hour of baseflow and 15 minutes of peak forcing. It

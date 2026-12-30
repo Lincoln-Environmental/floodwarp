@@ -13,11 +13,9 @@ from .floodplain_switching import hydrograph
 
 def observe(case, q, storm, method, cap, inner=None):
     start = perf_counter()
-    with case.solver("rust:cpu", integration=method) as solver:
+    with case.solver("rust:cpu", integration=method, maximum_substep=inner) as solver:
         if cap is not None:
             solver.maximum_dt = cap
-        if inner is not None:
-            solver.configure_cpu_schedule(maximum_substep=inner)
         _set_state(solver, q)
         _forcing(solver, case, (0, 0, *storm[2:]))
         setup = solver.prepare()

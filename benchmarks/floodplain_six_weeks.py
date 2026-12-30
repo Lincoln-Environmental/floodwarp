@@ -107,7 +107,7 @@ class Floodplain:
     inlet_weights: np.ndarray
 
     def solver(self, device, *, integration="explicit", switch_policy="hydraulic",
-               subcycle_predictor="cell", pressure_preconditioner=None):
+               subcycle_predictor="cell", pressure_preconditioner=None, maximum_substep=None):
         if integration not in INTEGRATIONS:
             raise ValueError("Unknown floodplain integration")
         options = {}
@@ -115,10 +115,10 @@ class Floodplain:
             if device not in ("vulkan", "vulkan:0", "rust:cpu") or integration != "auto":
                 raise ValueError("Measured switching requires native auto integration")
             options["cpu_policy" if device == "rust:cpu" else "switch_policy"] = switch_policy
-        if subcycle_predictor != "cell":
+        if subcycle_predictor != "cell" or maximum_substep is not None:
             if integration in ("explicit", "single-packed", "single-diagonal"):
-                raise ValueError("Face prediction requires subcycling")
-            options["subcycle_predictor"] = subcycle_predictor
+                raise ValueError("Fast clock controls require subcycling")
+            options.update(subcycle_predictor=subcycle_predictor, maximum_substep=maximum_substep)
         refined = self.grid.widths[:, 0] <= 10.0
         if integration not in ("explicit", "single-packed", "single-diagonal"):
             # Substep the 5 m and 10 m leaves. The 20 m plain can take up
@@ -423,6 +423,7 @@ def simulate(
     resume=False,
     dense=False,
     integration="explicit",
+    maximum_substep=None,
 ):
     """Advance to an absolute time. Rate changes land on exact solver boundaries."""
     from benchmarks._cpu_timing import measure
@@ -438,7 +439,9 @@ def simulate(
     key = input_id(directory)
     if integration != "explicit":
         key += "/" + integration
-    model = case.solver(device, integration=integration)
+    model = case.solver(device, integration=integration, maximum_substep=maximum_substep)
+    if maximum_substep is not None:
+        key += f"/fast={model.maximum_substep!r}"
     history, peak = (
         restore_progress(directory, model, key) if resume else ([], case.depth.copy())
     )
@@ -468,12 +471,13 @@ def simulate(
             stop = min(until_s, right)
             # Rain on every cell requires a dense solve. Reconsider compaction
             # at each subsequent forcing interval as the floodplain drains.
-            stats, timing = measure(
-                lambda stop=stop, rain=rain: model.run_device_loop(
+            def advance(stop=stop, rain=rain):
+                return model.run_device_loop(
                     duration=stop - model.time,
                     sparse=integration == "explicit" and not dense and rain == 0,
                 )
-            )
+
+            stats, timing = measure(advance)
             # Bound the queue to one snapshot. Propagate any write error
             # before accepting or reporting the next interval's results.
             if pending is not None:
@@ -515,6 +519,7 @@ def simulate(
                     **budget,
                     "advanced_s": model.time - origin,
                     "integration": integration,
+                    "maximum_substep": maximum_substep,
                     "intervals": timings,
                 }
                 timings = []
@@ -536,6 +541,7 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("outputs/six_week_flood"))
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--integration", choices=INTEGRATIONS, default="explicit")
+    parser.add_argument("--maximum-substep", type=float, help="Limit only the fast mesh clock in seconds")
     parser.add_argument(
         "--dense",
         action="store_true",
@@ -566,6 +572,7 @@ def main():
             resume=args.action == "resume",
             dense=args.dense,
             integration=args.integration,
+            maximum_substep=args.maximum_substep,
         )
 
 

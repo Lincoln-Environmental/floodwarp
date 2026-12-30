@@ -182,9 +182,21 @@ def test_crest_timing_and_restart_modes(tmp_path, monkeypatch):
     )
     river.simulate(tmp_path, until_s=3, integration="packed")
     with pytest.raises(ValueError, match="changed"):
+        river.simulate(tmp_path, until_s=6, resume=True, integration="packed", maximum_substep=.25)
+    with pytest.raises(ValueError, match="changed"):
         river.simulate(tmp_path, until_s=6, resume=True, integration="diagonal")
     end = river.simulate(tmp_path, until_s=6, resume=True, integration="packed")
     assert end[0] == 6
+
+    from benchmarks import floodplain_switching as switch
+
+    phases = [("crest", 2, 120., 9.895833)]
+    run = dict(reference="packed", short=True, maximum_substep=.25)
+    capped = switch.benchmark(case, phases, "packed", "cpu", base, "fixture", **run)
+    assert capped["intervals"][0]["substeps"] >= 8
+    with pytest.raises(ValueError, match="configuration"):
+        switch.benchmark(case, phases, "packed", "cpu", base, "fixture",
+                         reference="packed", short=True, resume=True, maximum_substep=.125)
 
 
 def test_auto_restart_during_wet_phase(tmp_path, monkeypatch, capsys):

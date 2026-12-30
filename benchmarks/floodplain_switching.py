@@ -84,13 +84,14 @@ def pressure_window(case, table, identity, source, phase):
 def benchmark(case, phases, method, device, directory, identity, *,
               reference="explicit", reference_dir=None, before_interval=None,
               resume=False, short=False, compact=True,
-              switch_policy="hydraulic", subcycle_predictor="cell", maximum_dt=None):
+              switch_policy="hydraulic", subcycle_predictor="cell", maximum_dt=None,
+              maximum_substep=None):
     if maximum_dt is not None and (not np.isfinite(maximum_dt) or maximum_dt <= 0.):
         raise ValueError("Expected a positive finite maximum timestep")
     clock = perf_counter()
     s = case.solver(
         device, integration=method, switch_policy=switch_policy,
-        subcycle_predictor=subcycle_predictor,
+        subcycle_predictor=subcycle_predictor, maximum_substep=maximum_substep,
     )
     if maximum_dt is not None:
         s.maximum_dt = maximum_dt
@@ -119,6 +120,7 @@ def benchmark(case, phases, method, device, directory, identity, *,
     report = {
         "method": method,
         "maximum_dt": maximum_dt,
+        "maximum_substep": maximum_substep,
         "compact_explicit": compact,
         "switch_policy": switch_policy,
         "subcycle_predictor": subcycle_predictor,
@@ -155,6 +157,7 @@ def benchmark(case, phases, method, device, directory, identity, *,
             or report["reference"] != reference
             or report["method"] != method
             or report.get("maximum_dt") != maximum_dt
+            or report.get("maximum_substep") != maximum_substep
             or report["compact_explicit"] != compact
             or report.get("switch_policy", "hydraulic") != switch_policy
             or report.get("subcycle_predictor", "cell") != subcycle_predictor
@@ -279,6 +282,7 @@ def main():
     parser.add_argument("--pressure-window", choices=("crest", "recession"))
     parser.add_argument("--hydrograph-dir", type=Path)
     parser.add_argument("--maximum-dt", type=float)
+    parser.add_argument("--maximum-substep", type=float, help="Limit only the fast mesh clock in seconds")
     args = parser.parse_args()
     if (args.pressure_window is None) != (args.hydrograph_dir is None):
         parser.error("Supply --pressure-window and --hydrograph-dir together")
@@ -308,6 +312,7 @@ def main():
             switch_policy=args.switch_policy,
             subcycle_predictor=args.subcycle_predictor,
             maximum_dt=args.maximum_dt,
+            maximum_substep=args.maximum_substep,
         )
     for method, report in results.items():
         wall = report["wall_s"]
