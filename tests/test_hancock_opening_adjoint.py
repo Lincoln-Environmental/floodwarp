@@ -67,6 +67,9 @@ def _openings(delta, *, device="cpu"):
     if device == "vulkan:0":
         from floodwarp.vulkan_hancock import VulkanHancock
         implementation = VulkanHancock
+    elif device == "rust:cpu":
+        from floodwarp.rust_hancock import RustHancock
+        implementation = RustHancock
     solver = implementation(
         nx=11,
         ny=5,
@@ -124,6 +127,15 @@ def test_hancock_opening_geometry():
 
 @pytest.mark.skipif(os.getenv("FLOODWARP_VULKAN") != "1", reason="requires direct Vulkan wheel")
 def test_vulkan_structure_opening_actions():
+    _check_opening_actions("vulkan:0")
+
+
+@pytest.mark.skipif(os.getenv("FLOODWARP_RUST_CPU") != "1", reason="requires Rust CPU wheel")
+def test_rust_structure_opening_actions():
+    _check_opening_actions("rust:cpu")
+
+
+def _check_opening_actions(backend):
     rows = []
     for time in (.019, .057):
         for component in range(3):
@@ -132,7 +144,7 @@ def test_vulkan_structure_opening_actions():
                      Observation(time, np.arange(4), "structure_volume")])
     solver, geometry = _openings(0.)
     reference = HydraulicLinearization(solver, rows)
-    device, _ = _openings(0., device="vulkan:0")
+    device, _ = _openings(0., device=backend)
     rng = np.random.default_rng(7411)
     with device, device.record_trajectory(rows, linearize=True) as op:
         np.testing.assert_allclose(op.predictions, reference.predictions, atol=1.e-11, rtol=1.e-10)

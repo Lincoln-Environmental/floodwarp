@@ -59,7 +59,18 @@ for a pump named lift. Transfer volumes are available through
 pumping under `pump_outflow`. Internal transfers do not cross surface
 faces. Compact runs keep endpoint cells and their neighbours eligible.
 Checkpoints retain cumulative transfers, pump hysteresis and switch state.
-Structure and pump derivatives are currently unavailable on the CPU worker.
+
+Dense fixed-clock actions support passive structures. Observe
+`structure_volume` and `structure_discharge` by zero-based link index.
+These report the signed volume and discharge of the last accepted step.
+Use the `structure_` prefix on width, height, invert_a, invert_b, crest,
+manning, length, entrance, exit_loss, weir_factor, crest_length and
+capacity. Each field contains one value per link. Circular pipes use
+width for diameter, bridges use invert_a for both ends and weirs use
+crest for both sills. Use `op.replay(controls=...)` for absolute changes.
+The worker reorders shared sills on each geometry change. The tangent
+and transpose condition on the accepted incidence order and binding
+limits. Pumps remain forward only.
 
 Set `track_hazard=True` when constructing a structured model to record
 two additional endpoint maxima. `solver.get_hazard()` returns
@@ -322,6 +333,72 @@ last 15-minute interval. The example writes only to a temporary directory.
 
 
 ## Paired timing and accuracy
+
+### Current release with vectorised reconstruction and contact fluxes
+
+[Orton Bradley scaling](../examples/orton_bradley/rust_simd.json) used the
+5 m release grid, dry start, 559,985 active cells, damped prediction,
+one-second cap and the same 60, 120 and 180 s output targets as the
+[GTX 1050 study](../examples/orton_bradley/damped_gtx1050.json).
+The EPYC 9V45 guest exposed two cores with four SMT threads and 15 GiB.
+The 30 s check took 3.087 s for Rust and 20.475 s for the previously
+screened Warp CPU sparse graph mode. Both took 110 steps with one retry.
+
+| Method at 180 s | Hydraulic loop | ms/step | Wall through readback |
+|---|---:|---:|---:|
+| Warp CPU, sparse graphs | 137.85 s | 185.03 | 138.24 s |
+| Rust, 1 thread | 55.74 s | 74.82 | 56.56 s |
+| Rust, 2 threads | 28.98 s | 38.90 | 29.81 s |
+| Rust, 4 threads | 21.42 s | 28.75 | 22.27 s |
+| GTX 1050, direct Vulkan | 24.50 s | 32.88 | — |
+| GTX 1050, Warp CUDA graphs | 23.71 s | 31.82 | — |
+
+Every run accepted 745 steps and rejected one. The CPU loops exclude
+construction (313 ms for Rust at four threads), worker setup (366 ms),
+output, balance checks and final readback (125 ms). The four-thread
+process consumed 84.91 CPU seconds over 22.27 s wall. Worker arrays
+occupied 526 MB. The 19.48 million nominal cell-steps/s correspond to
+8.40 simulated s/s, 6.44 times the Warp CPU rate. This CPU ran faster
+than both archived GPU timings. Different processors can reverse the
+result. On EPYC 7763 the same [vectorised predictor](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/prediction.json)
+reduced a paired loop from 33.05 to 29.96 s. All eight fields agreed
+exactly with the scalar prediction path. On the 9V45 the final correction
+and second source took 8.01 s, prediction 5.09 s, the first source
+4.49 s and face work 3.79 s. Inter-thread output differences were zero.
+Warp differed by at most 3.82e-10 m in depth, 2.15e-9 m²/s in momentum
+and 9.16e-9 m³ in face volume. The largest sampled absolute water
+residual was 1.10e-11 m³. Repeat with `--rescale` or use `--qualify`
+to repeat the ten-way Warp mode screen as well.
+
+On the same guest, the [compressed refined hour](../benchmarks/rust_hour.json)
+uses the [physical GPU comparison](../benchmarks/leaf_hour_gtx1050.json)
+clock of 180 windows at 20 s. Input and trial hashes matched, as did
+outer steps, substeps, pressure solves and iterations in each phase.
+The largest phase-end storage difference was 3.79e-10 m³. This compares
+aggregates and does not assert pointwise equality of hydraulic fields.
+
+| Phase wall time including worker output | Rust CPU, 4 threads | GTX 1050 Vulkan | GTX 1050 CUDA |
+|---|---:|---:|---:|
+| Base | 3.59 s | 4.71 s | 1.58 s |
+| Crest | 5.67 s | 4.87 s | 3.73 s |
+| High river | 5.83 s | 5.10 s | 3.83 s |
+| Recession | 6.91 s | 6.73 s | 4.69 s |
+| After flood | 5.68 s | 7.77 s | 3.36 s |
+| Shower | 1.02 s | 0.96 s | 0.61 s |
+| Draining | 1.30 s | 1.40 s | 0.80 s |
+| After shower | 5.20 s | 7.64 s | 3.16 s |
+| Total | 35.20 s | 39.19 s | 21.76 s |
+
+The native Rust loop itself took 30.03 s, including 3.12 s assembly,
+3.15 s pressure solution and 0.59 s active-list work. The Vulkan loop
+was faster at 28.76 s. The CPU gained ground on host output and on
+compact baseflow. There were 5,616 outer steps and 1,016 substeps,
+395 rejected inner trials, 969 solves and 6,785 iterations. The largest
+pressure residual divided by its tolerance was 0.985. Water budget
+error stayed below 2.39e-7 m³. Run `python -m benchmarks.rust_hour`
+with the prepared six-week case installed to reproduce this test.
+
+### Earlier paired studies
 
 The [expanded Orton Bradley comparison](../examples/orton_bradley/rust_graphs.json)
 screened five Warp modes with and without CPU graph replay on the same

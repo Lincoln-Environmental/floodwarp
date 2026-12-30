@@ -199,12 +199,14 @@ class RustLocalHancock(_NativeLocalHancock):
             raise RuntimeError("Rust CPU worker is closed")
         if self._plan is None:
             self._plan = self._surface.from_floodwarp(self, threads=self.threads)
-            if self.warm_pressure:
-                try:
+            try:
+                if self._plan.settings.get("leaf_separate_fields"):
+                    self._plan.separate_fields()
+                if self.warm_pressure:
                     self._plan.set_warm_pressure(True)
-                except BaseException:
-                    self._discard()
-                    raise
+            except BaseException:
+                self._discard()
+                raise
             self._mirror = self.cells.q.numpy().copy(), self.cells.totals.numpy().copy()
         elif self.threads != self._plan.threads:
             raise RuntimeError("Select threads before preparing a resident worker")
