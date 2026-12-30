@@ -24,10 +24,15 @@ class VulkanHancock(HancockSolver):
             raise ImportError("Install the GPU Execution direct Vulkan wheel alongside FloodWarp") from exc
         if not hasattr(Surface, "step"):
             raise RuntimeError("Update GPU Execution to the release with Hancock step and restart statistics")
-        if structures or options.get("implicit_gravity") or options.get("routed_contact_infiltration"):
-            raise NotImplementedError("Vulkan requires explicit Hancock without structures or routed contact losses")
+        if structures or options.get("routed_contact_infiltration"):
+            raise NotImplementedError("Vulkan requires Hancock without structures or routed contact losses")
         if options.get("compact_step") is False:
             raise NotImplementedError("The historical Warp step schedule is unavailable on Vulkan")
+        self._gravity = options.get("implicit_gravity", False)
+        if self._gravity:
+            options.setdefault("compact_step", True)
+            if execution_mode == "auto":
+                execution_mode = "dense"
         self._surface = Surface
         self._plan = None
         self._ledger = None
@@ -44,11 +49,17 @@ class VulkanHancock(HancockSolver):
             raise NotImplementedError("Vulkan requires FP64 contact-HLL, one-sided free faces and velocity extrapolation")
         self.device = "vulkan:0"
 
+    def _allocate_pressure(self, local_switching):
+        # The worker allocates shared pressure and band scratch after input binding.
+        self._local_switching = local_switching
+
     def _allocate_muscl_workspace(self, compact):
         # Rust allocates the workspace once, after the last input setter.
         pass
 
     def configure_execution(self, *, mode, tile_size=8, dense_fraction=0.65):
+        if self._gravity and mode != "dense":
+            raise ValueError("Gravity projection requires dense execution")
         if mode not in ("auto", "dense", "tiles", "sparse"):
             raise NotImplementedError(f"Unsupported Vulkan execution mode {mode!r}")
         if tile_size != 8 or dense_fraction != 0.65:
@@ -77,6 +88,8 @@ class VulkanHancock(HancockSolver):
 
     def execution_diagnostics(self):
         result = dict(backend=self.backend, device=str(self.device), execution=self.execution_mode)
+        if self._gravity:
+            result.update(implicit_gravity=True, local_switching=self._local_switching)
         if self._plan is not None:
             result.update(adapter=self._plan.settings["device"], allocated_bytes=self._plan.settings["allocated_bytes"])
         return result
@@ -253,6 +266,11 @@ class VulkanHancock(HancockSolver):
                     dt_rms_s=float(report["dt_rms_s"]), host_state_syncs=report["batches"],
                     cuda_graph=False, cpu_graph=False, rejected_cfl_trials=report["rejected_cfl_trials"],
                     backend=self.backend, adapter=settings["device"])
+        if self._gravity:
+            for key in ("pressure_steps", "pressure_iterations", "pressure_chebyshev_sweeps",
+                        "pressure_retries", "pressure_residual_fraction", "local_steps",
+                        "local_substeps", "local_cell_steps", "local_peak_cells"):
+                result[key] = report[key]
         if record_clock:
             result["schedule"] = report["schedule"]
         return result

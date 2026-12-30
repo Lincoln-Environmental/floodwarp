@@ -36,7 +36,7 @@ current workers, stage elevations, rainfall rates and spatial controls
 can change in place. Use [accepted-clock trials](HYDRAULIC_ADJOINT.md#fixed-clock-vulkan-control-trials)
 to compare control fields or initial conditions at the same output times.
 
-Automatic Vulkan execution selects indirect 8 by 32 tiles for large,
+Automatic explicit Vulkan execution selects indirect 8 by 32 tiles for large,
 narrow wet columns spanning at least half the rows with up to a quarter
 of tiles initially wet and no rain forcing. Otherwise it uses the dense
 row-bounded schedule. Set `execution_mode="tiles"` or `"dense"` to
@@ -48,8 +48,18 @@ a portable checkpoint before closing the solver.
 
 This path supports explicit structured Hancock on uniform or graded grids,
 contact HLL, velocity-extrapolated stages, exponential infiltration and
-the standard limiter and timestep options. It rejects other equations,
-structures, local meshes and pressure projection. Hydraulic derivatives
+the standard limiter and timestep options.
+
+On uniform square rasters, pass `implicit_gravity=True` to
+`create_model` or `create_overland_solver` for experimental full-SWE
+pressure projection. Use dense adaptive Hancock with the legacy CFL policy.
+The device can subcycle a small wet front ten times while projecting
+smooth interior water. Set `local_switching=False` for whole-grid selection.
+Unsuitable trials use explicit Hancock on the same Vulkan device.
+Inspect `pressure_steps`, `local_steps`, `pressure_residual_fraction`
+and `pressure_retries` in the interval report. The default remains explicit.
+
+Vulkan rejects other equations, structures and local meshes. Hydraulic derivatives
 and transport stage receipts are unavailable on this device. Errors never
 select a CPU solver. To check the worker and CUDA restart on hardware, set
 `FLOODWARP_VULKAN=1 FLOODWARP_CUDA_RESTART=1` when running

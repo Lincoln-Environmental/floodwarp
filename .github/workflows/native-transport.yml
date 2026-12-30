@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CUDA_VISIBLE_DEVICES: ""
-      GPU_EXECUTION_REV: b9166dfe536a953781ee90dfdd52f8bc11e9ac80
+      GPU_EXECUTION_REV: 0213bd67de706aff68af333bc1fa9b310add0ce3
     steps:
       - uses: actions/checkout@v6
         with:
@@ -72,4 +72,4 @@ jobs:
           export VK_DRIVER_FILES="$icd" VK_ICD_FILENAMES="$icd" DW_VK_PCI=lavapipe LP_NUM_THREADS=2
           FLOODWARP_VULKAN=1 python -I -m pytest --import-mode=importlib -q \
             "$GITHUB_WORKSPACE/tests/test_vulkan_hancock.py" \
-            -k 'public_advance or bounded_observation or initial_state_trial or stage_trials or fixed_clock_trials or cfl_violation or resident_control_trials'
+            -k 'public_advance or bounded_observation or initial_state_trial or stage_trials or fixed_clock_trials or cfl_violation or resident_control_trials or gravity'

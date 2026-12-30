@@ -767,11 +767,7 @@ class HancockSolver(FV2Solver):
                     "Semi-implicit gravity requires dense compact adaptive Hancock on uniform square "
                     "cells with FP64 contact-HLL, legacy CFL and standard stage forcing"
                 )
-            from floodwarp.hancock_pressure import CONTROL_SIZE, LOCAL_CONTROL_SIZE, HancockPressure
-
-            self._pressure = HancockPressure(self, local_switching=local_switching)
-            size = LOCAL_CONTROL_SIZE if local_switching else CONTROL_SIZE
-            self.ctrl = wp.zeros(size, dtype=wp.float64, device=self.device)
+            self._allocate_pressure(local_switching)
             self.integration = "local_semi_implicit_gravity_v1" if local_switching else "semi_implicit_gravity_v1"
         if structures:
             from floodwarp.full_swe_pumps import split_structures
@@ -780,6 +776,13 @@ class HancockSolver(FV2Solver):
             from floodwarp.hancock_structures import HancockStructures
 
             self._structures = HancockStructures(solver=self, structures=structures)
+
+    def _allocate_pressure(self, local_switching):
+        from floodwarp.hancock_pressure import CONTROL_SIZE, LOCAL_CONTROL_SIZE, HancockPressure
+
+        self._pressure = HancockPressure(self, local_switching=local_switching)
+        size = LOCAL_CONTROL_SIZE if local_switching else CONTROL_SIZE
+        self.ctrl = wp.zeros(size, dtype=wp.float64, device=self.device)
 
     @property
     def compact_step(self):
@@ -802,9 +805,9 @@ class HancockSolver(FV2Solver):
         configuration = super()._configuration()
         if self._structures is not None:
             configuration["structures"] = dict(version="hancock_post_surface_links_v1", sha256=self._structures.identity)
-        if self._pressure is not None:
+        if self.integration in ("semi_implicit_gravity_v1", "local_semi_implicit_gravity_v1"):
             configuration["implicit_gravity"] = True
-            if self._pressure.local is not None:
+            if self.integration == "local_semi_implicit_gravity_v1":
                 configuration["local_switching"] = True
         if self.cfl_policy == "directional":
             configuration["cfl_policy"] = self.cfl_policy

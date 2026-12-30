@@ -31,7 +31,8 @@ def sample_targets(*, duration, interval):
     return np.r_[interior[interior < duration], float(duration)]
 
 
-def build_model(*, directory, method, device, maximum_dt, rainfall_start_s=0., timestep_predictor="legacy"):
+def build_model(*, directory, method, device, maximum_dt, rainfall_start_s=0., timestep_predictor="legacy",
+                implicit_gravity=False, local_switching=None):
     """Start with dry terrain and soil. A rainfall offset selects a forcing window only."""
     if method not in ("fv1", "fv1_hancock", "hancock", "li"):
         raise ValueError("Select fv1, hancock or li")
@@ -52,7 +53,10 @@ def build_model(*, directory, method, device, maximum_dt, rainfall_start_s=0., t
     qy[rows + 1, columns] = 3
     options = dict(explicit_minimum_dt=1.e-6, explicit_maximum_dt=maximum_dt)
     if method in ("fv1_hancock", "hancock"):
-        options["timestep_predictor"] = timestep_predictor
+        options.update(timestep_predictor=timestep_predictor, implicit_gravity=implicit_gravity,
+                       local_switching=local_switching)
+    elif implicit_gravity or local_switching is not None:
+        raise ValueError("Gravity projection requires Hancock")
     elif timestep_predictor != "legacy":
         raise ValueError("A geometric timestep predictor requires Hancock")
     if method != 'li':

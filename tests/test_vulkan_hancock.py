@@ -458,3 +458,58 @@ def test_cfl_violation_can_restart_a_forward_trial_without_changing_the_referenc
         with pytest.raises(ValueError, match="unprepared"):
             track.replay(controls={"bed": 1.}, adaptive_on_rejection=True)
         assert track.last_replay is None
+
+
+def gravity_pulse(device, *, local=True):
+    y, x = np.indices((39, 97))
+    block = (abs(x - 48) <= 2) & (abs(y - 19) <= 2)
+    solver = create_overland_solver(
+        device=device, nx=97, ny=39, dx=2., dy=2., bed_elevation=np.zeros_like(x),
+        active_mask=np.ones_like(x, dtype=bool), manning_n=0., implicit_gravity=True,
+        local_switching=local,
+    )
+    solver.set_water_depth(depth=1. + .08 * block)
+    solver.set_momentum(hu=.2 * block, hv=.1 * block)
+    solver.set_source_rates(rain=2.e-5, infil=1.e-5)
+    return solver
+
+
+@hardware
+@pytest.mark.parametrize("local", [True, False])
+def test_gravity_wet_front_rollback_and_restart(local):
+    reference = gravity_pulse("cpu", local=local)
+    with gravity_pulse("vulkan:0", local=local) as solver:
+        settings = solver.prepare()
+        assert settings["surface_implicit_gravity"]
+        assert settings["surface_local_switching"] is local
+        initial = solver.capture_device_state()
+        report = solver.run_device_loop(duration=1.2, record_clock=True)
+        native = reference.run_device_loop(duration=1.2)
+        assert report["backend"] == "direct_vulkan"
+        assert report["rejected_cfl_trials"] == native["rejected_cfl_trials"] > 0
+        assert report["steps"] == native["steps"]
+        assert report["pressure_steps"] == native["pressure_steps"]
+        if local:
+            assert report["local_steps"] == native["local_steps"] == 2
+            assert report["local_substeps"] == 20
+            assert report["local_peak_cells"] == native["local_peak_cells"]
+            assert report["pressure_chebyshev_sweeps"] > 0
+            assert report["pressure_residual_fraction"] <= 1.005
+        else:
+            assert report["pressure_steps"] == 0
+        expected = reference.get_conservative_state()
+        np.testing.assert_allclose(solver.get_conservative_state(), expected, atol=1.e-10)
+        for axis in ("qx", "qy"):
+            np.testing.assert_allclose(solver.get_cumulative_face_volumes()[axis],
+                                       reference.get_cumulative_face_volumes()[axis], atol=1.e-10)
+        assert abs(solver.cumulative_accounting()["residual"]) < 1.e-9
+        snapshot = solver.capture_state()
+        solver.restore_device_state(state=initial)
+        initial["checkpoint"].release()
+        solver._advance(1.2, report["steps"], False, schedule=report["schedule"])
+        np.testing.assert_allclose(solver.get_conservative_state(), expected, atol=1.e-10)
+        solver.restore_state(state=snapshot)
+        solver.run_device_loop(duration=.1)
+        reference.run_device_loop(duration=.1)
+        np.testing.assert_allclose(solver.get_conservative_state(),
+                                   reference.get_conservative_state(), atol=1.e-10)
