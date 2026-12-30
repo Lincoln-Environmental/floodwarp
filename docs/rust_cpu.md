@@ -345,6 +345,23 @@ and output. A fresh worker restored the 20,700 s checkpoint and reproduced
 the state, totals, sampled peaks and last interval volumes exactly. The
 water residual was 1.66e-9 m³. The first six hours cover baseflow alone.
 
+The [105-hour run](../benchmarks/rust_first_storm.json) continued from the
+same initial conditions through the first minor storm and 90 minutes of
+recession. Run `python -m benchmarks.rust_cpu restart --hours 105` on the
+original 304,552-cell mesh. On a four-vCPU Xeon 8573C the 583,741 steps
+took 1,604.90 s in the worker and 1,631.37 s overall before the replay
+check. The dry 100.5 hours accounted for 1,375.54 s. Pressure assembly
+and solution took 26.57 and 41.82 s across 8,100 solves. All accepted
+residual ratios were below 0.768. No hydraulic retries occurred.
+
+The model received 600,000 m³ of rainfall and lost 593,857 m³ to
+infiltration. The largest absolute ledger residual was 5.87e-6 m³.
+Maximum floodplain depth at 15-minute outputs was 5.8 mm. This window
+does not cover major overbank flow. Reloading the last interior checkpoint
+and repeating the last 900 s gave identical state, totals, sampled peaks
+and interval face volumes. The six-week test on the small mesh remains
+separate.
+
 ### Separating backend error from integration error
 
 Run `python -m benchmarks.rust_cpu accuracy` to reproduce the
