@@ -638,13 +638,16 @@ class _LocalMUSCL(LocalFV1Solver):
             if commands is not None:
                 commands.append(command)
 
+        maximum = self.maximum_dt
+        if subcycle is not None and self.maximum_substep is not None:
+            maximum = min(maximum, self.maximum_substep)
         predicted = subcycle is not None and self.subcycle_predictor == "face"
         if predicted:
             from .local_subcycling import _cap_predicted, _open_predicted
 
             launch(_open_predicted, 1, ctrl, self.maximum_dt)
         elif not guarded:
-            launch(_begin, 1, ctrl, self.maximum_dt)
+            launch(_begin, 1, ctrl, maximum)
         if empty:
             # No water, momentum, rain, inflow or stage. Keep the CFL
             # clock and step budget without visiting the empty mesh.
@@ -656,7 +659,7 @@ class _LocalMUSCL(LocalFV1Solver):
         elif not guarded:
             launch(_propose, size, c, geom.width, ctrl, gravity, self.cfl, dry, lanes, cells, nc, block_dim=lanes)
         if predicted:
-            launch(_cap_predicted, 1, ctrl)
+            launch(_cap_predicted, 1, ctrl, maximum)
         cached = guarded and self._active.regular
         launch(_start, nc, c, self._base, ctrl, gravity, dry, cells, geom.primitive, int(cached))
         size, lanes = reduction_size(nf, self.device)
@@ -712,6 +715,7 @@ class LocalHancockSolver(_LocalMUSCL):
     run_device_loop. The pressure mask defaults to these cells, or all
     cells in single-rate mode. A transfer receipt always uses one common
     step so it describes the actual flux in each direction.
+    maximum_substep limits the fine clock without reducing the outer cap.
     The optional subcycle_predictor="face" uses the last accepted fast
     face signal to cap the next cell proposal within an interval. It
     leaves all reconstructed face checks active.
@@ -725,8 +729,19 @@ class LocalHancockSolver(_LocalMUSCL):
             return object.__new__(VulkanLocalHancock)
         return object.__new__(cls)
 
+    def _checked_substep(self, value, subcycling):
+        if value is None:
+            return None
+        if not subcycling:
+            raise ValueError("maximum_substep requires a subcycle_mask")
+        if (isinstance(value, (bool, np.bool_)) or not np.isfinite(value)
+                or value <= 0. or value < self.minimum_dt):
+            raise ValueError("maximum_substep must be positive, finite and at least minimum_dt")
+        return float(value)
+
     def __init__(self, grid, *, implicit_gravity=False, pressure_mask=None, subcycle_mask=None,
-                 pressure_preconditioner=None, auto_switch=False, subcycle_predictor="cell", **kwargs):
+                 pressure_preconditioner=None, auto_switch=False, subcycle_predictor="cell",
+                 maximum_substep=None, **kwargs):
         if subcycle_predictor not in ("cell", "face"):
             raise ValueError("Expected cell or face subcycle predictor")
         if subcycle_predictor == "face" and subcycle_mask is None:
@@ -742,6 +757,7 @@ class LocalHancockSolver(_LocalMUSCL):
                 not implicit_gravity or pressure_preconditioner not in ("packed", "diagonal")):
             raise ValueError("pressure_preconditioner requires implicit_gravity=True and packed or diagonal")
         super().__init__(grid, **kwargs)
+        self.maximum_substep = self._checked_substep(maximum_substep, subcycle_mask is not None)
         self.implicit_gravity = implicit_gravity
         self.auto_switch = auto_switch
         self._subcycle = None
@@ -802,7 +818,8 @@ class LocalHancockSolver(_LocalMUSCL):
         if sub is not None:
             accepted, rejected, _ = sub.steps.numpy()
             stats.update(substeps=int(accepted), rejected_substeps=int(rejected),
-                         subcycle_cells=sub.cells.size, subcycle_predictor=self.subcycle_predictor)
+                         subcycle_cells=sub.cells.size, subcycle_predictor=self.subcycle_predictor,
+                         maximum_substep=self.maximum_substep)
         return stats
 
 

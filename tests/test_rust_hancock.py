@@ -670,32 +670,53 @@ def test_native_links_graded_grid_and_pump_restart(tmp_path, device, mode, resta
         assert abs(restored.cumulative_accounting()["residual"]) < 1.e-12
 
 
-@installed
-@pytest.mark.parametrize("pressure", [False, True])
-def test_channel_clock_preserves_outer_interval(pressure):
+@pytest.mark.parametrize("device", [
+    pytest.param("rust:cpu", marks=installed),
+    pytest.param("vulkan:0", marks=pytest.mark.skipif(
+        os.getenv("FLOODWARP_VULKAN") != "1", reason="requires direct Vulkan wheel")),
+])
+@pytest.mark.parametrize("pressure, cap, projected", [
+    (False, .025, False), (True, .025, False), (True, .14, True),
+])
+def test_channel_clock_preserves_outer_interval(device, pressure, cap, projected):
     from floodwarp import LocalGrid, create_local_solver
-    from gpu_execution.leaf_cpu import LeafSurface
-
-    if not hasattr(LeafSurface, "set_maximum_substep"):
-        pytest.skip("Requires the CPU channel clock extension")
+    if device == "rust:cpu":
+        from gpu_execution.leaf_cpu import LeafSurface
+        if not hasattr(LeafSurface, "set_maximum_substep"):
+            pytest.skip("Requires the CPU channel clock extension")
     leaves = [(x, y, 2, 2) for y in range(0, 12, 2) for x in range(0, 8, 2)]
     leaves += [(x, y, 1, 1) for y in range(12) for x in range(8, 28)]
     grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 2, "quadtree")
     x, y = grid.centres.T
     initial = .6+.001*np.cos(x/4.)+.005*np.sin(y/4.)
-    with create_local_solver(grid, device="rust:cpu", implicit_gravity=pressure,
-                             subcycle_mask=x>8., maximum_dt=.25, minimum_dt=.001,
-                             maximum_substep=.025) as solver:
+    predictor = "face" if projected or not pressure else "cell"
+    options = dict(implicit_gravity=pressure, subcycle_mask=x>8., maximum_dt=.25,
+                   minimum_dt=.001, subcycle_predictor=predictor)
+    with create_local_solver(grid, device=device, maximum_substep=cap, **options) as solver:
         for invalid in (False, 0., .0009, np.nan, np.inf):
             with pytest.raises(ValueError, match="maximum_substep"):
-                solver.configure_cpu_schedule(maximum_substep=invalid)
+                if device == "rust:cpu":
+                    solver.configure_cpu_schedule(maximum_substep=invalid)
+                else:
+                    create_local_solver(grid, device=device, maximum_substep=invalid, **options)
         solver.set_water_depth(initial)
         solver.set_source_rates(rain=.0001)
-        assert solver.prepare()["maximum_substep"] == .025
+        assert solver.prepare()["maximum_substep"] == cap
         result = solver.run_device_loop(duration=.25)
-        assert result["maximum_substep"] == .025 and result["substeps"] >= 10
+        assert result["maximum_substep"] == cap and result["substeps"] >= np.ceil(.25/cap)
         assert result["steps"] < result["substeps"] and solver.time == .25
-        assert bool(result["pressure_solves"]) == pressure
+        # On the 1 m channel, 25 ms is below the projection threshold
+        # dt * sqrt(g*h) >= .32 * dx. Exercise both sides of this gate.
+        if pressure:
+            assert bool(result["pressure_solves"]) == projected
+        if device == "vulkan:0":
+            assert result["backend"] == "direct_vulkan"
+        warp = create_local_solver(grid, device="cpu", maximum_substep=cap, **options)
+        warp.set_water_depth(initial)
+        warp.set_source_rates(rain=.0001)
+        assert warp.run_device_loop(duration=.25)["substeps"] == result["substeps"]
+        np.testing.assert_allclose(solver.get_conservative_state(), warp.get_conservative_state(),
+                                   rtol=1.e-10, atol=1.e-12)
         residual = grid.areas*(solver.get_conservative_state()[:, 0]-initial-.000025)
         volumes = solver.get_interval_face_volumes()
         for sign, cells in ((1., solver.faces.conn.left), (-1., solver.faces.conn.right)):

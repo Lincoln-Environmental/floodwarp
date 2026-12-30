@@ -158,13 +158,13 @@ def _open_predicted(inner: wp.array(dtype=wp.float64), maximum: wp.float64):
 
 
 @wp.kernel
-def _cap_predicted(inner: wp.array(dtype=wp.float64)):
+def _cap_predicted(inner: wp.array(dtype=wp.float64), maximum: wp.float64):
     if inner[7] == wp.float64(0.0):
         cap = inner[2]
         if inner[11] > wp.float64(0.0) and cap > inner[11]:
             cap = wp.float64(0.95) * inner[11]
         remaining = (inner[1] - inner[0]) + inner[5]
-        inner[2] = wp.min(cap, remaining)
+        inner[2] = wp.min(wp.min(cap, maximum), remaining)
 
 
 @wp.kernel

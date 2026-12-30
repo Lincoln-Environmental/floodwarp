@@ -227,16 +227,10 @@ class RustLocalHancock(_NativeLocalHancock):
             raise ValueError("Warm pressure requires implicit gravity and subcycling")
         if warm_pressure and not hasattr(self._surface, "set_warm_pressure"):
             raise RuntimeError("Update GPU Execution to use warm pressure")
-        if maximum_substep is not None:
-            if self._subcycle is None:
-                raise ValueError("maximum_substep requires a subcycle_mask")
-            if (isinstance(maximum_substep, (bool, np.bool_)) or not math.isfinite(maximum_substep)
-                    or maximum_substep <= 0. or maximum_substep < self.minimum_dt):
-                raise ValueError("maximum_substep must be positive, finite and at least minimum_dt")
-            if not hasattr(self._surface, "set_maximum_substep"):
-                raise RuntimeError("Update GPU Execution to limit the fast mesh step")
-            maximum_substep = float(maximum_substep)
-        self.maximum_substep = maximum_substep
+        checked = self._checked_substep(maximum_substep, self._subcycle is not None)
+        if checked is not None and not hasattr(self._surface, "set_maximum_substep"):
+            raise RuntimeError("Update GPU Execution to limit the fast mesh step")
+        self.maximum_substep = checked
         self.warm_pressure = warm_pressure
         self.cpu_policy = cpu_policy
         self.subcycle_predictor = subcycle_predictor
@@ -296,10 +290,19 @@ class VulkanLocalHancock(_NativeLocalHancock):
             raise NotImplementedError("Direct leaf execution does not record bed shear")
         if self._plan is None:
             self._plan = self._surface.from_floodwarp(self)
-            if self._plan.settings.get("leaf_separate_fields"):
-                self._plan.separate_fields()
+            try:
+                if self._plan.settings.get("leaf_separate_fields"):
+                    self._plan.separate_fields()
+                if self.maximum_substep is not None:
+                    if not hasattr(self._plan, "set_maximum_substep"):
+                        raise RuntimeError("Update GPU Execution to limit the fast mesh step")
+                    self._plan.set_maximum_substep(self.maximum_substep)
+            except BaseException:
+                self._discard()
+                raise
             self._mirror = self.cells.q.numpy().copy(), self.cells.totals.numpy().copy()
-        return dict(self._plan.settings, backend=self.backend, cells=self.graph.n, faces=self.faces.axis.size)
+        return dict(self._plan.settings, backend=self.backend, maximum_substep=self.maximum_substep,
+                    cells=self.graph.n, faces=self.faces.axis.size)
 
     def _finish_exchange(self, receipt, down, *, gross=None):
         raise NotImplementedError("Direct leaf hydraulics support prescribed source rates only")

@@ -701,7 +701,11 @@ call `solver.close()` to release the resident plan.
 On local grids, `implicit_gravity=True` also accepts the existing boolean
 `pressure_mask` and either the packed V-cycle or diagonal preconditioner.
 Set `subcycle_mask` to the cells requiring short steps. Any pressure mask
-must be inside that region. Use `auto_switch=True` with implicit gravity
+must be inside that region. With a subcycle mask, `maximum_substep`
+limits the fast clock on Warp, Rust CPU and direct Vulkan. Keep
+`maximum_dt` fixed to test channel refinement without reducing the
+outer cap. Short inner steps can stay below the projection threshold
+even with gravity enabled. Use `auto_switch=True` with implicit gravity
 to switch between compact explicit and pressure steps at common times.
 The interval report records mode changes, pressure iterations, true
 residual ratios and short-step counts. The existing explicit default
