@@ -214,6 +214,12 @@ def test_leaf_gravity_actions(monkeypatch, pc, device):
                 assert reverse["replay_steps"] == 5
                 assert reverse["pressure_solves"] == 8
             assert reverse["pressure_max_residual_ratio"]**2 <= 1.01
+            if device == "rust:cpu":
+                with op.linearized_trial({}) as trial:
+                    cached = trial.vjp(seed, fields=direction)
+                    assert trial.diagnostics["reverse"]["replay_steps"] < reverse["replay_steps"]
+                    for field in direction:
+                        np.testing.assert_array_equal(cached[field], gradient[field])
             answers = []
             for eps in (-1.e-5, 1.e-5):
                 trial = {k: v+eps*direction[k] for k, v in fields.items()}

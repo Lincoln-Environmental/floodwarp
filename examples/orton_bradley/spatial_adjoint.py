@@ -35,7 +35,8 @@ def rms(error):
     return np.sqrt(np.mean(error**2, axis=-1)).tolist()
 
 
-def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, windows=1, checkpoint_budget=2):
+def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, windows=1, checkpoint_budget=2,
+            spinup=30., maximum_dt=.18, interval=.68):
     """Fit Manning and initial infiltration capacity using Model Optimizers."""
     if type(windows) is not int or windows < 1:
         raise ValueError("Expected a positive number of observation windows")
@@ -48,14 +49,14 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
     if device not in ("vulkan:0", "rust:cpu"):
         raise ValueError("This benchmark requires a direct Vulkan or Rust CPU trajectory")
     start = perf_counter()
-    model = build_model(directory=directory, method="hancock", device=device, maximum_dt=.18,
+    model = build_model(directory=directory, method="hancock", device=device, maximum_dt=maximum_dt,
                         rainfall_start_s=86250., timestep_predictor="damped")
     with model.solver as solver:
         receipt = dict(construction_s=perf_counter()-start)
         setup = perf_counter()
         receipt["worker"] = solver.prepare(linearize=True)
         receipt["prepare_s"] = perf_counter()-setup
-        receipt["spinup"] = solver.run_device_loop(duration=30.)
+        receipt["spinup"] = solver.run_device_loop(duration=spinup)
         initial = solver.capture_device_state()
         shape = solver.ny, solver.nx
         fields = solver._fields
@@ -76,7 +77,7 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
         train = rng.choice(active[~held], size=4096, replace=False)
         test = rng.choice(active[held], size=1024, replace=False)
         nodes = np.r_[train, test]
-        times = [30.+.68*(k+1) for k in range(windows)]
+        times = [spinup+interval*(k+1) for k in range(windows)]
         rows = [Observation(t, nodes, "q", component) for t in times for component in range(3)]
         receipt["checkpoint_budget"] = checkpoint_budget
         receipt["observation_times"] = times
@@ -140,10 +141,10 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
     return receipt
 
 
-def check_gradient(directory, *, spinup=30., duration=.36, budget=1, device="vulkan:0"):
+def check_gradient(directory, *, spinup=30., duration=.36, budget=1, device="vulkan:0", maximum_dt=.18):
     """Profile conditional spatial actions with sparse gauges on the full grid."""
     start = perf_counter()
-    model = build_model(directory=directory, method="hancock", device=device, maximum_dt=.18,
+    model = build_model(directory=directory, method="hancock", device=device, maximum_dt=maximum_dt,
                         rainfall_start_s=86250., timestep_predictor="damped")
     with model.solver as solver:
         report = dict(construct_s=perf_counter()-start)

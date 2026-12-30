@@ -140,6 +140,15 @@ Leave automatic switching and local subcycling off when recording.
 The pressure variant of the river check uses eight one-second windows.
 Run `python -m benchmarks.rust_local_actions --integration single-packed`.
 
+Requesting only a subset of gradients also reduces transfer size on
+current CPU workers. When normal-depth outlets depend on Manning n,
+asking for n also retrieves the exterior gradient to apply the rating
+chain rule. The 304,552-cell example reads 2.45 MB. During
+`linearized_trial`, the forward operation saves intermediate states for
+the first matching reverse request. The checkpoint budget includes the root.
+Changing a control, omitting a plane or requesting another budget invalidates
+that reuse. See the [paired pressure timings](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/signed-roots.json).
+
 The [river pressure record](../benchmarks/rust_projected.json) used
 26,516 pressure rows, 512 depth and momentum gauges, and all normal
 outlets. On EPYC 9V45 the original full-face schedule took 157 ms in the
@@ -393,6 +402,40 @@ on a Xeon 6975P-C. The two-slot run took 14.53 s with identical gradients.
 All 93,816 forward samples matched exactly. Relative gradient errors
 against the full local Jacobians were at most 7.13e-15.
 
+## Regional calibration on the refined river
+
+The [paired CPU runs](../benchmarks/rust_regional.json) used 51 longitudinal
+log-Manning coefficients, 512 training sites, 256 withheld sites and
+four checkpoints. The EPYC 9V45 exposed four hardware threads. All three
+fits evaluated the same native analytic objective contract 14 times
+and stopped at the 12-update limit. Forward and reverse times are means
+per evaluation. Fit time includes binding, projection and optimisation.
+
+| Method | Conditional duration | Forward ms | Reverse ms | Fit s | Withheld depth RMS before → after, mm |
+|---|---:|---:|---:|---:|---:|
+| Explicit | 4 s | 26.38 | 135.69 | 2.33 | 0.22118 → 0.000093 |
+| Pressure, V-cycle PCG | 2.48 s | 36.17 | 146.28 | 2.78 | 0.13842 → 0.000085 |
+| Pressure, diagonal PCG | 2.48 s | 30.31 | 121.44 | 2.19 | 0.13842 → 0.000085 |
+
+Compare the [explicit](../benchmarks/leaf_river_fit_gtx1050.json) and
+[pressure](../benchmarks/leaf_pressure_fit_gtx1050.json) GTX 1050 Vulkan
+fits with the same input hash, sites, observation times, truth and prior.
+Active optimisation took 4.04 and 2.87 s on the GPU, excluding cooling.
+CPU used SciPy L-BFGS-B and the GPU used Model Optimizers. Estimates
+differed by at most 3.17e-14 and 2.23e-14 respectively. Objective histories
+agreed within 8.01e-11 after applying the half-sum convention. Optimiser,
+hardware and checkpoint policy differ. Compare like hydraulic methods
+only. Neither elapsed time nor the synthetic fit establishes field
+identifiability or performance for an entire storm.
+
+Run `python -m benchmarks.rust_river_fit --optimizer scipy` and repeat with
+`--integration single-packed` or `--integration single-diagonal`. Extend
+the clock with `--repeats` or adjust the checkpoint budget with
+`--checkpoints`. For a later Orton start, add
+`--wet --windows 4 --checkpoints 8` to the CPU spatial calibration
+command. This selects a 180 s spin-up at a 45 ms cap and a fixed
+175 ms sampling interval.
+
 ## CPU qualification results
 
 The [full-grid calibration](../examples/orton_bradley/rust_spatial.json)
@@ -511,6 +554,30 @@ Gauge differences are relative to the default adaptive trajectory.
 They include integration and clock effects. See the time refinement
 study below before choosing a pressure method for local depths.
 
+### Comparing preconditioners on the compressed hour
+
+The [four-thread EPYC 9V45 study](../benchmarks/rust_preconditioners.json)
+kept the same 180 output times but batched gauges once per forcing phase.
+The two single-rate schedules used compact support. The single-rate clock
+accepted 2,774 steps and rejected 416. Automatic hydraulics accepted 5,616
+outer steps without an outer retry. Inner retries are counted separately.
+The pressure residual ratio stayed below one throughout.
+
+| Method | Predictor | Loop s | Pressure prep s | Solve s | PCG iterations | Inner retries |
+|---|---|---:|---:|---:|---:|---:|
+| Auto V-cycle | Cell | 31.02 | 3.74 | 2.47 | 6,785 | 395 |
+| Auto diagonal | Cell | 30.22 | 3.85 | 1.16 | 10,217 | 395 |
+| Auto diagonal | Face | 28.63 | 3.25 | 1.14 | 10,397 | 89 |
+| Single-rate V-cycle | Cell | 62.38 | 13.19 | 7.26 | 20,541 | — |
+| Single-rate diagonal | Cell | 60.24 | 13.44 | 3.59 | 35,759 | — |
+
+With the same automatic cell predictor, the largest sampled depth
+difference when changing only the preconditioner was 2.10e-11 m.
+Switching to face feedback changed the integration clock and moved some
+sampled depths by 7.65 mm. Try diagonal PCG first on this mask. Keep
+the cell predictor for the established automatic clock. Run
+`python -m benchmarks.rust_schedule --pressure` to repeat.
+
 ## Paired timing and accuracy
 
 ### Current release with vectorised reconstruction and contact fluxes
@@ -576,6 +643,54 @@ compact baseflow. There were 5,616 outer steps and 1,016 substeps,
 pressure residual divided by its tolerance was 0.985. Water budget
 error stayed below 2.39e-7 m³. Run `python -m benchmarks.rust_hour`
 with the prepared six-week case installed to reproduce this test.
+
+### Portable execution on three operating systems
+
+[These installed-wheel runs](../examples/orton_bradley/rust_desktop.json)
+use a single release of the worker and identical dry-start initial arrays.
+Linux prepares the model using FloodWarp. Windows and macOS read the
+exported inputs with NumPy and run the installed GPU Execution CPU wheel
+directly. This isolates the native loop from the geospatial installation.
+All runners used the portable, locked Rust 1.100.1 release with one pool.
+The x86-64 worker detects AVX2 at runtime. ARM used the portable path.
+
+| Hosted processor | 1 thread | 2 threads | 3 threads | 4 threads | Warp CPU sparse graph |
+|---|---:|---:|---:|---:|---:|
+| Linux Xeon Platinum 8573C | 69.65 s | 35.68 s | — | 27.97 s | 192.64 s |
+| Windows Server Xeon 6973P-C | 64.90 s | 34.24 s | — | 25.99 s | — |
+| macOS 15 Apple M1 virtual machine | 88.67 s | 43.82 s | 37.23 s | — | — |
+
+Linux and Windows exposed two cores with SMT. The Mac exposed three
+cores, so the four-thread case was omitted. At the largest pool size,
+the independent 30 s checks took 4.05, 3.83 and 11.43 s respectively.
+The Mac used only 15.73 worker CPU seconds during that short loop.
+Host scheduling and differences in processor models preclude attributing
+timing differences to the operating system.
+
+The 180 s runs agreed exactly within each platform across thread counts.
+All accepted 745 steps and rejected one. The peak across platforms
+differed by less than 7.5e-11 m and every peak extent matched at
+1, 10 and 100 mm. The Linux 4-thread worker processed 417.75 million
+cells and 837.08 million faces including retries. The 27.97 s hydraulic
+loop included 6.27 s in source preparation, 1.58 s screening, 20.01 s
+in the combined predictor, flux and correction pass and 0.023 s in list
+maintenance. Construction took 0.40 s, preparation 0.58 s, balance
+checks 0.023 s and readback 0.20 s. Through readback the job took
+29.24 s and 109.35 CPU seconds. The loop speedup over Warp was 6.89×.
+
+The [compressed hour on that Xeon](../benchmarks/rust_hour_xeon.json)
+took 44.88 s for hydraulics and 49.34 s across the 180 windows. All eight
+phase-end state hashes matched the EPYC run. This guest was slower than
+both measured GPU implementations.
+
+To repeat on another host, export from the installed FloodWarp environment
+at the repository root. Transfer only the generated snapshot and script
+to the machine with the matching CPU wheel, Python 3.14 and psutil.
+
+```sh
+python -m examples.orton_bradley.rust_desktop --export orton_bradley_v0.1.0 orton-start.npz
+python -I examples/orton_bradley/rust_desktop.py orton-start.npz
+```
 
 ### Timestep sensitivity in shallow water
 

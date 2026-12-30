@@ -190,7 +190,13 @@ class LocalTrajectory:
         old, prediction = self._controls, self.predictions
         self._controls = dict(old, **self._validate(controls))
         try:
-            self.predictions = self.replay()
+            if self._plan.settings.get("leaf_forward_roots") and self._budget:
+                stats, values = self._plan.fixed_action(controls=self._planes(self._controls),
+                                                        checkpoints=self._budget)
+                self._account("replay", stats)
+                self.predictions = self._read(values)
+            else:
+                self.predictions = self.replay()
             yield self
         finally:
             self._controls, self.predictions = old, prediction

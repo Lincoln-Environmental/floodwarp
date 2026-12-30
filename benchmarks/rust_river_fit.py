@@ -29,7 +29,8 @@ def rms(values):
     return float(np.sqrt(np.mean(values*values)))
 
 
-def recover(*, optimizer=None, iterations=12, device="rust:cpu", integration="explicit", before_run=None):
+def recover(*, optimizer=None, iterations=12, device="rust:cpu", integration="explicit", before_run=None,
+            repeats=1, checkpoint_budget=4):
     """Use the Model Optimizers callback contract and analytic reverse actions."""
     if optimizer is None:
         from model_optimizer.adjoint import calibrate_adjoint
@@ -37,6 +38,8 @@ def recover(*, optimizer=None, iterations=12, device="rust:cpu", integration="ex
 
     if device not in ("rust:cpu", "vulkan:0") or integration not in ("explicit", "single-packed", "single-diagonal"):
         raise ValueError("Use a single-rate native river worker")
+    if type(repeats) is not int or repeats < 1:
+        raise ValueError("Use a positive integer number of observation blocks")
     waits = []
 
     def ready_for(name):
@@ -58,6 +61,8 @@ def recover(*, optimizer=None, iterations=12, device="rust:cpu", integration="ex
     training = 512
     rows = []
     times = observation_times(integration != "explicit")
+    if repeats > 1:
+        times = times[0]*np.arange(1, repeats*len(times)+1)
     for t in times:
         rows.extend([Observation(t, sites), Observation(t, sites, "q", 1)])
     weights = np.zeros((len(times), 2, len(sites)))
@@ -76,7 +81,7 @@ def recover(*, optimizer=None, iterations=12, device="rust:cpu", integration="ex
         built = perf_counter()
         ready_for("record")
         recording = perf_counter()
-        with solver.record_trajectory(rows, checkpoint_budget=4) as op:
+        with solver.record_trajectory(rows, checkpoint_budget=checkpoint_budget) as op:
             ready = perf_counter()
             if device == "rust:cpu":
                 assert op.diagnostics["threads"] == 4
@@ -167,8 +172,11 @@ if __name__ == "__main__":
     parser.add_argument("--iterations", type=int, default=12)
     parser.add_argument("--device", choices=("rust:cpu", "vulkan:0"), default="rust:cpu")
     parser.add_argument("--integration", choices=("explicit", "single-packed", "single-diagonal"), default="explicit")
+    parser.add_argument("--repeats", type=int, default=1, help="Continue the same observation cadence")
+    parser.add_argument("--checkpoints", type=int, default=4, help="Include the root in the checkpoint budget")
     args = parser.parse_args()
     report = recover(optimizer=scipy_fit if args.optimizer == "scipy" else None, iterations=args.iterations,
-                     device=args.device, integration=args.integration)
+                     device=args.device, integration=args.integration,
+                     repeats=args.repeats, checkpoint_budget=args.checkpoints)
     report["optimizer"] = args.optimizer
     print("river fit", json.dumps(report), flush=True)

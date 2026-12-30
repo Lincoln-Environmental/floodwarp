@@ -41,15 +41,20 @@ def main():
     parser.add_argument("--checkpoints", type=int, default=2, help="Saved states including replay workspace")
     parser.add_argument("--iterations", type=int, default=12)
     parser.add_argument("--output", type=Path, default=Path("cpu-calibration.json"))
+    parser.add_argument("--wet", action="store_true", help="Spin up for 180 s at a 45 ms cap, then sample every 175 ms")
     args = parser.parse_args()
     if min(args.iterations, args.windows, args.checkpoints) < 1:
         parser.error("iterations, windows and checkpoints must be positive")
     optimizer = scipy_fit if args.optimizer == "scipy" else None
-    gradient = check_gradient(args.directory, device="rust:cpu", budget=args.checkpoints)
+    clock = dict(spinup=180., maximum_dt=.045) if args.wet else dict(spinup=30., maximum_dt=.18)
+    interval = .175 if args.wet else .68
+    gradient = check_gradient(args.directory, device="rust:cpu", budget=args.checkpoints,
+                              duration=interval if args.wet else .36, **clock)
+    print("gradient clock", clock, flush=True)
     print("gradient", json.dumps(gradient), flush=True)
     fit = recover(args.directory, device="rust:cpu", optimizer=optimizer, iterations=args.iterations,
-                  windows=args.windows, checkpoint_budget=args.checkpoints)
-    fit.update(gradient=gradient, optimizer=args.optimizer)
+                  windows=args.windows, checkpoint_budget=args.checkpoints, interval=interval, **clock)
+    fit.update(gradient=gradient, optimizer=args.optimizer, interval_s=interval, clock=clock)
     assert fit["active_cells"] == 559985 and fit["control_nodes"] == 674
     assert fit["iterations"] > 0
     if args.windows > args.checkpoints:
