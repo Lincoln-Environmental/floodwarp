@@ -16,6 +16,7 @@ class VulkanHancock(HancockSolver):
     """
 
     backend = "direct_vulkan"
+    _supports_structures = False
     _gravity_modes = ("dense", "tiles", "auto")
 
     def __init__(self, *, device, structures=(), execution_mode="auto", **options):
@@ -25,7 +26,7 @@ class VulkanHancock(HancockSolver):
             raise ImportError("Install the GPU Execution direct Vulkan wheel alongside FloodWarp") from exc
         if not hasattr(Surface, "step"):
             raise RuntimeError("Update GPU Execution to the release with Hancock step and restart statistics")
-        if structures:
+        if structures and not self._supports_structures:
             raise NotImplementedError("Vulkan requires Hancock without structures")
         if options.get("routed_contact_infiltration") and not getattr(Surface, "supports_routed_contact", False):
             raise RuntimeError("Update GPU Execution for routed contact infiltration")
@@ -43,7 +44,7 @@ class VulkanHancock(HancockSolver):
         self._restoring = False
         # Only allocate native input/checkpoint arrays on the host. In
         # particular there is no Warp reconstruction or flux workspace.
-        super().__init__(device="cpu", execution_mode=execution_mode, **options)
+        super().__init__(device="cpu", execution_mode=execution_mode, structures=structures, **options)
         self._validate_native_scheme()
         self.device = "vulkan:0"
 

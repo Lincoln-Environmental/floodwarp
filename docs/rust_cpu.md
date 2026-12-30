@@ -43,7 +43,23 @@ load_checkpoint for an external restart. Restore after an interval error.
 Accepted-clock replay, gauges and control rebinding use the shared resident
 trajectory interface. Set `routed_contact_infiltration=True` to carry
 unmet constant sink demand to the second source half-step. This rule
-leaves exponential infiltration unchanged. Structures are unsupported.
+leaves exponential infiltration unchanged.
+
+### Structures and pumps
+
+Supply standard Hancock `structures` at model creation. The Rust forward
+worker supports circular and rectangular culverts, bridges, sharp and
+broad-crested weirs, one-way links, maximum discharge caps and pumps.
+It evaluates the shared donor and receiver limits after the accepted
+surface update. Pump options include fixed capacity, head-flow curves,
+screw pumps, internal lifts and external outlets. Change enabled states
+between intervals with `solver.set_pump_enabled(enabled={"lift": False})`
+for a pump named lift. Transfer volumes are available through
+`solver.get_structure_diagnostics()`. The water ledger lists external
+pumping under `pump_outflow`. Internal transfers do not cross surface
+faces. Compact runs keep endpoint cells and their neighbours eligible.
+Checkpoints retain cumulative transfers, pump hysteresis and switch state.
+Structure and pump derivatives are currently unavailable on the CPU worker.
 
 Set `track_hazard=True` when constructing a structured model to record
 two additional endpoint maxima. `solver.get_hazard()` returns
@@ -194,6 +210,17 @@ to fit the series at 0.68 s intervals through 34.08 s. The two saved
 roots split the series. Each native reverse injects its observations at
 the corresponding accepted times. Reported component errors combine
 all observation times, with the same spatial holdout at every time.
+
+The [six-output fit](../examples/orton_bradley/rust_series.json) held out
+1,024 gauges in whole spatial blocks. On EPYC 7763 each of the nine
+evaluations averaged 0.161 s binding, 1.632 s forward, 34.571 s reverse
+and 0.017 s projection. Two trajectory roots required 156 hydraulic
+replays for the 24-step clock. The six-iteration run took 327.66 s for
+optimisation and 338.55 s including preparation, targets and spin-up.
+The separate tangent and transpose check agreed to 5e-22. Withheld
+depth RMS across the six times fell from 1.44e-6 m to 2.23e-7 m.
+The optimiser reached its iteration limit. The synthetic signals are
+small and the initial state is shared. Do not infer field accuracy.
 
 ## CPU qualification results
 

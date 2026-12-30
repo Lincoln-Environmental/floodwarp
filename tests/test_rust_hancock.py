@@ -584,3 +584,80 @@ def test_rust_refined_gauge_history(gravity):
         np.testing.assert_array_equal(solver.get_interval_face_volumes(), ledger)
         solver.run_gauges(times=[.65], gauges=gauges, sparse=not gravity)
         assert solver.time == .65
+
+
+def transfer_case():
+    y, x = np.indices((4, 520))
+    active = (y == 1) & (x % 40 == 0)
+    depth = np.zeros_like(x, float)
+    depth[1, ::40] = [1., .2, 0., .4, .9, .5, .7, .1, .5, .9, .15, .55, .55]
+    weir = dict(type="weir", inlet_row=1, outlet_row=1, discharge_coefficient=.65,
+                crest_length_m=25., inlet_col=0)
+    pipe = dict(type="culvert", inlet_row=1, outlet_row=1, length_m=2., manning_n=.012,
+                entrance_loss_coefficient=.4, exit_loss_coefficient=.8,
+                inlet_invert_m=.1, outlet_invert_m=.05)
+    lift = dict(type="pump", inlet_row=1, on_depth_m=.45, off_depth_m=.2)
+    records = [
+        dict(weir, id="sharp", weir_type="sharp_crested", crest_elevation_m=.4, outlet_col=40),
+        dict(weir, id="broad", weir_type="broad_crested", crest_elevation_m=.1, outlet_col=320),
+        dict(pipe, id="pipe", shape="circular", diameter_m=1.1, inlet_col=80, outlet_col=120),
+        dict(pipe, id="box", shape="box", width_m=.35, height_m=.25, inlet_col=160,
+             outlet_col=40, maximum_discharge_m3s=.01),
+        dict(pipe, id="gate", shape="circular", diameter_m=.1, inlet_col=80, outlet_col=160, one_way=True),
+        dict(type="bridge", id="bridge", inlet_row=1, inlet_col=200, outlet_row=1, outlet_col=280,
+             opening_invert_m=0., opening_width_m=1.5, opening_height_m=.8),
+        dict(lift, id="curve", inlet_col=240, outlet_row=1, outlet_col=400,
+             head_flow_curve=[[0., 2.], [.2, 1.7], [.6, 0.]]),
+        dict(lift, id="external", inlet_col=360, outlet_stage_m=.3, max_head_m=1., capacity_m3_s=.7),
+        dict(lift, type="screw_pump", id="screw", inlet_col=440, outlet_row=1, outlet_col=480,
+             max_head_m=1., displacement_m3_rev=.7, speed_rpm=60., volumetric_efficiency=.9, full_depth_m=.5),
+    ]
+    options = dict(nx=x.shape[1], ny=x.shape[0], dx=np.linspace(.8,1.2,x.shape[1]), dy=1.,
+                   bed_elevation=np.zeros_like(depth), active_mask=active, manning_n=.02,
+                   explicit_maximum_dt=.2, structures=records)
+    return options, depth
+
+
+@installed
+def test_native_links_graded_grid_and_pump_restart(tmp_path):
+    options, depth = transfer_case()
+    reference = create_overland_solver(device="cpu", **options)
+    reference.set_water_depth(depth=depth)
+    path = tmp_path/"links.npz"
+    with create_overland_solver(device="rust:cpu", execution_mode="compact", **options) as solver:
+        solver.set_water_depth(depth=depth)
+        expected = reference.run_device_loop(duration=.4)
+        actual = solver.run_device_loop(duration=.4)
+        assert actual["steps"] == expected["steps"]
+        assert actual["rejected_cfl_trials"] == expected["rejected_cfl_trials"] > 0
+        solver.capture_state()
+        for name in ("structure_records", "pump_records", "pump_enabled", "maximum"):
+            np.testing.assert_allclose(solver._fields[name].numpy(), reference._fields[name].numpy(),
+                                       atol=1.e-11, rtol=1.e-11)
+        np.testing.assert_allclose(solver.get_conservative_state(), reference.get_conservative_state(),
+                                   atol=1.e-12, rtol=1.e-12)
+        records = {row["id"]: row for row in solver.get_structure_diagnostics()}
+        assert records["sharp"]["limited_steps"] > 0
+        assert records["pipe"]["reverse_volume_m3"] > 0.
+        assert records["gate"]["reverse_volume_m3"] == 0.
+        assert records["curve"]["starts"] == 1
+        assert solver.cumulative_accounting()["pump_outflow"] == pytest.approx(.28, abs=1.e-13)
+        assert abs(solver.cumulative_accounting()["residual"]) < 1.e-12
+        slot = solver.capture_device_state()
+        solver.save_checkpoint(path=path)
+        solver.set_pump_enabled(enabled={"external": False})
+        solver.run_device_loop(duration=.1)
+        assert solver.cumulative_accounting()["pump_outflow"] == pytest.approx(.28, abs=1.e-13)
+        solver.restore_device_state(state=slot)
+        assert solver.get_structure_diagnostics() == list(records.values())
+        solver.run_device_loop(duration=.1)
+        assert solver.cumulative_accounting()["pump_outflow"] == pytest.approx(.35, abs=1.e-13)
+        final = solver.get_conservative_state()
+        diagnostic = solver.get_structure_diagnostics()
+
+    with create_overland_solver(device="rust:cpu", threads=1, **options) as restored:
+        restored.load_checkpoint(path=path)
+        restored.run_device_loop(duration=.1)
+        np.testing.assert_array_equal(restored.get_conservative_state(), final)
+        assert restored.get_structure_diagnostics() == diagnostic
+        assert abs(restored.cumulative_accounting()["residual"]) < 1.e-12

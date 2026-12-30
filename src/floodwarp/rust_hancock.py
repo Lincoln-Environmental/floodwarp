@@ -2,6 +2,8 @@
 """CPU binding for the shared resident Hancock plan and checkpoint contract."""
 import operator
 
+import numpy as np
+
 # This adapter handles model validation, rebinds, sparse observations and
 # durable restart on the host. Only prepare() selects an executable.
 from .vulkan_hancock import VulkanHancock
@@ -11,6 +13,7 @@ class RustHancock(VulkanHancock):
     """Run complete structured Hancock intervals in the CPU-only Rust worker."""
 
     backend = "rust_cpu"
+    _supports_structures = True
     _gravity_modes = ("dense", "compact", "auto")
 
     def __init__(self, *, threads=4, device, pressure_layout="auto", pressure_solver="pcg",
@@ -29,8 +32,8 @@ class RustHancock(VulkanHancock):
             raise RuntimeError("Update GPU Execution to the CPU release with gravity projection")
         self.pressure_layout = pressure_layout
         self.pressure_solver = pressure_solver
-        if options.get("structures"):
-            raise NotImplementedError("Rust CPU does not support structures")
+        if options.get("structures") and not getattr(CpuSurface, "supports_structures", False):
+            raise RuntimeError("Update GPU Execution for native hydraulic structures")
         routed = options.pop("routed_contact_infiltration", False)
         if not isinstance(routed, bool):
             raise ValueError("routed_contact_infiltration must be boolean")
@@ -59,8 +62,57 @@ class RustHancock(VulkanHancock):
             if not getattr(CpuSurface, "supports_face_options", False):
                 raise RuntimeError("Update GPU Execution for the selected Hancock boundary or flux scheme")
 
+    def _network(self):
+        """Translate validated FloodWarp definitions into native rows once."""
+        links = np.empty((0, 16))
+        pumps = np.empty((0, 12))
+        points = np.empty((0, 2))
+        if self._structures is not None:
+            model = self._structures
+            ends = model.cells.numpy()[model.ends.numpy()]
+            opening = model.openings.numpy()
+            names = ("kind", "width", "height", "invert_a", "invert_b", "length", "manning",
+                     "entrance", "exit_loss", "crest", "crest_length", "weir_factor", "one_way", "capacity")
+            links = np.column_stack((ends, *[opening[name] for name in names]))
+        if self._pumps is not None:
+            definitions = self._pumps.definitions.numpy()
+            names = ("inlet", "outlet", "inlet_area", "outlet_area", "tail", "start", "stop",
+                     "shutoff", "capacity", "full", "first", "last")
+            pumps = np.column_stack([definitions[name] for name in names])
+            points = self._pumps.points.numpy()
+        return links, pumps, points
+
+    def _read_structures(self):
+        if self._plan is None or (self._structures is None and self._pumps is None):
+            return
+        links, pumps, enabled = self._plan.structure_records()
+        if self._structures is not None:
+            self._structures.records.assign(links)
+        if self._pumps is not None:
+            self._pumps.records.assign(pumps)
+            self._pumps.enabled.assign(enabled)
+
+    def set_pump_enabled(self, *, enabled):
+        self._require_open()
+        super().set_pump_enabled(enabled=enabled)
+        if self._plan is not None:
+            self._plan.set_pump_enabled(self._pumps.enabled.numpy())
+
+    def restore_device_state(self, *, state):
+        super().restore_device_state(state=state)
+        self._read_structures()
+
+    def _advance(self, duration, max_steps, single, record_clock=False, schedule=None):
+        result = super()._advance(duration, max_steps, single, record_clock, schedule)
+        self._read_structures()
+        if self._pumps is not None:
+            exported = self._pumps.records.numpy()[self._pumps.external, 1]
+            self._ledger["pump_outflow"] = float(exported.sum())
+        return result
+
     def _download(self):
         super()._download()
+        self._read_structures()
         if self.track_hazard:
             for key, array in self._plan.get_hazard().items():
                 self._fields[key].numpy()[:] = array.ravel()
@@ -109,6 +161,8 @@ class RustHancock(VulkanHancock):
                          initial_volume=self.initial_volume, rain_times=self._times, rain_rates=self._rates,
                          arrays={key: field.numpy() for key, field in self._fields.items()})
             options = dict(execution_mode=self.execution_mode, threads=self.threads)
+            if self._structures is not None or self._pumps is not None:
+                options["structures"] = self._network()
             if linearize:
                 options.update(linearize=True, execution_mode="dense")
             if self._gravity:
