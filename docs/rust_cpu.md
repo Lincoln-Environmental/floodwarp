@@ -130,6 +130,17 @@ with solver.record_trajectory(rows, checkpoint_budget=3) as op:
     response = op.jvp({"manning": gradient["manning"]})
 ```
 
+The [river action check](../benchmarks/rust_local_actions.json) samples
+depth and x momentum at 512 wet cells and signed outlet volumes at
+eight times on the 304,552-leaf mesh. Run it with
+`python -m benchmarks.rust_local_actions`. The first installed release
+used four checkpoints. On EPYC 9V45, recording eight accepted steps took
+138 ms inside the worker, tangent evaluation took 503 ms end to end and
+reverse took 935 ms including 18 step evaluations. The reverse workspace
+used 168 MB in addition to the model. The two projections of Manning and
+inlet sensitivities agreed to 4.45e-16. This checks the derivative on a
+short baseflow window. It does not measure inundation extent sensitivity.
+
 Fields include q by component, depth, hu, hv, bed, stage, rain,
 infiltration, boundary_inflow, boundary_outflow and signed volume.
 The four cumulative cell ledgers and the volume since recording began
