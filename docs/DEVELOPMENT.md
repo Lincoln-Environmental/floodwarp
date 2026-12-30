@@ -209,3 +209,37 @@ Use the manual study stages to reproduce analytical comparisons, six-hour synthe
 Adaptive Hancock and FV2 use a one-sided normal bed and surface slope at an explicitly open face with a wet interior stencil. The momentum predictor and hydrostatic face states use the same increments. Each axis reads its own face type, including at an active-mask edge. Fresh runs record `free_boundary_reconstruction="one_sided"` in the numerical configuration. To replay a pre-repair Hancock or RK2 checkpoint, construct the historical solver with `free_boundary_reconstruction="constant"`. Its checkpoint identity retains the original reconstruction configuration. A post-repair experiment starts at the physical initial state.
 
 The fixed-gauge sheet, short reach and complete storm stages are available through `scripts/run_floodwarp_paper.sh` as `free-plane`, `free-reach`, `outlet-storms` and `outlet-results`. The storm stage resumes matching four-hour checkpoints. `outlet-qualification --dry-run` inventories the incised and independent validation work. See [the measured outlet qualification](../research/floodwarp_methods_paper/fidelity/outlet_results/README.md).
+
+## Native Vulkan hydraulic derivatives
+
+For a dense explicit Hancock solver on `vulkan:0`, call
+`solver.prepare(linearize=True)` on first preparation, or request the
+workspace while recording the first trajectory.
+
+```python
+with solver.record_trajectory(rows, checkpoint_budget=4, linearize=True) as op:
+    values = op.predictions
+    derivative = op.jvp({"manning": direction})
+    gradient = op.vjp((values - observations) * weights**2,
+                      fields=["manning", "f0"])
+```
+
+Use FloodWarp hydraulic `Observation` rows for depth, momentum, soil,
+signed discharge per unit width and cumulative face volumes. A stage
+observation can include a fixed bed offset. Add the direct derivative of
+the offset separately if varying the bed. Field names follow the native
+adjoint. Supply q directions as (cells, 3) and flatten other fields in
+row-major order. Only active input families are differentiable. The
+accepted clock, masks, slopes' limiter choices, shock sensors and wet/dry
+decisions are conditional. Switching sensitivities are excluded. These
+derivatives do not extend through a gravity projection. Use pressure_jvp
+and pressure_vjp for an assembled pressure system.
+
+The solver retains observation checkpoints and uses spare slots to split
+long reverse intervals. A working snapshot preserves the caller's state.
+A partial interval can require one additional start checkpoint. A separate
+bounded device tape holds up to 16 depth, momentum and soil snapshots.
+Read op.diagnostics after vjp for actual allocation and recomputation.
+Clock pairs are retained on the host. Use more checkpoints for long
+records when device memory permits. A failed CFL check interrupts the
+derivative. Only nonlinear trial evaluation may request adaptive recovery.

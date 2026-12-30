@@ -19,7 +19,7 @@ def test_unsupported_vulkan_methods_are_explicit():
 hardware = pytest.mark.skipif(os.environ.get("FLOODWARP_VULKAN") != "1", reason="requires FP64 Vulkan")
 
 
-def storm(device, **options):
+def storm(device, *, cap=0.25, **options):
     y, x = np.indices((8, 29))
     terrain = terrain_from_array(elevation=0.002 * (x + y), dx=1.1, dy=1.5,
                                  row_order="south_to_north", vertical_datum="local")
@@ -29,7 +29,7 @@ def storm(device, **options):
     model = create_model(terrain=terrain, device=device, initial_depth=np.where(x < 8, 0.2, 0.0),
                          rainfall_series=([0., 0.3, 0.9], [0., 0.001, 0.]),
                          rainfall_end_behavior="finite_support", stage_datum="local", boundary_qx=west,
-                         stage_series_qx=([0., 0.5, 2.], [0.2, 0.4, 0.2]), explicit_maximum_dt=0.25, **options)
+                         stage_series_qx=([0., 0.5, 2.], [0.2, 0.4, 0.2]), explicit_maximum_dt=cap, **options)
     model.solver.set_exponential_infiltration(f0=1.e-4, fd=0.002, conductivity=2.e-5)
     model.solver.set_rainfall_spatial_multiplier(multiplier=0.5 + 0.01*x)
     return model
@@ -396,6 +396,11 @@ def test_resident_control_trials_against_native_tangent_and_reverse(reference_de
         epsilon = 1.e-4
         direct = track.jvp(direction)
         np.testing.assert_allclose(direct, tangent, rtol=1.e-7, atol=1.e-9)
+        reverse = track.vjp(weights, fields=direction)
+        for key in direction:
+            np.testing.assert_allclose(reverse[key], adjoint[key], rtol=1.e-6, atol=1.e-8, err_msg=key)
+        dot = sum(np.sum(reverse[key] * value) for key, value in direction.items())
+        np.testing.assert_allclose(dot, direct @ weights, rtol=1.e-11, atol=1.e-12)
         difference = (evaluate(epsilon) - evaluate(-epsilon)) / (2 * epsilon)
         np.testing.assert_allclose(difference, tangent, atol=5.e-7, rtol=1.e-5)
         np.testing.assert_allclose(difference @ weights, projected, atol=1.e-6)
@@ -570,3 +575,28 @@ def test_tiled_gravity_tracks_stage_rain_and_recession():
             np.testing.assert_allclose(tiles.get_conservative_state(), dense.get_conservative_state(), atol=1.e-10)
             for axis, volumes in dense.get_cumulative_face_volumes().items():
                 np.testing.assert_allclose(tiles.get_cumulative_face_volumes()[axis], volumes, atol=1.e-10)
+
+
+@hardware
+def test_resident_control_trials_wetting_transpose_across_checkpoint_blocks():
+    from floodwarp.hydraulic_adjoint import Observation
+
+    ids = [2, 3, 4, 4, 5, 6, 7, 8]
+    rows = [Observation(1.85, ids, field) for field in ("q", "flux_y", "volume_x", "soil")]
+    rng = np.random.default_rng(211)
+    scales = dict(bed=.1, manning=.01, multiplier=.02, conductivity=1.e-6,
+                  rain=1.e-5, infil=1.e-5, soil=1.e-6)
+    direction = {name: rng.normal(size=8*29)*scale for name, scale in scales.items()}
+    direction["levels_x"] = np.array([.1, .2, -.1])
+    weights = rng.normal(size=len(ids)*len(rows))
+    with storm("vulkan:0", manning_precision="fp64", cap=.032).solver as solver:
+        with solver.record_trajectory(rows, linearize=True, checkpoint_budget=4) as op:
+            state = solver.get_conservative_state()
+            tangent = op.jvp(direction)
+            gradient = op.vjp(weights, fields=direction)
+            assert op.diagnostics["reverse_replay_steps"] > len(op.schedule) > op.diagnostics["tape_steps"]
+            projected = sum(np.sum(gradient[k]*value) for k, value in direction.items())
+            np.testing.assert_allclose(tangent @ weights, projected, atol=1.e-12, rtol=1.e-11)
+            again = op.vjp(-weights, fields=["manning"])["manning"]
+            np.testing.assert_allclose(again, -gradient["manning"], atol=1.e-13)
+            np.testing.assert_array_equal(state, solver.get_conservative_state())

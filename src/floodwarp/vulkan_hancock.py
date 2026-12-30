@@ -492,6 +492,7 @@ class VulkanTrajectory:
         # Checkpoint only at accepted output boundaries. The native reverse
         # schedule chooses the cuts, with the initial checkpoint in slot zero.
         cuts = _frontier(len(self.targets), min(checkpoint_budget, len(self.targets)))
+        self._reverse_budget = min(32, checkpoint_budget-len(cuts)-1)
         self.slots = {0: solver.capture_device_state()}
         self.times = {}
         self.last_replay = None
@@ -550,6 +551,52 @@ class VulkanTrajectory:
                     at += len(ids)
                 start = stop
             return result
+        finally:
+            plan.restore(live)
+            live.release()
+
+    def vjp(self, forcing, *, fields=None):
+        """Reverse the fixed clock. No derivative of timestep or active-set decisions."""
+        if not self.slots:
+            raise RuntimeError("Vulkan trajectory is closed")
+        plan = self.solver._plan
+        if not hasattr(plan, "begin_reverse"):
+            raise RuntimeError("Update GPU Execution for hydraulic adjoints")
+        weights = np.asarray(forcing)
+        if (weights.shape != self.predictions.shape or weights.dtype.kind not in "fiu"
+                or not np.isfinite(weights).all()):
+            raise ValueError("Expected one finite cotangent per observation")
+        if fields is None:
+            fields = ["q", "manning", "rain", "infil", "soil", "bed", "volume_x", "volume_y"]
+            if plan.rain_count:
+                fields.extend(("multiplier", "rain_rates"))
+            if plan.exponential:
+                fields.extend(("f0", "fd", "conductivity"))
+            for axis, count in plan.stage_counts.items():
+                fields.append(("levels_" if count else "stages_") + axis)
+        gradient = {}
+        live = plan.checkpoint()
+        try:
+            plan.begin_reverse()
+            replayed = 0
+            for index in range(len(self.targets)-1, -1, -1):
+                target = self.targets[index]
+                group = self.rows[target]
+                plan.seed_reverse([(name, ids, weights[dest]*scale) for name, ids, scale, _, dest in group])
+                root = max(slot for slot in self.slots if slot <= index)
+                begin = self.times[self.targets[root-1]] if root else 0
+                first = self.times[self.targets[index-1]] if index else 0
+                block = plan.reverse_steps(self.slots[root]["checkpoint"], self.schedule[begin:self.times[target]],
+                                           first=first-begin, checkpoints=self._reverse_budget)
+                replayed += block["replayed"]
+            self.diagnostics.update(reverse_replay_steps=replayed, tape_steps=block["block_size"],
+                                    allocated_bytes=block["allocated_bytes"])
+            for name in fields:
+                if name == "q":
+                    gradient[name] = np.column_stack([plan.gradient(key) for key in ("depth", "hu", "hv")])
+                else:
+                    gradient[name] = plan.gradient(name)
+            return gradient
         finally:
             plan.restore(live)
             live.release()
