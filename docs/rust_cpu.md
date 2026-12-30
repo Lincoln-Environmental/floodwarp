@@ -152,6 +152,21 @@ storage policies. The seeded prediction differed by less than 2e-14
 and the directional projection by less than 3e-15. Compare worker
 allocations only where the totals include the same arrays.
 
+The [spatial river fit](../benchmarks/rust_river_fit.json) uses
+51 log Manning nodes, 200 m apart along the x axis. Run
+`python -m benchmarks.rust_river_fit --optimizer scipy`. The benchmark
+uses the synthetic floodplain's initial flow and roughness, with a
+known perturbation over cells initially deeper than 1 cm. Eight
+observations in four seconds cover 512 training and 256 withheld sites.
+The synthetic targets contain no noise. With 14 evaluations on EPYC 7763,
+the fit took 8.15 s. Mean forward and reverse times were 47.61 and
+528.96 ms. The withheld depth RMS fell from 0.2212 mm to 0.000093 mm
+and withheld x momentum RMS from 0.001147 to 0.00000302 m²/s.
+The log parameter RMS fell from 0.0926 to 0.000557. The driver stopped
+at the 12-update limit. These results check the implementation on the
+same grid and clock that generated the observations. They do not
+establish field identifiability over a flood event.
+
 Fields include q by component, depth, hu, hv, bed, stage, rain,
 infiltration, boundary_inflow, boundary_outflow and signed volume.
 The four cumulative cell ledgers and the volume since recording began
