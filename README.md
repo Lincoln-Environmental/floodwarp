@@ -644,3 +644,14 @@ See [release status](docs/RELEASE_STATUS.md), [numerical assessment](validation/
 [copyright](COPYRIGHT). FloodWarp retains its documented Overlander extraction
 provenance without requiring that repository. Elevation source/conditioning
 credits are preserved; no endorsement is implied.
+
+For local quadtree and block grids, use
+`create_local_solver(grid, device="vulkan:0", bed_elevation=bed)` with
+the GPU Execution direct wheel. The same selection works with
+`create_overland_solver(grid=grid, device="vulkan:0", ...)`. Call
+`solver.prepare()` to inspect the physical adapter and allocation.
+`solver.run_device_loop(duration=900., sparse=True)` tracks active cells
+and the moving front on the device. `solver.get_interval_face_volumes()`
+returns accepted signed volumes including the boundary faces. The public
+arrays are synchronised at output boundaries. Use the context manager or
+call `solver.close()` to release the resident plan.

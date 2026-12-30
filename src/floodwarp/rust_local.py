@@ -10,40 +10,17 @@ import warp as wp
 from .local_fv2 import LocalHancockSolver
 
 
-class RustLocalHancock(LocalHancockSolver):
-    """Explicit Hancock on DIS, block and quadtree faces with resident CPU state.
+class _NativeLocalHancock(LocalHancockSolver):
+    """Explicit Hancock on DIS, block and quadtree faces with resident hydraulic state.
 
     The public local water API exposes host arrays for checkpointing and
     coupled transport. The worker keeps the same state between intervals.
     """
 
-    backend = "rust_cpu"
-
-    def __init__(self, grid, *, device, threads=4, implicit_gravity=False,
-                 subcycle_mask=None, **options):
-        if implicit_gravity or subcycle_mask is not None:
-            raise NotImplementedError("Rust local grids currently require single-rate explicit Hancock")
-        try:
-            from gpu_execution.leaf_cpu import LeafSurface
-        except ImportError as exc:
-            raise ImportError("Install the GPU Execution CPU wheel with local grid support") from exc
-        self.threads = operator.index(threads)
-        if isinstance(threads, bool) or not 1 <= self.threads <= 256:
-            raise ValueError("threads must be between 1 and 256")
-        self._surface = LeafSurface
+    def __init__(self, grid, **options):
         self._plan = self._mirror = None
         self._closed = False
         super().__init__(grid, device="cpu", **options)
-
-    def prepare(self):
-        if self._closed:
-            raise RuntimeError("Rust CPU worker is closed")
-        if self._plan is None:
-            self._plan = self._surface.from_floodwarp(self, threads=self.threads)
-        elif self.threads != self._plan.threads:
-            raise RuntimeError("Select threads before preparing a resident worker")
-        return dict(backend=self.backend, threads=self.threads, cells=self.graph.n,
-                    faces=self.faces.axis.size)
 
     def _discard(self):
         if self._plan is not None:
@@ -91,7 +68,12 @@ class RustLocalHancock(LocalHancockSolver):
                     self._plan.set_state(c.q.numpy(), c.totals.numpy())
                 self._plan.bind_forcing(self)
             ready = perf_counter()
-            stats, fields, exchange = self._plan.advance(duration, limit, sparse=sparse, one=one, fixed=fixed)
+            try:
+                stats, fields, exchange = self._plan.advance(duration, limit, sparse=sparse, one=one, fixed=fixed)
+            except RuntimeError as exc:
+                if self.backend == "direct_vulkan" and ("step limit" in str(exc) or "solver guard" in str(exc)):
+                    raise ArithmeticError(f"Invalid leaf interval or CFL limit: {exc}") from exc
+                raise
             if self.time+stats["duration_s"] <= self.time:
                 raise ArithmeticError("Flow interval cannot advance the clock")
             if one:
@@ -112,7 +94,8 @@ class RustLocalHancock(LocalHancockSolver):
             return stats
         except BaseException:
             self._restore_previous_state(*before)
-            self._discard()
+            if self._plan.closed or self.backend == "rust_cpu":
+                self._discard()
             raise
 
     def get_interval_face_volumes(self):
@@ -120,3 +103,63 @@ class RustLocalHancock(LocalHancockSolver):
         if self._mirror is None:
             raise RuntimeError("Run a local interval first")
         return self._plan.face_volumes()
+
+
+class RustLocalHancock(_NativeLocalHancock):
+    """CPU-only Rust plan over the common signed mesh."""
+
+    backend = "rust_cpu"
+
+    def __init__(self, grid, *, device, threads=4, implicit_gravity=False,
+                 subcycle_mask=None, **options):
+        if implicit_gravity or subcycle_mask is not None:
+            raise NotImplementedError("Rust local grids currently require single-rate explicit Hancock")
+        try:
+            from gpu_execution.leaf_cpu import LeafSurface
+        except ImportError as exc:
+            raise ImportError("Install the GPU Execution CPU wheel with local grid support") from exc
+        self.threads = operator.index(threads)
+        if isinstance(threads, bool) or not 1 <= self.threads <= 256:
+            raise ValueError("threads must be between 1 and 256")
+        self._surface = LeafSurface
+        super().__init__(grid, **options)
+
+    def prepare(self):
+        if self._closed:
+            raise RuntimeError("Rust CPU worker is closed")
+        if self._plan is None:
+            self._plan = self._surface.from_floodwarp(self, threads=self.threads)
+        elif self.threads != self._plan.threads:
+            raise RuntimeError("Select threads before preparing a resident worker")
+        return dict(backend=self.backend, threads=self.threads, cells=self.graph.n,
+                    faces=self.faces.axis.size)
+
+
+class VulkanLocalHancock(_NativeLocalHancock):
+    """Direct Vulkan signed-face plan with explicit output synchronisation."""
+
+    backend = "direct_vulkan"
+
+    def __init__(self, grid, *, device, implicit_gravity=False, subcycle_mask=None, **options):
+        if implicit_gravity or subcycle_mask is not None:
+            raise NotImplementedError("Vulkan leaf execution requires single-rate explicit Hancock")
+        try:
+            from gpu_execution.leaf import LeafSurface
+        except ImportError as exc:
+            raise ImportError("Install the GPU Execution direct wheel with leaf support") from exc
+        self._surface = LeafSurface
+        super().__init__(grid, **options)
+        self.device = device
+
+    def prepare(self):
+        if self._closed:
+            raise RuntimeError("Vulkan leaf worker is closed")
+        if self._record_shear:
+            raise NotImplementedError("Direct leaf execution does not record bed shear")
+        if self._plan is None:
+            self._plan = self._surface.from_floodwarp(self)
+            self._mirror = np.column_stack((self.cells.q.numpy(), self.cells.totals.numpy()))
+        return dict(self._plan.settings, backend=self.backend, cells=self.graph.n, faces=self.faces.axis.size)
+
+    def _finish_exchange(self, receipt, down, *, gross=None):
+        raise NotImplementedError("Direct leaf hydraulics support prescribed source rates only")

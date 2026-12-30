@@ -600,3 +600,27 @@ def test_resident_control_trials_wetting_transpose_across_checkpoint_blocks():
             again = op.vjp(-weights, fields=["manning"])["manning"]
             np.testing.assert_allclose(again, -gradient["manning"], atol=1.e-13)
             np.testing.assert_array_equal(state, solver.get_conservative_state())
+
+
+@hardware
+def test_leaf_front_reactivation():
+    from floodwarp import LocalGrid, create_local_solver
+
+    leaves = [(x, y, 1, 1) for y in range(5) for x in range(160)]
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 1, "quadtree")
+    x = grid.centres[:, 0]
+    options = dict(device="vulkan:0", bed_elevation=np.zeros_like(x),
+                   boundaries={"west": .34}, maximum_dt=.15)
+    with create_local_solver(grid, **options) as dense, create_local_solver(grid, **options) as sparse:
+        for seconds, rain in ((3., 0.), (.25, .0001), (.4, 0.)):
+            for solver in (dense, sparse):
+                solver.set_source_rates(rain=rain, infil=1.e-5)
+            expected = dense.run_device_loop(duration=seconds)
+            result = sparse.run_device_loop(duration=seconds, sparse=True)
+            assert result["backend"] == "direct_vulkan"
+            assert result["steps"] == expected["steps"]
+            if seconds == 3.:
+                assert result["rebuilds"] > 1 and result["cells"] < expected["cells"] // 2
+            np.testing.assert_array_equal(sparse.get_conservative_state(), dense.get_conservative_state())
+            np.testing.assert_array_equal(sparse.get_interval_face_volumes(), dense.get_interval_face_volumes())
+            assert abs(sparse.cumulative_accounting()["residual"]) < 1.e-11

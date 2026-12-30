@@ -524,10 +524,8 @@ def _advance(c: Cells, f: Faces, base: wp.array(dtype=wp.vec3d), stage_q: wp.arr
     zero = wp.float64(0.)
     if dt <= zero:
         return
-    # Only the guarded, single-stage water pass also proposes the next
-    # step. Every lane of its padded last block must reach the reduction.
+    # Only the guarded, single-stage water pass proposes the next step.
     tid = wp.tid()
-    limit = wp.float64(1.e300)
     if lanes == 0 or tid < cells.shape[0]:
         i = _index(cells, tid)
         # Both endpoints apply the same frozen donor factor at gather.
@@ -592,12 +590,12 @@ def _advance(c: Cells, f: Faces, base: wp.array(dtype=wp.vec3d), stage_q: wp.arr
         if core.shape[0] > 0 and out[0] > zero and core[i] == 0:
             wp.atomic_max(ctrl, 8, wp.float64(1.))
         if lanes != 0:
-            limit = _cell_limit(c.q[i], width[i], gravity, cfl, dry)
-    if lanes != 0:
-        if lanes > 1:
-            limit = wp.tile_min(wp.tile(limit))[0]
-        if tid % lanes == 0:
-            wp.atomic_min(ctrl, 6, limit)
+            # Preserve the full FP64 cell cap from each accepted wet cell.
+            # The fused tile collective can produce zero on partial CUDA
+            # blocks even though every physical cell proposes a finite dt.
+            if out[0] > dry:
+                limit = _cell_limit(c.q[i], width[i], gravity, cfl, dry)
+                wp.atomic_min(ctrl, 6, limit)
 
 
 @wp.kernel
@@ -710,6 +708,13 @@ class LocalHancockSolver(_LocalMUSCL):
     """
     method_name = "fv1_hancock"
 
+    def __new__(cls, grid, **kwargs):
+        if cls is LocalHancockSolver and kwargs.get("device") in ("vulkan", "vulkan:0"):
+            from .rust_local import VulkanLocalHancock
+
+            return object.__new__(VulkanLocalHancock)
+        return object.__new__(cls)
+
     def __init__(self, grid, *, implicit_gravity=False, pressure_mask=None, subcycle_mask=None,
                  pressure_preconditioner=None, auto_switch=False, **kwargs):
         if not isinstance(implicit_gravity, bool):
@@ -793,6 +798,8 @@ def create_local_solver(grid, *, solver_method=DEFAULT_SOLVER_METHOD, **kwargs):
     cls = methods.get(canonical_solver_method(method=solver_method))
     if cls is None:
         raise ValueError("Local meshes support hancock, fv2, fv1_muscl_euler and fv1")
+    if str(kwargs.get("device")).startswith("vulkan") and cls is not LocalHancockSolver:
+        raise NotImplementedError("Direct Vulkan requires local Hancock hydraulics")
     if kwargs.get("device") == "rust:cpu":
         if cls is not LocalHancockSolver:
             raise NotImplementedError("Rust CPU requires local Hancock hydraulics")

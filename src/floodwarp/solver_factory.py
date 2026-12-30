@@ -43,8 +43,8 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
     if vulkan:
         if device not in ("vulkan", "vulkan:0"):
             raise ValueError("Use vulkan:0 for the direct FP64 worker")
-        if grid is not None or solver_method != "fv1_hancock":
-            raise NotImplementedError("Direct Vulkan requires structured explicit Hancock hydraulics")
+        if solver_method != "fv1_hancock":
+            raise NotImplementedError("Direct Vulkan requires Hancock hydraulics")
     if explicit_minimum_dt is None:
         explicit_minimum_dt = 0. if grid is not None else 1.e-3
     if grid is not None:

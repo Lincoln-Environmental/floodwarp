@@ -104,8 +104,12 @@ def test_pressure_local_subcycles_and_transpose():
             solver.pressure_system()
 
 
-@installed
-def test_split_interface_receipt_and_retry():
+@pytest.mark.parametrize("device,options_for_worker,exception", [
+    pytest.param("rust:cpu", dict(threads=4), RuntimeError, marks=installed),
+    pytest.param("vulkan:0", {}, ArithmeticError, marks=pytest.mark.skipif(
+        os.getenv("FLOODWARP_VULKAN") != "1", reason="requires direct Vulkan wheel")),
+])
+def test_split_interface_receipt_and_retry(device, options_for_worker, exception):
     from floodwarp import LocalGrid, create_local_solver
 
     leaves = [(x, y, 2, 2) for y in range(0, 12, 2) for x in range(0, 8, 2)]
@@ -114,7 +118,7 @@ def test_split_interface_receipt_and_retry():
     x, y = grid.centres.T
     options = dict(bed_elevation=.015*(28.-x), manning_n=.023+.001*y)
     reference = create_local_solver(grid, device="cpu", maximum_dt=.25, **options)
-    with create_overland_solver(grid=grid, device="rust:cpu", threads=4,
+    with create_overland_solver(grid=grid, device=device, **options_for_worker,
                                 explicit_maximum_dt=.25, **options) as solver:
         for s in (solver, reference):
             s.set_boundary_inflow(side="west", discharge_m3_s=.32)
@@ -122,7 +126,7 @@ def test_split_interface_receipt_and_retry():
             s.set_source_rates(rain=2.e-5, infil=1.e-5)
             s.set_water_depth(np.where(y<5., .15, 0.))
         before = solver.get_conservative_state().copy()
-        with pytest.raises(RuntimeError, match="step limit"):
+        with pytest.raises(exception, match="step limit"):
             solver.run_device_loop(duration=1., max_steps=1)
         np.testing.assert_array_equal(solver.get_conservative_state(), before)
         assert solver.time == solver.steps == 0
