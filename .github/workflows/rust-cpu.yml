@@ -1,0 +1,65 @@
+name: Installed Rust CPU hydraulics
+on:
+  push:
+    branches: [dev]
+    paths:
+      - src/floodwarp/rust_hancock.py
+      - src/floodwarp/solver_factory.py
+      - examples/orton_bradley/rust_cpu.py
+      - tests/test_rust_hancock.py
+      - .github/workflows/rust-cpu.yml
+  workflow_dispatch:
+    inputs:
+      orton:
+        description: Run the full dry-start 5 m benchmark
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      CUDA_VISIBLE_DEVICES: ""
+      FLOODWARP_RUST_CPU: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: pdurney93/Gpu-execution
+          ref: b8e02092c66aeeb0037e18d624dcae43be193cca
+          persist-credentials: false
+          path: peer
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: rustc -Vv && lscpu && free -h
+      - run: GPU_EXECUTION_NATIVE_WHEEL=cpu python -m pip install ./peer '.[test]'
+      - name: Public model, restart and Warp parity
+        run: |
+          cd "$RUNNER_TEMP"
+          python -I -m pytest --import-mode=importlib -q "$GITHUB_WORKSPACE/tests/test_rust_hancock.py"
+      - name: Matched Orton Bradley qualification on request
+        if: inputs.orton || contains(github.event.head_commit.message, '[orton-cpu]')
+        run: |
+          python -m pip install rasterio
+          cd "$RUNNER_TEMP"
+          for asset in SHA256SUMS orton_bradley_v0.1.0.tar.gz; do
+            curl --retry 2 -fsSL "https://github.com/Lincoln-Environmental/floodwarp/releases/download/v0.1.0/$asset" -o "$asset"
+          done
+          sha256sum -c SHA256SUMS --ignore-missing
+          tar -xzf orton_bradley_v0.1.0.tar.gz
+          (cd orton_bradley_v0.1.0 && sha256sum -c SHA256SUMS)
+          export PYTHONPATH="$GITHUB_WORKSPACE"
+          python -m examples.orton_bradley.rust_cpu orton_bradley_v0.1.0 short --seconds 30
+          python -m examples.orton_bradley.rust_cpu orton_bradley_v0.1.0 full --seconds 180 --threads 4 0

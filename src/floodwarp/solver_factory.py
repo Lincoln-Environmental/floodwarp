@@ -35,6 +35,9 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
     for the original whole-grid switch.
     """
     solver_method = canonical_solver_method(method=solver_method)
+    rust_cpu = device == "rust:cpu"
+    if rust_cpu and (grid is not None or solver_method != "fv1_hancock"):
+        raise NotImplementedError("Rust CPU requires structured Hancock hydraulics")
     vulkan = str(device).startswith("vulkan")
     if vulkan:
         if device not in ("vulkan", "vulkan:0"):
@@ -69,6 +72,9 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
             methods = {"fv2": FV2Solver, "fv1_muscl_euler": MUSCLEulerSolver, "fv1_hancock": HancockSolver}
             if solver_method == "fv1_hancock":
                 options.setdefault("manning_precision", DEFAULT_HANCOCK_MANNING_PRECISION)
+            if rust_cpu:
+                from floodwarp.rust_hancock import RustHancock
+                return RustHancock(**common, structures=structures, **options)
             if vulkan:
                 from floodwarp.vulkan_hancock import VulkanHancock
                 return VulkanHancock(**common, structures=structures, **options)
