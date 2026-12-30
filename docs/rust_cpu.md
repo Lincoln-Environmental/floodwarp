@@ -107,9 +107,49 @@ state are restored after replay.
 With implicit gravity, replay differentiates the accepted links, both
 sides of the pressure equation, velocity and hydrostatic corrections.
 When the explicit band is active it also differentiates all ten substeps
-and their time-averaged fluxes. Local quadtree workers currently expose
-forward simulation only. A fixed-clock derivative does not account for
+and their time-averaged fluxes. On a local quadtree, derivatives currently require
+single-rate explicit execution. A fixed-clock derivative does not account for
 changes in step length, active branches or threshold crossings.
+
+### Explicit local trajectories
+
+Use the same Observation type with a single-rate explicit Rust local
+solver. The trajectory creates a separate resident worker from the current
+state. It leaves the live solver and its face ledger unchanged. A record
+uses one fixed set of source rates and boundary types. Observation times
+are absolute and after the current time.
+
+```python
+from floodwarp.hydraulic_adjoint import Observation
+
+rows = [Observation(solver.time + 1., [0, 1], "stage"),
+        Observation(solver.time + 2., [4], "volume")]
+with solver.record_trajectory(rows, checkpoint_budget=3) as op:
+    print(op.predictions)
+    gradient = op.vjp([1., -1., 0.5], fields=["manning", "boundary"])
+    response = op.jvp({"manning": gradient["manning"]})
+```
+
+Fields include q by component, depth, hu, hv, bed, stage, rain,
+infiltration, boundary_inflow, boundary_outflow and signed volume.
+The four cumulative cell ledgers and the volume since recording began
+are in m³. Supply one control per cell for bed, manning, rain and infil,
+or an (n, 3) initial q array. Use `op.boundary` for the exterior control
+vector in west, east, south, north order. Stage faces use metres,
+inflow faces use m³/s per face and normal-depth outlets use friction
+slope. Changing Manning also changes the normal-depth rating at constant
+slope. Wall and free-outflow faces have zero boundary sensitivity.
+
+`op.replay(controls=...)` accepts replacement fields. Use
+`with op.linearized_trial(controls) as trial` for a derivative at a new
+point on the same clock. Inadmissible steps raise an error. Checkpoint
+budgets include the root. Additional slots use three FP64 values per
+cell, and binomial replay reconstructs the rest of the stencil.
+Differentiation follows the accepted limiter, dry and donor branches.
+It excludes changes of boundary type and derivatives of timestep
+choices. A new record is needed when forcing changes between windows.
+Run `python -m benchmarks.rust_local_actions` with the prepared river
+mesh to check the transpose with depth, momentum and outlet volumes.
 
 ## Semi-implicit gravity
 
@@ -258,6 +298,12 @@ The separate tangent and transpose check agreed to 5e-22. Withheld
 depth RMS across the six times fell from 1.44e-6 m to 2.23e-7 m.
 The optimiser reached its iteration limit. The synthetic signals are
 small and the initial state is shared. Do not infer field accuracy.
+
+The [uniform slope transpose](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/transpose.json)
+cut reverse time for 24 steps with eight slots from 14.55 to 11.59 s
+on a Xeon 6975P-C. The two-slot run took 14.53 s with identical gradients.
+All 93,816 forward samples matched exactly. Relative gradient errors
+against the full local Jacobians were at most 7.13e-15.
 
 ## CPU qualification results
 
