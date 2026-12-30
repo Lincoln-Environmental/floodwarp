@@ -61,10 +61,10 @@ Unsuitable trials use explicit Hancock on the same Vulkan device.
 Inspect `pressure_steps`, `local_steps`, `pressure_residual_fraction`
 and `pressure_retries` in the interval report. The default remains explicit.
 
-Vulkan rejects other equations, structures and local meshes.
-The [pressure operator derivatives](HYDRAULIC_ADJOINT.md#vulkan-pressure-operator)
-apply to the most recent projected solve. Full hydraulic trajectory
-derivatives and transport stage receipts remain unavailable on this device. Errors never
+Vulkan rejects other equations and unsupported structures.
+[Resident tangent and reverse actions](HYDRAULIC_ADJOINT.md#native-vulkan-trajectory-derivatives)
+support dense explicit and global projected trajectories. The structured
+worker does not supply coupled transport stage receipts. Errors never
 select a CPU solver. To check the worker and CUDA restart on hardware, set
 `FLOODWARP_VULKAN=1 FLOODWARP_CUDA_RESTART=1` when running
 `python -m pytest tests/test_vulkan_hancock.py`.

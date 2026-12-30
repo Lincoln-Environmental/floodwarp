@@ -654,3 +654,47 @@ def test_leaf_gravity_split_faces(pc):
         assert stats["pressure_max_residual_ratio"] <= 1.01
         np.testing.assert_allclose(worker.get_conservative_state(), reference.get_conservative_state(), atol=1.e-11)
         assert abs(worker.cumulative_accounting()["residual"]) < 1.e-11
+
+
+@hardware
+def test_gravity_trajectory_transpose_across_method_changes():
+    """A smooth deep start projects, then the reflected wave triggers HLL."""
+    from floodwarp.hydraulic_adjoint import Observation
+
+    rng = np.random.default_rng(334)
+    shape = (7, 11)
+    n = int(np.prod(shape))
+    y, x = np.indices(shape)
+    depth = 1. + .00004*rng.normal(size=shape)
+    model = create_overland_solver(device="vulkan:0", nx=11, ny=7, dx=1., dy=1.,
+                                   manning_n=.023, manning_precision="fp64",
+                                   implicit_gravity=True, local_switching=False,
+                                   bed_elevation=.00005*np.cos(x+y), active_mask=np.ones(shape, bool))
+    model.set_water_depth(depth=depth)
+    model.set_momentum(hu=.021+.002*rng.normal(size=shape), hv=.013+.001*rng.normal(size=shape))
+    model.set_source_rates(rain=.0001, infil=.00001)
+    q = model.get_conservative_state().reshape(-1, 3).copy()
+    ids = np.unique(np.r_[0, 1, 10, rng.integers(n, size=16)])
+    rows = [Observation(.39, ids, "q", 1), Observation(.39, ids, "flux_x"),
+            Observation(8.19, ids, "volume_y"), Observation(8.19, ids), Observation(8.19, ids, "q", 2)]
+    base = dict(q=q, manning=np.full(n, .023), rain=np.full(n, .0001), infil=np.full(n, .00001))
+    direction = dict(q=.001*rng.normal(size=q.shape), manning=.01*rng.normal(size=n),
+                     rain=.0002*rng.normal(size=n), infil=.00001*rng.normal(size=n))
+    with model, model.record_trajectory(rows, linearize=True, checkpoint_budget=1) as op:
+        assert 0 < op.diagnostics["pressure_steps"] < len(op.schedule)
+        assert op.diagnostics["checkpoints"] == 1
+        accepted = model.get_conservative_state().copy()
+        tangent = op.jvp(direction)
+        seed = rng.normal(size=tangent.size)
+        reverse = op.vjp(seed, fields=direction)
+        dot = sum(np.sum(reverse[k]*a) for k, a in direction.items())
+        np.testing.assert_allclose(tangent @ seed, dot, rtol=1.e-7, atol=1.e-10)
+
+        def evaluate(epsilon):
+            controls = {k: (base[k]+epsilon*a).reshape((n, 3) if k == "q" else shape)
+                        for k, a in direction.items()}
+            return op.replay(controls=controls)
+
+        difference = (evaluate(1.e-5)-evaluate(-1.e-5))/2.e-5
+        np.testing.assert_allclose(tangent, difference, rtol=1.e-5, atol=5.e-8)
+        np.testing.assert_array_equal(accepted, model.get_conservative_state())

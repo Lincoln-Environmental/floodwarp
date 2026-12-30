@@ -395,8 +395,8 @@ Replay temporarily needs one additional device snapshot to protect the
 live solver. It can resample at any recorded output time. Recomputed
 intervals use their original accepted clocks. Host storage
 includes 16 bytes per accepted step plus observation data. Release the
-trajectory before replacing the plan. This is forward replay only.
-Native Vulkan tangent and reverse passes are still outstanding.
+trajectory before replacing the plan. To enable resident derivative actions, prepare
+the dense plan with `linearize=True` before the first advance.
 
 ### Repeated Vulkan control trials
 
@@ -495,8 +495,8 @@ In the local Mesa run against the release worker at
 Vulkan difference versus the native tangent was 7.65e-13 or smaller.
 The projected difference versus native reverse was 1.58e-12 and the
 native transpose discrepancy was 4.17e-17. These numbers test forward
-replay against Warp derivatives. Vulkan does not yet propagate the
-hydraulic tangent or adjoint.
+replay against Warp derivatives. The tested revision predates the resident
+hydraulic tangent and adjoint.
 
 A separate test using the damped clock and FP32 Manning powers had
 one of 23 components outside tolerance at 1e-4 (maximum error 6.02e-7).
@@ -525,6 +525,44 @@ The timestep, pressure graph and branch decisions stay fixed. An absent
 link has zero sensitivity. Use `solver.pressure_system()` only for
 diagnostics. The next explicit step, a restore or a control update
 invalidates this workspace. Recompute the projected step before reuse.
-These are derivatives with respect to assembled coefficients. A calibration
-gradient still needs the chain through hydraulic inputs and every accepted
-state. `HydraulicLinearization` does not yet supply this chain on Vulkan.
+These calls differentiate the assembled coefficients. For a calibration
+gradient use the trajectory interface below.
+
+## Native Vulkan trajectory derivatives
+
+Use a dense Hancock plan. For global semi-implicit pressure, set
+`implicit_gravity=True, local_switching=False` on a uniform square grid.
+Prepare a new solver with those options before the first advance.
+
+```python
+with solver.record_trajectory(rows, linearize=True, checkpoint_budget=2) as track:
+    predictions = track.predictions.copy()
+    tangent = track.jvp(direction)
+    gradient = track.vjp(weights, fields=direction)
+```
+
+The worker differentiates source splitting, friction, reconstruction,
+contact fluxes, gravity, donor limiting, momentum correction and the
+accepted state update. Projected steps solve
+`A du = db - dA u` and `A w = seed` with a true residual check.
+The two passes share the hydraulic trial code. The reverse pass rebuilds
+bounded blocks of accepted states from checkpoints. The operator acts
+on native arrays including initial conservative state, bed, Manning
+roughness, rain, spatial multipliers, prescribed losses, exponential
+infiltration and stage series where present. Observations can include
+cell components, soil water, face flux and cumulative face volume.
+
+The derivative holds the accepted clock, selected pressure links, switches,
+wet cells, limiters and donor branches fixed. At a branch threshold a
+two-sided derivative can fail to exist. No gradient of the adaptive
+decision itself is returned. Prescribed-clock instability raises an error.
+The current derivative path excludes local subcycles and refined leaf
+grids. These are forward capabilities.
+
+The small regression `test_gravity_trajectory_transpose_across_method_changes`
+checks a reflected wave, multiple gauges, one retained checkpoint, a
+central difference and the transpose identity. On Lavapipe the 96-step
+trajectory included six projected steps. Maximum directional error was
+3.24e-10, transpose discrepancy 1.17e-12 and maximum interval balance
+error 1.28e-13 m³. Warp's own hydraulic derivative path rejects implicit
+gravity, so that comparison uses the forward solver and analytic identities.

@@ -105,8 +105,8 @@ class VulkanHancock(HancockSolver):
     def prepare(self, *, linearize=False):
         """Upload the current inputs once. Further intervals reuse the same plan."""
         self._require_open()
-        if linearize and (self._gravity or self._requested_mode not in ("auto", "dense")):
-            raise NotImplementedError("Vulkan trajectory derivatives require dense explicit Hancock")
+        if linearize and ((self._gravity and self._local_switching) or self._requested_mode not in ("auto", "dense")):
+            raise NotImplementedError("Vulkan trajectory derivatives require dense Hancock without local switching")
         if self._plan is None:
             if linearize:
                 self.execution_mode = "dense"
@@ -507,6 +507,10 @@ class VulkanTrajectory:
                 row = solver.run_device_loop(duration=target-solver.time, record_clock=True)
                 for key in ("steps", "rejected_cfl_trials", "loop_seconds", "balance_check_seconds", "host_state_syncs"):
                     self.diagnostics[key] += row[key]
+                if solver._gravity:
+                    for key in ("pressure_steps", "pressure_iterations", "pressure_chebyshev_sweeps",
+                                "local_steps", "pressure_retries"):
+                        self.diagnostics[key] = self.diagnostics.get(key, 0) + int(row.get(key, 0))
                 clocks.append(row["schedule"])
                 self.times[target] = self.diagnostics["steps"]
                 self.diagnostics["maximum_balance_error_m3"] = max(
