@@ -112,6 +112,13 @@ Static-mesh FV1, dynamic AMR, wavelets, mixed-precision FV1, surrogate and
 coupled-model research are excluded. Numerical agreement with an independent
 solver does not establish observed-event validation or grid convergence.
 Read the [responsible-use guidance](DISCLAIMER.md) when interpreting results.
+The installed-wheel CI job also installs a pinned public GPU Execution
+direct release wheel from source. It runs small hydraulic comparisons on
+Mesa Lavapipe with CUDA disabled, independently of performance qualification.
+The job summary records both tested commits. Run the shared
+`platform/check-lavapipe.sh` with the two installed wheels to reproduce it.
+The explicit Lavapipe selector is for verification only. It never acts as
+a fallback when a physical adapter is missing.
 
 ## Installation and tested environment
 
