@@ -67,3 +67,38 @@ def test_cpu_accepted_state_and_restart(tmp_path, predictor):
         load_checkpoint(model=resumed, path=tmp_path/"middle.npz")
         advance(model=resumed, end_time=.7)
         np.testing.assert_array_equal(resumed.solver.get_conservative_state(), endpoint)
+
+
+@installed
+def test_pressure_local_subcycles_and_transpose():
+    y, x = np.indices((39, 97))
+    block = (abs(x-48)<=2) & (abs(y-19)<=2)
+    options = dict(nx=97, ny=39, dx=2., dy=2., bed_elevation=np.zeros_like(x),
+                   active_mask=np.ones_like(block), manning_n=0., implicit_gravity=True)
+    reference = create_overland_solver(device="cpu", **options)
+    with create_overland_solver(device="rust:cpu", threads=4, pressure_layout="packed",
+                                **options) as solver:
+        for model in (reference, solver):
+            model.set_water_depth(depth=1.+.08*block)
+            model.set_momentum(hu=.2*block, hv=.1*block)
+            model.set_source_rates(rain=2.e-5, infil=1.e-5)
+        before = solver.capture_device_state()
+        native = reference.run_device_loop(duration=1.2)
+        report = solver.run_device_loop(duration=1.2)
+        assert report["local_steps"] == native["local_steps"] == 2
+        assert report["pressure_steps"] == native["pressure_steps"]
+        assert report["local_peak_cells"] == native["local_peak_cells"]
+        assert report["pressure_residual_fraction"] <= 1.005
+        np.testing.assert_allclose(solver.get_conservative_state(), reference.get_conservative_state(),
+                                   atol=1.e-9)
+        rng = np.random.default_rng(24)
+        seed = rng.normal(size=x.shape)
+        directions = {key: rng.normal(size=x.shape) for key in ("rhs", "east", "north")}
+        tangent = solver.pressure_jvp(**directions)
+        reverse = solver.pressure_vjp(seed)
+        np.testing.assert_allclose(np.vdot(tangent["delta"], seed),
+                                   sum(np.vdot(value, reverse[key]) for key, value in directions.items()),
+                                   rtol=1.e-8, atol=1.e-7)
+        solver.restore_device_state(state=before)
+        with pytest.raises(RuntimeError, match="projected"):
+            solver.pressure_system()

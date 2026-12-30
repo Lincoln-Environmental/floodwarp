@@ -37,8 +37,32 @@ The work counters include rejected trials. Use capture_device_state and
 restore_device_state for a resident checkpoint or save_checkpoint and
 load_checkpoint for an external restart. Restore after an interval error.
 Accepted-clock replay, gauges and control rebinding use the shared resident
-trajectory interface. Local meshes, structures, pressure projection and
-native derivatives are outside this release.
+trajectory interface. Local meshes, structures and full trajectory derivatives
+are outside this release.
+
+## Semi-implicit gravity
+
+Set `implicit_gravity=True` for the experimental full-SWE projection on a
+uniform square grid. FloodWarp's exposure and Froude tests still select
+explicit steps in unsuitable conditions. Set `local_switching=False` to
+disable the local explicit band. The default `pressure_layout="auto"` packs
+the pressure graph for sparse water. Pin `"packed"` or `"dense"` to compare.
+Choose `pressure_solver="pcg"` for diagonally preconditioned CG or
+`"chebyshev"` for the production bounded spectral ranges with CG outside
+those ranges. Check pressure_steps, local_steps, pressure_retries and
+pressure_residual_fraction on the returned interval.
+
+After a projected final step, pressure_system, pressure_jvp and pressure_vjp
+expose the accepted symmetric system and its linearized solves. These
+derivatives hold the graph and timestep fixed. Rebinding or restoring
+invalidates the graph. Preparation and pressure solve timings in
+execution_diagnostics are included in the whole hydraulic interval.
+
+Run the existing lake, Ritter, Stoker, Thacker, weak shock and wetting
+benchmarks with `python -m validation.rust_cpu`. The runner reports
+cell-average analytical errors separately from backend differences.
+Use `python -m validation.rust_cpu --implicit basin weak` for pressure
+comparisons on the same initial conditions.
 
 Run the matched peak window with the [verified release inputs](../examples/orton_bradley/README.md)
 and rasterio. Each duration starts from the original dry terrain.
