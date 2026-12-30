@@ -320,10 +320,21 @@ def test_initial_state_trial_updates_inventory_only_for_trial():
             original = solver.cumulative_accounting()
             plan = solver._plan
             np.testing.assert_array_equal(track.schedule, clock)
+            solver.take_transfers()
             trial = track.replay(controls={"q": q.reshape(-1, 3)})
+            assert track.last_replay["steps"] == len(clock)
+            assert track.last_replay["wall_seconds"] >= track.last_replay["loop_seconds"] > 0.
+            assert track.last_replay["balance_check_seconds"] > 0.
+            assert track.last_replay["gauge_bytes"] == trial.nbytes
+            transfers = solver.take_transfers()
+            if transfers:
+                assert transfers["bulk_upload_bytes"] >= q.nbytes
+                assert transfers["bulk_download_bytes"] >= trial.nbytes
+                assert not any(solver.take_transfers().values())
             np.testing.assert_allclose(trial, expected, atol=1.e-12)
             with pytest.raises(ValueError, match="momenta"):
                 track.replay(controls={"q": q[..., 0]})
+            assert track.last_replay is None
             with pytest.raises(RuntimeError, match="dry"):
                 track.replay(controls={"q": q * [0., 1., 1.]})
             assert solver._plan is plan

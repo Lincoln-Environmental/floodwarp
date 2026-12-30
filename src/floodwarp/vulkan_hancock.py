@@ -81,6 +81,13 @@ class VulkanHancock(HancockSolver):
             result.update(adapter=self._plan.settings["device"], allocated_bytes=self._plan.settings["allocated_bytes"])
         return result
 
+    def take_transfers(self):
+        """Reset staged host/device byte and time counters without a device fence."""
+        self._require_open()
+        if self._plan is None or not hasattr(self._plan, "take_transfers"):
+            return {}
+        return self._plan.take_transfers()
+
     def _require_open(self):
         if self._closed:
             raise RuntimeError("Vulkan solver is closed")
@@ -439,6 +446,7 @@ class VulkanTrajectory:
         cuts = _frontier(len(self.targets), min(checkpoint_budget, len(self.targets)))
         self.slots = {0: solver.capture_device_state()}
         self.times = {}
+        self.last_replay = None
         self.diagnostics = dict(steps=0, rejected_cfl_trials=0, loop_seconds=0., balance_check_seconds=0.,
                                 host_state_syncs=0, replay_steps=0, gauge_bytes=self.predictions.nbytes)
         clocks = []
@@ -524,6 +532,11 @@ class VulkanTrajectory:
             if not rows.keys() <= self.times.keys():
                 raise ValueError("Sampling must use existing output times")
         solver = self.solver
+        self.last_replay = None
+        start_time = perf_counter()
+        timings = dict(steps=0, loop_seconds=0., balance_check_seconds=0., host_state_syncs=0,
+                       control_seconds=0., gauge_seconds=0., gauge_bytes=result.nbytes,
+                       maximum_balance_error_m3=0.)
         live = solver.capture_device_state()
         try:
             first = self.targets.index(min(rows))
@@ -531,7 +544,9 @@ class VulkanTrajectory:
             start = 0 if controls else max(index for index in self.slots if index <= first)
             solver.restore_device_state(state=self.slots[start])
             if controls:
+                binding = perf_counter()
                 self._bind_trial(controls)
+                timings["control_seconds"] = perf_counter() - binding
             for index in range(start, last + 1):
                 target = self.targets[index]
                 if not controls and index + 1 in self.slots:
@@ -541,13 +556,21 @@ class VulkanTrajectory:
                     clock = self.schedule[begin:self.times[target]]
                     row = solver._advance(target-solver.time, len(clock), False, schedule=clock)
                     self.diagnostics["replay_steps"] += row["steps"]
+                    for key in ("steps", "loop_seconds", "balance_check_seconds", "host_state_syncs"):
+                        timings[key] += row[key]
+                    timings["maximum_balance_error_m3"] = max(timings["maximum_balance_error_m3"],
+                                                              abs(solver._ledger["residual"]))
                 if target in rows:
+                    sampling = perf_counter()
                     _sample(solver._plan, rows[target], result)
+                    timings["gauge_seconds"] += perf_counter() - sampling
         finally:
             try:
                 solver.restore_device_state(state=live)
             finally:
                 live["checkpoint"].release()
+        timings["wall_seconds"] = perf_counter() - start_time
+        self.last_replay = timings
         return result
 
     def close(self):

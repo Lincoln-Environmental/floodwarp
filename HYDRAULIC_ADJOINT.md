@@ -467,3 +467,14 @@ probe, the two forward central differences agreed within 1.10e-7 while
 the native CUDA tangent differed from the CUDA difference by 6.37e-4.
 The stationary-front regression therefore compares both perturbed
 forward solutions. No gradient accuracy claim applies at this tie.
+
+After a successful trial, `track.last_replay` gives the performed steps,
+worker loop time, balance check, maximum balance error, control binding,
+gauge collection and wall time including restoration. The replay wall
+clock starts after validating the requested observation times. With GPU
+Execution 22893ba or newer, call `solver.take_transfers()` after setup
+and between trials to read and reset staged copy counters. Transfer
+times are already included in the enclosing operations. Device-only
+checkpoint copies and inline progress messages are excluded. The
+[Orton Bradley example](examples/orton_bradley/README.md#short-control-trials-on-the-full-5-m-grid)
+demonstrates the timing scopes.

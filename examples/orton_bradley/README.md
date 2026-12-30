@@ -213,3 +213,73 @@ differed by more than 1 mm, up to 1.84 mm at south-first row 134, column
 470. Maximum absolute differences were 0.00641 m²/s in final y discharge
 and 0.0197 and 0.0458 m³ in cumulative x and y face volumes. Check local
 fluxes separately before using this case for discharge sensitivities.
+
+### Short control trials on the full 5 m grid
+
+These GTX 1050 measurements use the same dry start and peak rainfall
+window as above. They cover 30 simulated seconds on 559,985 active cells.
+They do not represent a full event or an antecedent soil state. Use the
+GPU Execution 22893ba direct release wheel and this FloodWarp revision.
+From the FloodWarp checkout, with the published inputs extracted, run
+
+```python
+from pathlib import Path
+from examples.orton_bradley.resident_trials import resident_trials
+
+print(resident_trials(Path("orton_bradley_v0.1.0")))
+```
+
+The [receipt](resident_gtx1050.json) includes preparation, device
+transfers, observations and timings. Recording starts with one retained
+initial checkpoint. Replay saves a temporary live state for rollback.
+Each trial uploads one complete roughness field, reuses the worker and
+evaluates 128 depth gauges and all 212 coastal face volumes at 10, 20
+and 30 seconds. Setup took 0.326 s after 0.881 s of input and model
+construction. The prepared allocation was 398,722,128 bytes before slots.
+At two-second sampling, the GPU reached 83 °C with at
+least 2,865 MiB free. The three evaluations and preparation took 15.62 s.
+
+| Scope | Adaptive recording | Identical controls | Manning n multiplied by 1.01 |
+|---|---:|---:|---:|
+| Accepted steps | 143 | 143 | 143 |
+| Numerical loop, s | 6.670 | 3.760 | 3.761 |
+| Worker balance check, s | 0.0071 | 0.0072 | 0.0071 |
+| Whole evaluation, s | 6.701 | 3.812 | 3.827 |
+| Bulk readback, bytes | 12,032 | 9,744 | 9,744 |
+
+The adaptive run rejected 127 proposals. Replay prescribes its accepted
+steps and still checks the midpoint CFL. The identical trial reproduced
+all 1,020 observations exactly. The perturbed trial changed sampled depth
+by up to 7.88e-6 m and face volume by 4.61e-6 m³. Maximum absolute balance
+error during replay was 2.03e-11 m³. These checks establish repeatability
+and a local response. They do not establish parameter identifiability.
+
+### Matched geometric predictor comparison
+
+For the same window use the previous `build_model` snippet with the extra
+keyword `timestep_predictor="geometric"`. Use targets (10., 20., 30.),
+call `diagnostics` after each, then read depth, peak and cumulative face
+volumes. Run one device per process, in sequence. Keep the same CFL
+limit and output times. The timing boundary starts before `build_model`
+and ends after the final coastal sum. It excludes imports, saving arrays
+and cross-device comparison. Both runs use the normal public advance
+interface without recording clocks.
+
+| Measured scope | Direct Vulkan | Warp CUDA graphs |
+|---|---:|---:|
+| Construction including input, s | 0.898 | 1.022 |
+| Worker setup including pipelines, s | 1.210 | — |
+| Pipeline time within setup, s | 0.932 | — |
+| Numerical loop, s | 3.886 | 4.164 |
+| Total through readback, s | 6.142 | 5.353 |
+| Minimum sampled free GPU memory, MiB | 3,193 | 3,110 |
+
+CUDA module loading and graph capture are in total time. The initial
+Vulkan pipeline cost is substantial for this short window. Neither run
+is a warm application timing. Both reached 83 °C, accepted 108 steps,
+rejected 40 trials and kept the absolute water residual below 3e-11 m³.
+Depth and peak differed by at most 3.73e-10 m. Both peak masks agreed at
+1 and 5 mm. Cumulative y-face volumes differed by at most 1.05e-8 m³.
+Coastal outflow was 0.305021 m³ on each backend. The legacy predictor
+gave 0.288563 m³ in the recording above. This 5.7% early outflow change
+warrants a longer hydrograph comparison before changing defaults.
