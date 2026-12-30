@@ -12,8 +12,8 @@ from floodwarp.hydraulic_adjoint import HydraulicLinearization, Observation
 from validation.hancock_channel import channel
 
 
-def model(mode, days, scale):
-    s, river = channel(nx=16, ny=12, mode=mode, device="cpu", spacing=1000.,
+def model(mode, days, scale, *, device="cpu"):
+    s, river = channel(nx=16, ny=12, mode=mode, device=device, spacing=1000.,
                        grade=2.e-5, maximum_dt=60., roughness_scale=scale, manning_precision="fp64")
     times, rates = [0.], [0.]
     for day in range(days):
@@ -80,3 +80,27 @@ if __name__ == "__main__":
     hybrid = run("hybrid")
     for expected, actual in zip(dense, hybrid, strict=True):
         np.testing.assert_allclose(actual, expected, rtol=1.e-11, atol=1.e-13)
+
+
+def weekly_forward(device, weeks=6):
+    """Weekly snapshots of continuous baseflow and daily storms on the reduced grid."""
+    start = perf_counter()
+    solver, _ = model("dense", 7*weeks, 1., device=device)
+    report = dict(construct=perf_counter()-start, stats=[], budget=[])
+    fields, volumes = [], []
+    try:
+        if device.startswith("vulkan"):
+            report["settings"] = solver.prepare()
+        report["prepare"] = perf_counter()-start-report["construct"]
+        for _ in range(weeks):
+            stats = solver.run_device_loop(duration=7*86400.)
+            report["stats"].append(stats)
+            sampling = perf_counter()
+            fields.append(solver.get_conservative_state())
+            volumes.append(solver.get_cumulative_face_volumes()["qx"])
+            report["budget"].append(solver.cumulative_accounting())
+            stats["extraction"] = perf_counter()-sampling
+        return report, np.array(fields), np.array(volumes), solver.get_max_water_depth()
+    finally:
+        if device.startswith("vulkan"):
+            solver.close()

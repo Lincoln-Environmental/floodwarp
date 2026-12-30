@@ -380,7 +380,7 @@ def test_resident_control_trials_against_native_tangent_and_reverse(reference_de
     projected = sum(np.sum(adjoint[key] * value) for key, value in direction.items())
     np.testing.assert_allclose(projected, tangent @ weights, rtol=1.e-7, atol=1.e-10)
 
-    with wet_storm("vulkan:0") as solver, solver.record_trajectory(rows, checkpoint_budget=2) as track:
+    with wet_storm("vulkan:0") as solver, solver.record_trajectory(rows, checkpoint_budget=2, linearize=True) as track:
         np.testing.assert_allclose(track.schedule, native.schedule, atol=1.e-8)
         np.testing.assert_allclose(track.predictions, native.predictions, atol=1.e-8)
         base = {key: solver._fields[key].numpy().copy() for key in scales}
@@ -394,6 +394,8 @@ def test_resident_control_trials_against_native_tangent_and_reverse(reference_de
             return track.replay(controls=controls)
 
         epsilon = 1.e-4
+        direct = track.jvp(direction)
+        np.testing.assert_allclose(direct, tangent, rtol=1.e-7, atol=1.e-9)
         difference = (evaluate(epsilon) - evaluate(-epsilon)) / (2 * epsilon)
         np.testing.assert_allclose(difference, tangent, atol=5.e-7, rtol=1.e-5)
         np.testing.assert_allclose(difference @ weights, projected, atol=1.e-6)

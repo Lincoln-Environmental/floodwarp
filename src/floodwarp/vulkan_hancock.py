@@ -102,19 +102,29 @@ class VulkanHancock(HancockSolver):
         if self._closed:
             raise RuntimeError("Vulkan solver is closed")
 
-    def prepare(self):
+    def prepare(self, *, linearize=False):
         """Upload the current inputs once. Further intervals reuse the same plan."""
         self._require_open()
+        if linearize and (self._gravity or self._requested_mode not in ("auto", "dense")):
+            raise NotImplementedError("Vulkan trajectory derivatives require dense explicit Hancock")
         if self._plan is None:
-            if self._requested_mode == "auto":
+            if linearize:
+                self.execution_mode = "dense"
+            elif self._requested_mode == "auto":
                 self.execution_mode = self._automatic_mode()
             state = dict(configuration=self._configuration(), time=self.time, steps=self.steps,
                          initial_volume=self.initial_volume, rain_times=self._times, rain_rates=self._rates,
                          arrays={key: field.numpy() for key, field in self._fields.items()})
-            if self.execution_mode == "tiles":
+            if linearize:
+                if not hasattr(self._surface, "set_direction"):
+                    raise RuntimeError("Update GPU Execution for hydraulic derivatives")
+                self._plan = self._surface.from_floodwarp(state, linearize=True)
+            elif self.execution_mode == "tiles":
                 self._plan = self._surface.from_floodwarp(state, execution_mode="tiles")
             else:
                 self._plan = self._surface.from_floodwarp(state)
+        if linearize and not self._plan.settings.get("surface_hydraulic_actions"):
+            raise RuntimeError("Request linearize=True when first preparing this plan")
         return self._plan.settings
 
     def _discard_plan(self):
@@ -301,8 +311,10 @@ class VulkanHancock(HancockSolver):
         """Return RHS and link cotangents for the last converged projection."""
         return self._projected_step().pressure_vjp(delta)
 
-    def record_trajectory(self, observations, *, checkpoint_budget=1):
+    def record_trajectory(self, observations, *, checkpoint_budget=1, linearize=False):
         """Record accepted observations on this plan for bounded device replay."""
+        if linearize:
+            self.prepare(linearize=True)
         return VulkanTrajectory(self, observations, checkpoint_budget)
 
     def step(self, *, remaining_time=None, fixed_dt=None):
@@ -509,6 +521,38 @@ class VulkanTrajectory:
             finally:
                 self.close()
             raise
+
+    def jvp(self, direction):
+        """Propagate a tangent on the recorded clock with unchanged branch decisions."""
+        if not self.slots:
+            raise RuntimeError("Vulkan trajectory is closed")
+        plan = self.solver._plan
+        fields = dict(direction)
+        if "q" in fields:
+            q = np.asarray(fields.pop("q"))
+            if q.shape != (self.solver.nx*self.solver.ny, 3):
+                raise ValueError("Expected three conservative directions per cell")
+            fields.update(depth=q[:, 0], hu=q[:, 1], hv=q[:, 2])
+        result = np.empty_like(self.predictions)
+        live = plan.checkpoint()
+        try:
+            plan.restore(self.slots[0]["checkpoint"])
+            plan.set_direction(fields)
+            start = 0
+            for target in self.targets:
+                stop = self.times[target]
+                plan.replay_steps(self.schedule[start:stop], tangent=True)
+                group = self.rows[target]
+                values = plan.gauges([(name, ids) for name, ids, _, _, _ in group], tangent=True)
+                at = 0
+                for _, ids, scale, _, dest in group:
+                    result[dest] = scale * values[at:at+len(ids)]
+                    at += len(ids)
+                start = stop
+            return result
+        finally:
+            plan.restore(live)
+            live.release()
 
     def _bind_trial(self, controls):
         """Keep the forward trajectory layout and update only existing fields."""
