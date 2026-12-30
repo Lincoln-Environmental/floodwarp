@@ -561,6 +561,16 @@ using the following command.
 python -m benchmarks.rust_river_fit --optimizer scipy --integration single-diagonal --repeats 8 --checkpoints 4
 ```
 
+On the [same EPYC 7763](../benchmarks/river_inner_cpu.json),
+increasing the 32-step example's checkpoint budget from 4 to 32 kept
+the mean forward time at 0.21 s. The reverse reconstructed 32 instead
+of 78 steps and its PCG work fell from 660 to 384 iterations. Mean
+reverse time fell from 1.271 to 0.988 s. Total fit time fell from 20.82
+to 16.86 s. Action storage rose from 150.73 to 165.41 MB. The objective
+history and estimates were identical. Increasing the budget was
+inexpensive here because most of the plain stayed dry. Measure again
+under widespread rain before allocating the same number of checkpoints.
+
 ## CPU qualification results
 
 The [full-grid calibration](../examples/orton_bradley/rust_spatial.json)
@@ -825,6 +835,30 @@ python -m examples.orton_bradley.rust_desktop --export orton_bradley_v0.1.0 orto
 python -I examples/orton_bradley/rust_desktop.py orton-start.npz
 ```
 
+### Four independent ARM cores
+
+The [paired Linux ARM64 and Windows runs](../examples/orton_bradley/rust_vector_pairs.json)
+load the same exported 5 m model format. The Linux Neoverse-N2 runner
+reported four cores, one hardware thread per core and 15.6 GiB.
+The release build used rustc 1.100.1 and the worker used all four
+threads. The 30 s loop took 3.35 s versus 3.51 s on the earlier build.
+At 180 s the current and previous loops took 23.38 and 24.74 s.
+The worker used 89.63 CPU seconds across three hydraulic intervals.
+The 745 accepted steps and single rejected trial match the archived
+GPU run. Output checks required exact agreement between builds on
+conservative state, peak, discharge and cumulative face volumes.
+The largest absolute budget residual was 9.25e-12 m³. Setup took
+0.40 s, final readback 0.11 s and wall time from worker construction
+through shutdown 23.94 s. Loading the exported inputs took 0.50 s
+separately.
+
+The two revisions span the ARM NEON implementation and other worker
+changes. The observed 5.8% throughput gain is for the combination.
+On Windows x64 with an EPYC 7763 guest the equivalent build comparison
+took 30.69 against 30.75 s. That difference is too small to interpret.
+These tests exercise the CPU-only wheel with exported inputs. Use the
+Linux x86-64 jobs above for paired comparisons against Warp CPU.
+
 ### Timestep sensitivity in shallow water
 
 The [5 m refinement study](../examples/orton_bradley/rust_resolution.json)
@@ -1050,3 +1084,56 @@ no rejected trials. They differed by up to 5.29 mm. Relative to the
 0.05 s explicit reference the two errors were 5.86 and 9.52 mm
 respectively. At 0.3125 s the pressure error rose to 16.38 mm. A
 converged linear solve can still leave a significant clock error.
+
+
+### Refining only the channel
+
+Run `python -m benchmarks.rust_crest_clock --inner` to reproduce the
+[paired trials](../benchmarks/river_inner_cpu.json). On EPYC 7763 the
+0.05 s explicit reference took 120.93 s. Each two-rate run kept the
+same 15 outer steps. See the [complete comparison](../benchmarks/leaf_gtx1050.md#refining-the-fast-clock-independently)
+for the three limits and the separate GPU windows.
+
+For this 120 s crest the fastest tested method within 1 cm of reference
+depth at every cell was explicit subcycling capped at 0.25 s. Pressure
+at the same limit reduced peak absolute depth error from 9.52 to
+5.86 mm. It also increased the maximum signed face volume difference
+from 1.86 to 10.24 m³. Check the fluxes before coupling transport.
+Pressure preparation cost 1.48 s, solution 0.45 s and the worst
+residual ratio was 0.989. At 0.125 s projection was inactive and
+both versions produced identical depths and integrated volumes.
+All six runs matched the reference floodplain extent at 5 cm and
+closed the water budget within 1.43e-7 m³. Select the clock based on
+the interval, variables and accuracy needed for the site.
+
+
+### Public advance and full output at baseflow
+
+Run `python -m benchmarks.rust_baseflow` with the grid extra installed.
+This reuses the [GTX 1050 protocol](../benchmarks/leaf_baseflow_gtx1050.json)
+and checks the input identity, steps, rejections, pressure iterations
+and water ledger at each 20 s output. The [four-thread EPYC 9V45
+run](../benchmarks/rust_baseflow.json) used 2.96 s to read the mesh and
+forcing. Each method warmed up for 0.62 simulated seconds and restored
+the initial state exactly before starting its clock.
+
+| Seconds | Compact explicit | Compact diagonal pressure |
+|---|---:|---:|
+| Model construction | 0.287 | 0.358 |
+| Backend preparation | 0.230 | 0.188 |
+| Hydraulic loop | 0.1423 | 0.1397 |
+| List maintenance within loop | 0.0141 | 0.0031 |
+| Public advance and readback | 0.1802 | 0.1784 |
+| Vulkan advance and readback | 0.1973 | 0.2321 |
+| CUDA graph advance and readback | 0.0888 | 0.3163 |
+
+Explicit took 98 steps without retries, processing 1.75 million cells
+and 2.94 million faces. Pressure took 33 steps and five retries with
+1.16 million cells and 2.10 million faces. System preparation took
+27.4 ms and 454 PCG iterations took 45.9 ms. The largest CPU budget
+residual was 1.20e-9 m³. At the three outputs, differences in reported
+storage, boundary volumes, rain and infiltration from the archived
+CPU, Vulkan and CUDA values were at most 1.17e-10 m³.
+The CPU methods were close on public time. Vulkan hydraulic loops
+alone were faster at 114 and 120 ms. Use the actual output frequency
+when choosing between devices.
