@@ -31,7 +31,10 @@ output times. Native input validation and portable checkpoint arrays use
 host memory. Read the accepted state through the public getters. Use
 `capture_device_state` and `restore_device_state` within one plan, or
 `save_checkpoint` and `load_checkpoint` for durable restarts across
-backends. Changing the forcing series or boundary types replaces the plan.
+backends. Changing knot times or boundary types replaces the plan. On
+current workers, stage elevations, rainfall rates and spatial controls
+can change in place. Use [accepted-clock trials](HYDRAULIC_ADJOINT.md#fixed-clock-vulkan-control-trials)
+to compare control fields or initial conditions at the same output times.
 
 Automatic Vulkan execution selects indirect 8 by 32 tiles for large,
 narrow wet columns spanning at least half the rows with up to a quarter

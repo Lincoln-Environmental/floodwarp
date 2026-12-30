@@ -301,3 +301,118 @@ def test_stage_trials_retain_device_and_restore_written_levels():
             solver.restore_device_state(state=saved)
             assert solver._configuration()["stage_forcing"] == saved["stages"]
             saved["checkpoint"].release()
+
+
+@hardware
+def test_initial_state_trial_updates_inventory_only_for_trial():
+    from floodwarp.hydraulic_adjoint import Observation
+
+    rows = [Observation(.05, [1, 8]), Observation(.1, [0, 8], "flux_x")]
+    with storm("vulkan:0").solver as fresh:
+        fresh.set_water_depth(depth=.12)
+        fresh.set_momentum(hu=.001, hv=-.001)
+        q = fresh.get_conservative_state()
+        with fresh.record_trajectory(rows) as reference:
+            expected = reference.predictions.copy()
+            clock = reference.schedule.copy()
+    with storm("vulkan:0").solver as solver:
+        with solver.record_trajectory(rows) as track:
+            original = solver.cumulative_accounting()
+            plan = solver._plan
+            np.testing.assert_array_equal(track.schedule, clock)
+            trial = track.replay(controls={"q": q.reshape(-1, 3)})
+            np.testing.assert_allclose(trial, expected, atol=1.e-12)
+            with pytest.raises(ValueError, match="momenta"):
+                track.replay(controls={"q": q[..., 0]})
+            with pytest.raises(RuntimeError, match="dry"):
+                track.replay(controls={"q": q * [0., 1., 1.]})
+            assert solver._plan is plan
+            assert solver.cumulative_accounting() == original
+            np.testing.assert_array_equal(track.replay(), track.predictions)
+        with solver.record_trajectory([Observation(.3, [1])]) as continuation:
+            with pytest.raises(ValueError, match="unprepared"):
+                continuation.replay(controls={"q": q})
+
+
+@hardware
+@pytest.mark.skipif(os.environ.get("FLOODWARP_CUDA_RESTART") != "1", reason="requires NVIDIA Warp")
+def test_resident_control_trials_against_native_tangent_and_reverse():
+    from floodwarp.hydraulic_adjoint import HydraulicLinearization, Observation
+
+    def wet_storm(device):
+        # Avoid ambiguous initial velocity slopes at a uniform, stationary front.
+        solver = storm(device).solver
+        rng = np.random.default_rng(3214)
+        solver.set_water_depth(depth=rng.uniform(.14, .18, (8, 29)))
+        solver.set_momentum(hu=rng.normal(size=(8, 29)) * .01, hv=rng.normal(size=(8, 29)) * .01)
+        return solver
+
+    ids = [0, 1, 31, 61]
+    rows = [Observation(.2, np.arange(7)), Observation(.45, ids, "flux_x"),
+            Observation(.45, ids, "volume_x"), Observation(.6, ids, "soil"),
+            Observation(.6, ids, "q", 1)]
+    cuda = wet_storm("cuda:0")
+    initial = cuda.get_conservative_state().reshape(-1, 3).copy()
+    native = HydraulicLinearization(cuda, rows, checkpoint_budget=2, device_loop=True)
+    rng = np.random.default_rng(416)
+    scales = dict(manning=.01, multiplier=.2, f0=2.e-5, fd=.001, conductivity=1.e-5)
+    direction = {key: scale * rng.normal(size=len(initial)) for key, scale in scales.items()}
+    direction.update(q=rng.normal(size=initial.shape) * .005,
+                     levels_x=np.array([.04, -.02, .01]), rain_rates=np.array([0., .0003, 0.]))
+    tangent = native.jvp(direction)
+    weights = rng.normal(size=len(tangent))
+    adjoint = native.vjp(weights, fields=direction)
+    projected = sum(np.sum(adjoint[key] * value) for key, value in direction.items())
+    np.testing.assert_allclose(projected, tangent @ weights, rtol=1.e-7, atol=1.e-10)
+
+    with wet_storm("vulkan:0") as solver, solver.record_trajectory(rows, checkpoint_budget=2) as track:
+        np.testing.assert_allclose(track.schedule, native.schedule, atol=1.e-8)
+        np.testing.assert_allclose(track.predictions, native.predictions, atol=1.e-8)
+        base = {key: solver._fields[key].numpy().copy() for key in scales}
+        base.update(q=initial, levels_x=np.array(solver._stage_identity["x"][1]), rain_rates=solver._rates.copy())
+
+        def evaluate(delta):
+            controls = {}
+            for name, value in direction.items():
+                trial = base[name] + delta * value
+                controls[name] = trial.reshape(solver._shape) if name in scales else trial
+            return track.replay(controls=controls)
+
+        epsilon = 1.e-4
+        difference = (evaluate(epsilon) - evaluate(-epsilon)) / (2 * epsilon)
+        np.testing.assert_allclose(difference, tangent, atol=5.e-7, rtol=1.e-5)
+        np.testing.assert_allclose(difference @ weights, projected, atol=1.e-6)
+
+
+@hardware
+@pytest.mark.skipif(os.environ.get("FLOODWARP_CUDA_RESTART") != "1", reason="requires NVIDIA Warp")
+def test_stationary_front_initial_momentum_on_accepted_clock():
+    from floodwarp.hydraulic_adjoint import HydraulicLinearization, Observation
+
+    rows = [Observation(.2, np.arange(7)), Observation(.45, [0, 1, 31, 61], "flux_x"),
+            Observation(.6, [0, 1, 31, 61], "q", 1)]
+    cuda = storm("cuda:0").solver
+    initial = cuda.get_conservative_state().reshape(-1, 3).copy()
+    direction = np.zeros_like(initial)
+    rng = np.random.default_rng(616)
+    wet = initial[:, 0] > .1
+    direction[wet, 1:] = .005 * rng.normal(size=(wet.sum(), 2))
+    native = HydraulicLinearization(cuda, rows, checkpoint_budget=1, device_loop=True)
+    # At zero velocity both velocity slopes are tied. Compare the actual
+    # perturbed solutions on both backends, without assuming linearity.
+    epsilon = 1.e-4
+    high = initial + epsilon * direction
+    low = initial - epsilon * direction
+    native.slots[0]["q"].assign(high)
+    plus = native.replay()
+    native.slots[0]["q"].assign(low)
+    minus = native.replay()
+    native.slots[0]["q"].assign(initial)
+    with storm("vulkan:0").solver as solver, solver.record_trajectory(rows) as track:
+        np.testing.assert_allclose(track.schedule, native.schedule, atol=1.e-8)
+        upper = track.replay(controls={"q": high})
+        lower = track.replay(controls={"q": low})
+        np.testing.assert_allclose(upper, plus, atol=1.e-8)
+        np.testing.assert_allclose(lower, minus, atol=1.e-8)
+        np.testing.assert_allclose((upper - lower) / (2 * epsilon),
+                                   (plus - minus) / (2 * epsilon), atol=5.e-7)

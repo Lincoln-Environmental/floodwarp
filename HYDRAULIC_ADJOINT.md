@@ -443,3 +443,27 @@ stage elevations at existing time knots (one signed elevation per knot).
 On an axis without a forcing curve, use `stages_x` or `stages_y` for
 the static face array. Changing knot times requires a new trajectory.
 Saved device states restore both the elevations and the host configuration.
+
+GPU Execution b83a990 or newer also accepts `controls={"q": trial_q}`
+for trajectories starting at time zero. Each row is depth, x momentum
+and y momentum. Use shape (ny * nx, 3) or (ny, nx, 3). Inactive cells
+must be zero and dry cells must have zero momentum. The trial replaces
+the initial storage and maximum depth. It leaves the live solver intact.
+
+### Fixed-clock checks on the GTX 1050
+
+Run `FLOODWARP_CUDA_RESTART=1 FLOODWARP_VULKAN=1 python -m pytest tests/test_vulkan_hancock.py`
+with NVIDIA Warp and the direct release worker. The wet storm test spans
+roughness, rain, infiltration, boundary stage and all three initial
+hydraulic components. Its largest discrepancy between the Vulkan central
+difference (step 1e-4) and the CUDA tangent was 1.08e-7. The CUDA tangent
+and transpose contractions differed by 1.46e-13. These are numerical
+checks across observations with different physical units.
+
+At the stationary front, initially equal velocity slopes are a limiter
+tie. The executed derivative of a piecewise operation need not equal
+a central difference across its branches. In a separate initial-state
+probe, the two forward central differences agreed within 1.10e-7 while
+the native CUDA tangent differed from the CUDA difference by 6.37e-4.
+The stationary-front regression therefore compares both perturbed
+forward solutions. No gradient accuracy claim applies at this tie.

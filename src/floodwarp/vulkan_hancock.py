@@ -467,6 +467,8 @@ class VulkanTrajectory:
         plan = solver._plan
         available = {"manning", "rain", "infil"}
         soil = ("f0", "fd", "conductivity")
+        if not solver.steps and plan.settings.get("surface_initial_state"):
+            available.add("q")
         if plan.rain_count:
             available.update(("rain_rates", "multiplier"))
         if plan.exponential:
@@ -479,6 +481,12 @@ class VulkanTrajectory:
         unsupported = set(controls).difference(available)
         if unsupported:
             raise ValueError(f"Unsupported or unprepared Vulkan controls {sorted(unsupported)}")
+        if "q" in controls:
+            q = np.asarray(controls["q"])
+            if q.shape not in ((solver.ny * solver.nx, 3), (*solver._shape, 3)):
+                raise ValueError("Expected one depth and two momenta per cell")
+            q = q.reshape(*solver._shape, 3)
+            plan.set_initial_state(depth=q[..., 0], hu=q[..., 1], hv=q[..., 2])
         for axis, series in solver._stage_identity.items():
             if "levels_" + axis in controls:
                 solver.set_stage_series(axis=axis, series=(series[0], controls["levels_" + axis]))
