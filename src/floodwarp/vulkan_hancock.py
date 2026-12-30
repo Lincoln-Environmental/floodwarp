@@ -48,9 +48,30 @@ class VulkanHancock(HancockSolver):
         pass
 
     def configure_execution(self, *, mode, tile_size=8, dense_fraction=0.65):
-        if mode not in ("auto", "dense"):
+        if mode not in ("auto", "dense", "tiles", "sparse"):
             raise NotImplementedError(f"Unsupported Vulkan execution mode {mode!r}")
-        self.execution_mode = "dense"
+        if tile_size != 8 or dense_fraction != 0.65:
+            raise ValueError("Direct Vulkan uses a fixed 8 by 32 workgroup")
+        if self._plan is not None:
+            self._bind_inputs()
+        self._requested_mode = mode
+        self.execution_mode = "tiles" if mode == "sparse" else mode
+
+    def _automatic_mode(self):
+        # The dense worker already skips empty rows. Only bypass that
+        # schedule on large rasters where most occupied rows are narrow.
+        ny, nx = self._shape
+        rows, columns = (ny + 31) // 32, (nx + 7) // 8
+        if nx * ny < 65536 or rows * columns > 65535 or nx < 64:
+            return "dense"
+        if self._rates.any() or self._fields["rain"].numpy().any():
+            return "dense"
+        wet = self.q.numpy()[:, 0].reshape(self._shape) > 0.
+        if np.count_nonzero(wet.any(axis=1)) < ny // 2:
+            return "dense"
+        by_row = np.logical_or.reduceat(wet, np.arange(0, ny, 32), axis=0)
+        tiles = np.logical_or.reduceat(by_row, np.arange(0, nx, 8), axis=1)
+        return "tiles" if np.count_nonzero(tiles) * 4 <= tiles.size else "dense"
         self._tiles = self._hybrid = None
 
     def execution_diagnostics(self):
@@ -64,10 +85,15 @@ class VulkanHancock(HancockSolver):
         if self._closed:
             raise RuntimeError("Vulkan solver is closed")
         if self._plan is None:
+            if self._requested_mode == "auto":
+                self.execution_mode = self._automatic_mode()
             state = dict(configuration=self._configuration(), time=self.time, steps=self.steps,
                          initial_volume=self.initial_volume, rain_times=self._times, rain_rates=self._rates,
                          arrays={key: field.numpy() for key, field in self._fields.items()})
-            self._plan = self._surface.from_floodwarp(state)
+            if self.execution_mode == "tiles":
+                self._plan = self._surface.from_floodwarp(state, execution_mode="tiles")
+            else:
+                self._plan = self._surface.from_floodwarp(state)
         return self._plan.settings
 
     def _discard_plan(self):

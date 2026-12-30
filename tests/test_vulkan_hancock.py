@@ -106,3 +106,20 @@ def test_vulkan_raster_project(tmp_path):
     assert saved["resolved"]["device"] == "vulkan:0"
     assert saved["actual_final_time_s"] == 2.
     assert (output / "checkpoint.npz").is_file()
+
+
+@hardware
+def test_auto_selects_tiles_for_narrow_wet_columns():
+    ny, nx = 256, 264
+    depth = np.zeros((ny, nx))
+    depth[:, 7:9] = 0.05
+    with create_overland_solver(nx=nx, ny=ny, dx=2., dy=2., active_mask=np.ones_like(depth, dtype=bool),
+                                device="vulkan:0", explicit_maximum_dt=0.125) as solver:
+        solver.set_water_depth(depth=depth)
+        solver.run_device_loop(duration=.5)
+        assert solver.execution_diagnostics()["execution"] == "tiles"
+        solver.configure_execution(mode="dense")
+        solver.run_device_loop(duration=.25)
+        assert solver.execution_diagnostics()["execution"] == "dense"
+        assert solver.steps == 6
+        assert solver.cumulative_accounting()["storage"] == pytest.approx(4.*depth.sum())

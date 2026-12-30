@@ -33,6 +33,14 @@ host memory. Read the accepted state through the public getters. Use
 `save_checkpoint` and `load_checkpoint` for durable restarts across
 backends. Changing the forcing series or boundary types replaces the plan.
 
+Automatic Vulkan execution selects indirect 8 by 32 tiles for large,
+narrow wet columns spanning at least half the rows with up to a quarter
+of tiles initially wet and no rain forcing. Otherwise it uses the dense
+row-bounded schedule. Set `execution_mode="tiles"` or `"dense"` to
+override. Call `prepare()` before inspecting the resolved mode. Switching
+schedules preserves the hydraulic state and replaces the worker. A
+device checkpoint belongs to the plan that created it.
+
 This path supports explicit structured Hancock on uniform or graded grids,
 contact HLL, velocity-extrapolated stages, exponential infiltration and
 the standard limiter and timestep options. It rejects other equations,
