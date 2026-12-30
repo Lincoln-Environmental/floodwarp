@@ -749,3 +749,28 @@ accepted clock fixed. An unstable proposal fails the trial. For forward-only
 experiments, `reference.replay(controls=values, adaptive_on_rejection=True)`
 can instead recover adaptively. Record a new reference before differentiating
 on a changed clock.
+
+### Water level with a fitted terrain
+
+For a native structured trajectory use `Observation(time, ids, "stage")`
+for water level at cell centres. A gauge with scale *a* and offset *b*
+returns *a* (depth + bed) + *b*. At zero depth this returns the scaled
+bed elevation. Exclude dry observations if the instrument has no valid
+reading there. The observation does not select wet nodes dynamically.
+
+The worker gathers the bed from the same checkpoint as the depth. The
+tangent uses both the simulated depth response and the direct elevation
+direction. The transpose sends the scaled seed to both planes, including
+when several instruments share a cell. For example, a uniform datum shift
+on a closed flat pool leaves depth invariant and raises the stage by that
+shift. Using a constant observation offset for the original elevation
+would omit that contribution. The original fixed-offset recipe is still
+appropriate for a known, fixed terrain.
+
+The smooth pressure fit in `benchmarks.pressure_calibration.fit_pool`
+accepts `fixed_clock=True`. It records the clock once at unit multipliers
+and computes every objective and gradient on that schedule. `clock_setup_s`
+is separate from synthetic target generation. The evaluation timings
+split control replacement, hydraulic forward and reverse, parameter
+projection and restoration of the prior. The adaptive mode remains
+available for comparison.

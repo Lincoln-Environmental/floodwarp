@@ -518,6 +518,8 @@ def _gauge_rows(solver, observations):
         name = row.field
         if name in ("structure_volume", "structure_discharge") and solver._structures is not None:
             field = solver._structures.actual
+        elif name == "stage":
+            field = solver._fields["bed"]
         elif name in ("q", "soil", "volume_x", "volume_y", "flux_x", "flux_y"):
             field = solver._fields[name]
         else:
@@ -526,18 +528,35 @@ def _gauge_rows(solver, observations):
         if name == "q":
             name = ("depth", "hu", "hv")[row.component]
         dest = slice(size, size + len(ids))
-        groups.setdefault(float(row.time), []).append((name, ids.copy(), scale, offset, dest))
+        group = groups.setdefault(float(row.time), [])
+        ids = ids.copy()
+        if name == "stage":
+            # The two terms share a prediction slot. Both enter the
+            # transpose with the same scale, even for duplicate gauges.
+            group.append(("depth", ids, scale, offset, dest))
+            group.append(("bed", ids, scale, 0., dest))
+        else:
+            group.append((name, ids, scale, offset, dest))
         size += len(ids)
     if not size:
         raise ValueError("At least one observation is required")
     return groups, np.empty(size)
 
 
-def _sample(plan, group, result):
-    values = plan.gauges([(name, ids) for name, ids, _, _, _ in group])
+def _gauge_bytes(rows):
+    return 8 * sum(len(ids) for group in rows.values() for _, ids, _, _, _ in group)
+
+
+def _sample(plan, group, result, *, tangent=False):
+    requests = [(name, ids) for name, ids, _, _, _ in group]
+    values = plan.gauges(requests, tangent=True) if tangent else plan.gauges(requests)
     at = 0
-    for _, ids, scale, offset, dest in group:
-        result[dest] = scale * values[at:at+len(ids)] + offset
+    for name, ids, scale, offset, dest in group:
+        value = scale * values[at:at+len(ids)]
+        if name == "bed":
+            result[dest] += value
+        else:
+            result[dest] = value if tangent else value + offset
         at += len(ids)
 
 
@@ -581,7 +600,7 @@ class VulkanTrajectory:
         self.times = {}
         self.last_replay = None
         self.diagnostics = dict(steps=0, rejected_cfl_trials=0, loop_seconds=0., balance_check_seconds=0.,
-                                host_state_syncs=0, replay_steps=0, gauge_bytes=self.predictions.nbytes,
+                                host_state_syncs=0, replay_steps=0, gauge_bytes=_gauge_bytes(self.rows),
                                 maximum_balance_error_m3=0., gauge_seconds=0.)
         clocks = []
         try:
@@ -637,12 +656,7 @@ class VulkanTrajectory:
             for target in self.targets:
                 stop = self.times[target]
                 plan.replay_steps(self.schedule[start:stop], tangent=True)
-                group = self.rows[target]
-                values = plan.gauges([(name, ids) for name, ids, _, _, _ in group], tangent=True)
-                at = 0
-                for _, ids, scale, _, dest in group:
-                    result[dest] = scale * values[at:at+len(ids)]
-                    at += len(ids)
+                _sample(plan, self.rows[target], result, tangent=True)
                 start = stop
             return result
         finally:
@@ -798,11 +812,14 @@ class VulkanTrajectory:
         plan = solver._plan
         if not plan.settings.get("surface_hydraulic_actions"):
             raise RuntimeError("Record the reference with linearize=True")
+        binding = perf_counter()
         live = solver.capture_device_state()
         try:
             solver.restore_device_state(state=self.slots[0])
             self._bind_trial(controls)
+            bound = perf_counter() - binding
             with VulkanTrajectory(solver, None, self._budget, fixed=self) as trial:
+                trial.diagnostics["control_seconds"] = bound
                 trial._openings = self._openings.copy()
                 for name, value in controls.items():
                     if name.startswith("structure_"):
@@ -859,7 +876,7 @@ class VulkanTrajectory:
         solver = self.solver
         timings = dict(adaptive_retry=adaptive, rejected_cfl_trials=0,
                        steps=0, loop_seconds=0., balance_check_seconds=0., host_state_syncs=0,
-                       control_seconds=0., gauge_seconds=0., gauge_bytes=result.nbytes,
+                       control_seconds=0., gauge_seconds=0., gauge_bytes=_gauge_bytes(rows),
                        maximum_balance_error_m3=0.)
         first = self.targets.index(min(rows))
         last = self.targets.index(max(rows))

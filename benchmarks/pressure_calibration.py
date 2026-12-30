@@ -9,8 +9,12 @@ from floodwarp import create_overland_solver
 from floodwarp.hydraulic_adjoint import Observation
 
 
-def fit_pool(device, *, iterations=20, before_run=None, optimizer=None):
-    """Estimate spatial log multipliers and withhold the final observation time."""
+def fit_pool(device, *, iterations=20, before_run=None, optimizer=None, fixed_clock=False):
+    """Estimate spatial log multipliers and withhold the final observation time.
+
+    With fixed_clock, derive the accepted schedule at the neutral prior.
+    Recompute all trial states on that clock, rejecting unstable evaluations.
+    """
     if optimizer is None:
         from model_optimizer.adjoint import calibrate_adjoint
         optimizer = calibrate_adjoint
@@ -68,6 +72,12 @@ def fit_pool(device, *, iterations=20, before_run=None, optimizer=None):
             clock = truth.schedule.copy()
             if truth.diagnostics["pressure_steps"] != len(clock):
                 raise ArithmeticError("Expected projection on every accepted step")
+        generated = perf_counter()
+        prior = None
+        if fixed_clock:
+            bind(np.zeros_like(log_truth))
+            prior = record()
+            clock = prior.schedule.copy()
         warmed = perf_counter()
 
         def evaluate(parameters, observed, weights):
@@ -75,9 +85,16 @@ def fit_pool(device, *, iterations=20, before_run=None, optimizer=None):
                 before_run(len(trials), 0.)
             t0 = perf_counter()
             logs = (mapping @ parameters.reshape(2, count).T).T
-            factors = bind(logs)
-            t1 = perf_counter()
-            with record() as trajectory:
+            if prior is None:
+                factors = bind(logs)
+                t1 = perf_counter()
+                evaluation = record()
+            else:
+                factors = reference*np.exp(logs)
+                fields = dict(manning=factors[0].reshape(shape), infil=factors[1].reshape(shape))
+                t1 = perf_counter()
+                evaluation = prior.linearized_trial(fields)
+            with evaluation as trajectory:
                 if trajectory.diagnostics["pressure_steps"] != len(clock):
                     raise ArithmeticError("Hydraulic method changed during the fit")
                 np.testing.assert_array_equal(trajectory.schedule, clock)
@@ -89,21 +106,30 @@ def fit_pool(device, *, iterations=20, before_run=None, optimizer=None):
                 gradient = (mapping.T @ (g*factors).T).T.ravel()
                 training = r[:6*len(train)].reshape(2, 3, -1)
                 validation = r[6*len(train):].reshape(3, -1)
-                trials.append(dict(bind_s=t1-t0, forward_s=t2-t1, reverse_s=t3-t2,
+                binding = trajectory.diagnostics.get("control_seconds", 0.)
+                trials.append(dict(bind_s=t1-t0+binding, forward_s=t2-t1-binding, reverse_s=t3-t2,
                                    project_s=perf_counter()-t3,
                                    train_rms=np.sqrt(np.mean(training**2, axis=(0, 2))).tolist(),
                                    held_rms=np.sqrt(np.mean(validation**2, axis=1)).tolist(),
                                    log_rms=np.sqrt(np.mean((logs-log_truth)**2, axis=1)).tolist(),
                                    diagnostics=trajectory.diagnostics.copy()))
-                return trajectory.predictions.copy(), gradient
+                prediction = trajectory.predictions.copy()
+                projected = perf_counter()
+            trials[-1]["restore_s"] = perf_counter()-projected
+            return prediction, gradient
 
-        result = optimizer(evaluate=evaluate, initial=np.zeros(2*count),
-                                   lower=np.full(2*count, -.5), upper=np.full(2*count, .5),
-                                   observed=target, weights=weight, prior_precision=prior_precision,
-                                   max_iterations=iterations)
-        root["checkpoint"].release()
+        try:
+            result = optimizer(evaluate=evaluate, initial=np.zeros(2*count),
+                               lower=np.full(2*count, -.5), upper=np.full(2*count, .5),
+                               observed=target, weights=weight, prior_precision=prior_precision,
+                               max_iterations=iterations)
+        finally:
+            if prior is not None:
+                prior.close()
+            root["checkpoint"].release()
         return dict(settings=settings, device=device, construction_s=built-started, preparation_s=prepared-built,
-                    target_s=warmed-prepared, fit_s=perf_counter()-warmed, parameters=2*count,
+                    target_s=generated-prepared, fixed_clock=fixed_clock, clock_setup_s=warmed-generated,
+                    fit_s=perf_counter()-warmed, parameters=2*count,
                     cells=nx*ny, train_sites=train.tolist(), held_sites=held.tolist(),
                     final=result.parameters.tolist(), iterations=result.iterations, history=result.history,
                     converged=result.converged, message=result.message, evaluations=trials)

@@ -876,3 +876,41 @@ def test_leaf_gravity_gauge_windows_and_late_rollback():
         assert abs(solver.cumulative_accounting()["residual"]) < 1.e-10
         solver.run_device_loop(duration=.01)
         assert solver._plan.take_transfers()["bulk_upload_bytes"] < 7*grid.n*8
+
+
+@hardware
+def test_resident_control_trials_stage_tracks_the_bed():
+    from floodwarp.hydraulic_adjoint import Observation
+
+    shape = (6, 13)
+    y, x = np.indices(shape)
+    bed = .002*np.sin(x+.8*y)
+    rng = np.random.default_rng(35)
+    dz = .002*rng.normal(size=shape)
+    ids = np.array([5, 9, 36, 5, 77])
+    scale = np.array([1., .5, -2., 1.5, 1.])
+    rows = []
+    for t in (.04, .08):
+        rows.extend((Observation(t, ids, "stage", scale=scale, offset=.23),
+                     Observation(t, ids)))
+    with create_overland_solver(nx=13, ny=6, dx=1., dy=1., device="vulkan:0",
+                                bed_elevation=bed, active_mask=x >= 0,
+                                manning_precision="fp64") as solver:
+        solver.set_water_depth(depth=.5+.002*rng.normal(size=shape))
+        solver.set_momentum(hu=.02, hv=.003)
+        with solver.record_trajectory(rows, linearize=True) as op:
+            changed = bed + .1*dz
+            with op.linearized_trial({"bed": changed}) as trial:
+                stage, depth = trial.predictions.reshape(2, 2, -1).transpose(1, 0, 2)
+                np.testing.assert_allclose(stage, .23 + scale*(depth+changed.ravel()[ids]),
+                                           rtol=0., atol=1.e-14)
+                seed = rng.normal(size=stage.size*2)
+                tangent = trial.jvp({"bed": dz})
+                transpose = trial.vjp(seed, fields=["bed"])
+                np.testing.assert_allclose(seed @ tangent, transpose["bed"] @ dz.ravel(),
+                                           rtol=1.e-9, atol=1.e-12)
+                eps = 1.e-6
+                plus = trial.replay(controls={"bed": changed+eps*dz})
+                minus = trial.replay(controls={"bed": changed-eps*dz})
+                np.testing.assert_allclose(tangent, (plus-minus)/(2.*eps), rtol=1.e-5, atol=1.e-9)
+            np.testing.assert_array_equal(op.predictions, op.replay())
