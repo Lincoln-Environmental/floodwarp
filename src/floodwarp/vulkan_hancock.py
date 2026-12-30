@@ -159,21 +159,51 @@ class VulkanHancock(HancockSolver):
             self._plan.set_source_rates(rain=self._fields["rain"].numpy().reshape(self._shape),
                                         infiltration=self._fields["infil"].numpy().reshape(self._shape))
 
+    def set_manning(self, *, manning_n):
+        """Update a calibration field without changing the accepted hydraulics."""
+        self._require_open()
+        values = self._field(values=manning_n)
+        if self._plan is not None:
+            if not hasattr(self._plan, "set_manning"):
+                raise RuntimeError("Update GPU Execution for resident roughness controls")
+            self._plan.set_manning(manning_n=values)
+        self._assign(name="manning", values=values)
+        self._forcing.pop("manning", None)
+
     def set_rainfall_spatial_multiplier(self, *, multiplier):
-        self._bind_inputs()
+        self._require_open()
+        if self._plan is not None and not getattr(self._plan, "rain_count", 0):
+            self._bind_inputs()
         super().set_rainfall_spatial_multiplier(multiplier=multiplier)
+        self._forcing.pop("multiplier", None)
+        if self._plan is not None:
+            self._plan.set_rainfall_spatial_multiplier(
+                multiplier=self._fields["multiplier"].numpy().reshape(self._shape))
 
     def set_rainfall_hyetograph(self, *, times_s, rates_m_s):
-        self._bind_inputs()
+        self._require_open()
+        if self._plan is not None and not self._restoring:
+            if not getattr(self._plan, "rain_count", 0) or not np.array_equal(self._times, times_s):
+                self._bind_inputs()
         super().set_rainfall_hyetograph(times_s=times_s, rates_m_s=rates_m_s)
+        if self._plan is not None and not self._restoring:
+            self._plan.set_rainfall_rates(rates_m_s=self._rates)
 
     def set_stage_series(self, *, axis, series):
         self._bind_inputs()
         super().set_stage_series(axis=axis, series=series)
 
     def set_exponential_infiltration(self, *, f0, fd, conductivity):
-        self._bind_inputs()
+        self._require_open()
+        if self._plan is not None and not getattr(self._plan, "exponential", False):
+            self._bind_inputs()
         super().set_exponential_infiltration(f0=f0, fd=fd, conductivity=conductivity)
+        if self._plan is not None:
+            fields = {}
+            for name in ("f0", "fd", "conductivity"):
+                self._forcing.pop(name, None)
+                fields[name] = self._fields[name].numpy().reshape(self._shape)
+            self._plan.set_exponential_infiltration(**fields)
 
     def _advance(self, duration, max_steps, single, record_clock=False):
         setup = self._plan is None
@@ -305,7 +335,12 @@ class VulkanHancock(HancockSolver):
             state["checkpoint"].release()
         # The worker checkpoint already owns the device planes. Share
         # immutable host mirrors across slots until a setter changes one.
-        for key in ("rain", "infil", "stages_x", "stages_y"):
+        keys = ["rain", "infil", "stages_x", "stages_y", "manning"]
+        if getattr(self._plan, "rain_count", 0):
+            keys.append("multiplier")
+        if getattr(self._plan, "exponential", False):
+            keys.extend(("f0", "fd", "conductivity"))
+        for key in keys:
             if key not in self._forcing:
                 field = self._fields[key].numpy().copy()
                 field.flags.writeable = False
@@ -313,7 +348,7 @@ class VulkanHancock(HancockSolver):
         state.update(checkpoint=checkpoint, time=self.time, steps=self.steps, ledger=self._ledger,
                      histogram=self._fields["dt_histogram"].numpy().copy(),
                      proposal=self._fields["fv2_cfl_predictor"].numpy().copy(),
-                     forcing=self._forcing.copy())
+                     forcing=self._forcing.copy(), rain_rates=self._rates.copy())
         return state
 
     def restore_device_state(self, *, state):
@@ -327,6 +362,8 @@ class VulkanHancock(HancockSolver):
             if self._forcing.get(name) is not values:
                 self._fields[name].assign(values)
                 self._forcing[name] = values
+        if not np.array_equal(self._rates, state["rain_rates"]):
+            super().set_rainfall_hyetograph(times_s=self._times, rates_m_s=state["rain_rates"])
         self._ledger = state["ledger"]
 
     def _validate_transport_receipts(self):

@@ -397,3 +397,17 @@ intervals must reproduce their original accepted clocks. Host storage
 includes 16 bytes per accepted step plus observation data. Release the
 trajectory before replacing the plan. This is forward replay only.
 Native Vulkan tangent and reverse passes are still outstanding.
+
+### Repeated Vulkan control trials
+
+With GPU Execution b5b0da3 or newer, save the initial state once with
+`initial = solver.capture_device_state()`. Restore it before each trial
+using `solver.restore_device_state(state=initial)`. Then change roughness
+with `solver.set_manning(manning_n=field)` or use the existing rainfall,
+multiplier and exponential infiltration setters. An existing rainfall
+curve with the same knots and existing soil planes reuse the worker,
+hydraulic buffers and recorded commands. Restoring the checkpoint also
+restores the control fields. A new forcing layout requires a new plan
+and invalidates previous device checkpoints. Finish trajectory replay
+before changing the inputs. A file restart still checks that the
+receiving model has the recorded physical roughness.

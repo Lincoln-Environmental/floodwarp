@@ -206,3 +206,36 @@ def test_gauges_against_native_hydraulic_observations():
     with storm("vulkan:0").solver as solver, solver.record_trajectory(rows) as direct:
         np.testing.assert_allclose(direct.predictions, native.predictions, atol=2.e-7)
         np.testing.assert_allclose(direct.schedule, native.schedule, atol=2.e-7)
+
+
+@hardware
+def test_calibration_fields_reuse_plan_and_restore():
+    def bind(solver):
+        y, x = np.indices((8, 29))
+        solver.set_manning(manning_n=.012 + x * .001)
+        solver.set_rainfall_spatial_multiplier(multiplier=.6 + .02*y)
+        solver.set_rainfall_hyetograph(times_s=solver._times, rates_m_s=np.array([0., .004, 0.]))
+        solver.set_exponential_infiltration(f0=.0004, fd=.001, conductivity=.0001)
+
+    with storm("vulkan:0").solver as fresh:
+        bind(fresh)
+        fresh.run_device_loop(duration=.7)
+        expected = fresh.get_conservative_state()
+    with storm("vulkan:0").solver as solver:
+        saved = solver.capture_device_state()
+        plan = solver._plan
+        solver.run_device_loop(duration=.7)
+        original = solver.get_conservative_state()
+        solver.restore_device_state(state=saved)
+        bind(solver)
+        assert solver._plan is plan
+        solver.run_device_loop(duration=.7)
+        np.testing.assert_array_equal(solver.get_conservative_state(), expected)
+        assert np.max(np.abs(expected-original)) > 1.e-6
+        solver.restore_device_state(state=saved)
+        snapshot = solver.capture_state()
+        np.testing.assert_array_equal(snapshot["rain_rates"], saved["rain_rates"])
+        for key, field in saved["forcing"].items():
+            np.testing.assert_array_equal(snapshot["arrays"][key], field)
+        solver.run_device_loop(duration=.7)
+        np.testing.assert_array_equal(solver.get_conservative_state(), original)
