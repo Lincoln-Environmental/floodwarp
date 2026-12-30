@@ -393,7 +393,7 @@ for stage and a scale for discharge. Momentum flux is unsupported.
 The checkpoint budget limits retained snapshots at interval boundaries.
 Replay temporarily needs one additional device snapshot to protect the
 live solver. It can resample at any recorded output time. Recomputed
-intervals must reproduce their original accepted clocks. Host storage
+intervals use their original accepted clocks. Host storage
 includes 16 bytes per accepted step plus observation data. Release the
 trajectory before replacing the plan. This is forward replay only.
 Native Vulkan tangent and reverse passes are still outstanding.
@@ -411,3 +411,29 @@ restores the control fields. A new forcing layout requires a new plan
 and invalidates previous device checkpoints. Finish trajectory replay
 before changing the inputs. A file restart still checks that the
 receiving model has the recorded physical roughness.
+
+### Fixed-clock Vulkan control trials
+
+GPU Execution 25feb3e or newer accepts the recorded FP64 timesteps in
+bounded blocks. Install the matching Python package and release worker.
+The solver reuses the initial checkpoint and the command buffers even
+when the trial would predict a different timestep. The midpoint CFL
+test and forcing knots still apply. An unsafe step raises an error and
+the trajectory restores the live solver. Use a fresh adaptive solve to
+assess a parameter change that crosses these limits.
+
+```python
+with solver.record_trajectory(rows, checkpoint_budget=3) as trajectory:
+    reference = trajectory.predictions
+    trial = trajectory.replay(controls={"manning": trial_n})
+    difference = trial - reference
+```
+
+Values replace physical fields. Supported control names are manning,
+rain, infil, rain_rates, multiplier, f0, fd and conductivity. Prepare
+the rainfall or soil layout before recording. A partial control update
+uses the other initial fields. Replaying changed controls bypasses all
+intermediate checkpoints because their hydraulic states belong to the
+reference run. Observation times must already exist. This interface
+evaluates predictions and supports numerical checks of subsequent
+derivative work. It does not evaluate a JVP or VJP.

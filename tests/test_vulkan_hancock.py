@@ -239,3 +239,34 @@ def test_calibration_fields_reuse_plan_and_restore():
             np.testing.assert_array_equal(snapshot["arrays"][key], field)
         solver.run_device_loop(duration=.7)
         np.testing.assert_array_equal(solver.get_conservative_state(), original)
+
+
+@hardware
+def test_fixed_clock_trials_recompute_checkpoints_and_preserve_live_controls():
+    from floodwarp.hydraulic_adjoint import Observation
+
+    rows = [Observation(.2, [4, 10]), Observation(.4, [4], "soil"),
+            Observation(.8, [20, 31], "volume_x"), Observation(1.2, [6], "q", component=1)]
+    with storm("vulkan:0").solver as solver:
+        with solver.record_trajectory(rows, checkpoint_budget=3) as track:
+            plan = solver._plan
+            solver.run_device_loop(duration=.05)
+            snapshot = solver.capture_state()
+            changed = dict(manning=.025, rain_rates=np.array([0.,.00101,0.]),
+                           multiplier=.55, f0=.00011, conductivity=.000021)
+            trial = track.replay(controls=changed)
+            assert track.diagnostics["replay_steps"] == len(track.schedule)
+            assert np.max(abs(trial-track.predictions)) > 1.e-9
+            np.testing.assert_array_equal(track.replay(rows[1:], controls=changed), trial[2:])
+            np.testing.assert_array_equal(track.replay(), track.predictions)
+            with pytest.raises(ValueError, match="unprepared"):
+                track.replay(controls={"bed": 1.})
+            with pytest.raises(RuntimeError):
+                track.replay(controls={"rain": 1.e5})
+            np.testing.assert_array_equal(track.replay(), track.predictions)
+            after = solver.capture_state()
+            assert solver._plan is plan and after["time"] == snapshot["time"]
+            np.testing.assert_array_equal(after["rain_rates"],snapshot["rain_rates"])
+            for name in ("manning", "multiplier", "f0", "conductivity", "rain", "q", "soil", "volume_x",
+                         "volume_y", "dt_histogram", "fv2_cfl_predictor", "maximum"):
+                np.testing.assert_array_equal(after["arrays"][name],snapshot["arrays"][name])

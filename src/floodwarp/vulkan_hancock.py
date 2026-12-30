@@ -205,12 +205,16 @@ class VulkanHancock(HancockSolver):
                 fields[name] = self._fields[name].numpy().reshape(self._shape)
             self._plan.set_exponential_infiltration(**fields)
 
-    def _advance(self, duration, max_steps, single, record_clock=False):
+    def _advance(self, duration, max_steps, single, record_clock=False, schedule=None):
         setup = self._plan is None
         start = perf_counter()
         settings = self.prepare()
         setup_seconds = perf_counter() - start if setup else 0.
-        if single:
+        if schedule is not None:
+            if not hasattr(self._plan, "replay_steps"):
+                raise RuntimeError("Update GPU Execution for accepted-step replay")
+            report = self._plan.replay_steps(schedule)
+        elif single:
             report = self._plan.step(duration)
         elif record_clock:
             report = self._plan.run(duration, max_steps=max_steps, record_clock=True)
@@ -443,8 +447,42 @@ class VulkanTrajectory:
                 self.close()
             raise
 
-    def replay(self, observations=None):
-        """Sample at recorded times only. Preserve the live state even on error."""
+    def _bind_trial(self, controls):
+        """Keep the forward trajectory layout and update only existing fields."""
+        solver = self.solver
+        plan = solver._plan
+        available = {"manning", "rain", "infil"}
+        soil = ("f0", "fd", "conductivity")
+        if plan.rain_count:
+            available.update(("rain_rates", "multiplier"))
+        if plan.exponential:
+            available.update(soil)
+        unsupported = set(controls).difference(available)
+        if unsupported:
+            raise ValueError(f"Unsupported or unprepared Vulkan controls {sorted(unsupported)}")
+        if "manning" in controls:
+            solver.set_manning(manning_n=controls["manning"])
+        if "rain" in controls or "infil" in controls:
+            solver.set_source_rates(rain=controls.get("rain"), infil=controls.get("infil"))
+        if "rain_rates" in controls:
+            solver.set_rainfall_hyetograph(times_s=solver._times, rates_m_s=controls["rain_rates"])
+        if "multiplier" in controls:
+            solver.set_rainfall_spatial_multiplier(multiplier=controls["multiplier"])
+        if any(name in controls for name in soil):
+            fields = {}
+            for name in soil:
+                if name in controls:
+                    fields[name] = controls[name]
+                else:
+                    fields[name] = solver._fields[name].numpy().reshape(solver._shape)
+            solver.set_exponential_infiltration(**fields)
+
+    def replay(self, observations=None, *, controls=None):
+        """Sample on the exact accepted clock, optionally with replacement fields.
+
+        Trials start at the original initial state. A trial violating the
+        midpoint CFL limit fails. Always restore the live model on return.
+        """
         if not self.slots:
             raise RuntimeError("Vulkan trajectory is closed")
         if observations is None:
@@ -458,17 +496,18 @@ class VulkanTrajectory:
         try:
             first = self.targets.index(min(rows))
             last = self.targets.index(max(rows))
-            start = max(index for index in self.slots if index <= first)
+            start = 0 if controls else max(index for index in self.slots if index <= first)
             solver.restore_device_state(state=self.slots[start])
+            if controls:
+                self._bind_trial(controls)
             for index in range(start, last + 1):
                 target = self.targets[index]
-                if index + 1 in self.slots:
+                if not controls and index + 1 in self.slots:
                     solver.restore_device_state(state=self.slots[index + 1])
                 else:
-                    row = solver.run_device_loop(duration=target-solver.time, record_clock=True)
                     begin = self.times[self.targets[index-1]] if index else 0
-                    if not np.array_equal(row["schedule"], self.schedule[begin:self.times[target]]):
-                        raise ArithmeticError("Hydraulic replay changed the accepted step schedule")
+                    clock = self.schedule[begin:self.times[target]]
+                    row = solver._advance(target-solver.time, len(clock), False, schedule=clock)
                     self.diagnostics["replay_steps"] += row["steps"]
                 if target in rows:
                     _sample(solver._plan, rows[target], result)
