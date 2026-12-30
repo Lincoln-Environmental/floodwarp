@@ -16,6 +16,7 @@ class VulkanHancock(HancockSolver):
     """
 
     backend = "direct_vulkan"
+    _gravity_modes = ("dense", "tiles", "auto")
 
     def __init__(self, *, device, structures=(), execution_mode="auto", **options):
         try:
@@ -31,8 +32,6 @@ class VulkanHancock(HancockSolver):
         self._gravity = options.get("implicit_gravity", False)
         if self._gravity:
             options.setdefault("compact_step", True)
-            if execution_mode == "auto":
-                execution_mode = "dense"
         self._surface = Surface
         self._plan = None
         self._ledger = None
@@ -58,8 +57,6 @@ class VulkanHancock(HancockSolver):
         pass
 
     def configure_execution(self, *, mode, tile_size=8, dense_fraction=0.65):
-        if self._gravity and mode != "dense":
-            raise ValueError("Gravity projection requires dense execution")
         if mode not in ("auto", "dense", "tiles", "sparse"):
             raise NotImplementedError(f"Unsupported Vulkan execution mode {mode!r}")
         if tile_size != 8 or dense_fraction != 0.65:

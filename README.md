@@ -52,7 +52,9 @@ the standard limiter and timestep options.
 
 On uniform square rasters, pass `implicit_gravity=True` to
 `create_model` or `create_overland_solver` for experimental full-SWE
-pressure projection. Use dense adaptive Hancock with the legacy CFL policy.
+pressure projection. Use adaptive Hancock with the legacy CFL policy. As with explicit
+execution, narrow wet columns can use indirect tiles. The same clock,
+pressure links and cumulative exchange apply in either schedule.
 The device can subcycle a small wet front ten times while projecting
 smooth interior water. Set `local_switching=False` for whole-grid selection.
 Unsuitable trials use explicit Hancock on the same Vulkan device.

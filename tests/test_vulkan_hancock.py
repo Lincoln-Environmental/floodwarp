@@ -532,3 +532,39 @@ def test_gravity_pressure_actions_share_the_accepted_graph():
         initial["checkpoint"].release()
         with pytest.raises(RuntimeError, match="projected final step"):
             solver.pressure_system()
+
+
+@hardware
+def test_tiled_gravity_tracks_stage_rain_and_recession():
+    y, x = np.indices((49, 99))
+    wet = (x > 37) & (x < 50)
+    bx = np.zeros((49, 100), dtype=int)
+    bx[0, 0] = 3
+
+    def channel(mode):
+        solver = create_overland_solver(
+            device="vulkan:0", nx=99, ny=49, dx=2., dy=2., bed_elevation=np.where(wet, 0., 1.5),
+            active_mask=np.ones_like(wet), manning_n=.03, implicit_gravity=True,
+            explicit_maximum_dt=2., execution_mode=mode,
+        )
+        solver.set_water_depth(depth=np.where(wet, 1. + .01*np.cos(.05*y), 0.))
+        solver.set_boundary_type_qx(boundary_type=bx)
+        solver.set_boundary_stage_qx(stage=np.full(bx.shape, 1.5))
+        return solver
+
+    with channel("dense") as dense, channel("tiles") as tiles:
+        for duration, rain, loss, stage in ((5., 0., 0., 1.5), (1.2, .002, 0., 1.505),
+                                            (.6, 0., .006, 1.5), (3., 0., 0., 1.5)):
+            for solver in (dense, tiles):
+                solver.set_source_rates(rain=rain, infil=loss)
+                solver.set_boundary_stage_qx(stage=np.full(bx.shape, stage))
+            a = dense.run_device_loop(duration=duration, record_clock=True)
+            b = tiles.run_device_loop(duration=duration, record_clock=True)
+            if duration == 5.:
+                assert 0 < b["packed_pressure_solves"] <= b["pressure_steps"] < b["steps"]
+            np.testing.assert_array_equal(a["schedule"], b["schedule"])
+            assert a["pressure_steps"] == b["pressure_steps"]
+            assert abs(tiles.cumulative_accounting()["residual"]) < 1.e-9
+            np.testing.assert_allclose(tiles.get_conservative_state(), dense.get_conservative_state(), atol=1.e-10)
+            for axis, volumes in dense.get_cumulative_face_volumes().items():
+                np.testing.assert_allclose(tiles.get_cumulative_face_volumes()[axis], volumes, atol=1.e-10)

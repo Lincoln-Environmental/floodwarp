@@ -27,7 +27,8 @@ def create_overland_solver(*, solver_method=DEFAULT_SOLVER_METHOD, grid=None,
     uses compact explicit steps until the wet footprint expands.
     See LocalHancockSolver.
 
-    On uniform square rasters the pressure step requires dense execution.
+    On uniform square rasters the Warp pressure step requires dense execution.
+    Vulkan also accepts tiles, with automatic selection for narrow wet columns.
     The solver keeps the explicit update
     where high velocities or exposed faces limit the timestep.
     Small wet fronts take explicit Hancock substeps while the rest of

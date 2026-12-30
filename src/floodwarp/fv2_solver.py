@@ -714,6 +714,7 @@ class MUSCLEulerSolver(FV2Solver):
 class HancockSolver(FV2Solver):
     method_name = "fv1_hancock"
     integration = "unsplit_hancock_strang_drag"
+    _gravity_modes = ("dense",)
 
     def __init__(self, *, limiter=DEFAULT_HANCOCK_LIMITER, cfl_policy="legacy", structures=(),
                  compact_step=None, timestep_predictor="legacy", routed_contact_infiltration=False,
@@ -758,13 +759,13 @@ class HancockSolver(FV2Solver):
         if local_switching and not implicit_gravity:
             raise ValueError("local_switching requires implicit_gravity=True")
         if implicit_gravity:
-            if (not compact_step or self.execution_mode != "dense" or self._metrics.size
+            if (not compact_step or self.execution_mode not in self._gravity_modes or self._metrics.size
                     or self._dx != self._dy or limiter != "adaptive" or self._flux_mode != 1
                     or self._mixed_flux or self._mixed_predictor or self.cfl_policy != "legacy"
                     or self.free_boundary_reconstruction != "one_sided"
                     or type(self)._stage_forcing is not FV2Solver._stage_forcing):
                 raise ValueError(
-                    "Semi-implicit gravity requires dense compact adaptive Hancock on uniform square "
+                    f"Semi-implicit gravity requires execution in {self._gravity_modes} with compact adaptive Hancock on uniform square "
                     "cells with FP64 contact-HLL, legacy CFL and standard stage forcing"
                 )
             self._allocate_pressure(local_switching)
