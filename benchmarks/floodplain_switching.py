@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import platform
+from time import perf_counter
 from pathlib import Path
 
 import numpy as np
@@ -32,27 +33,73 @@ def hydrograph(table):
     )
 
 
-def benchmark(case, phases, method, device, directory, identity):
+def diagnostic(table):
+    """Short base, peak and return sample of the same input."""
+    peak = table[np.argmax(table[:, 3])]
+    return (
+        ("base", 25, table[0, 2], 0.0),
+        ("rain", 15, peak[2], peak[3]),
+        ("return", 20, table[0, 2], 0.0),
+    )
+
+
+def save_report(path, report):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(report, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def windows(phases, maximum):
+    """Retain each forcing knot when adding a common output clock."""
+    if maximum is None:
+        return phases
+    if maximum <= 0:
+        raise ValueError("Output interval must be positive")
+    result = []
+    for name, seconds, discharge, rain in phases:
+        for start in range(0, seconds, maximum):
+            dt = min(seconds-start, maximum)
+            result.append((f"{name}_{start+dt}", dt, discharge, rain))
+    return result
+
+
+def benchmark(case, phases, method, device, directory, identity, *,
+              reference="explicit", reference_dir=None, before_interval=None,
+              resume=False, short=False, compact=True):
+    clock = perf_counter()
     s = case.solver(device, integration=method)
+    built = perf_counter()
+    native = getattr(s, "backend", None) in ("direct_vulkan", "rust_cpu")
+    backend = s.prepare() if native else {"device": wp.get_device(s.device).name}
+    prepared = perf_counter()
     start = s.get_conservative_state()
     # Compile both schedules, then restore every conservative field and
     # accumulator. Rebuilding lists and switching stay inside the clock.
-    for _, _, q, rain in phases[:2]:
+    wet = next((row for row in phases if row[3] > 0), None)
+    warmup = (phases[0],) if short or wet is None else (phases[0], wet)
+    for _, _, q, rain in warmup:
         _forcing(s, case, (0, 0, q, rain))
-        s.run_device_loop(duration=8.0, sparse=method == "explicit" and rain == 0)
+        s.run_device_loop(duration=1.0 if short else 8.0, sparse=compact and method == "explicit" and rain == 0)
         s._restore_previous_state(0.0, 0)
     if (
         not np.array_equal(start, s.get_conservative_state())
         or s.cells.totals.numpy().any()
     ):
         raise ArithmeticError("Warm-up changed the initial state")
+    warmed = perf_counter()
     key = hashlib.sha256(
         identity.encode() + start.tobytes() + json.dumps(phases).encode()
     ).hexdigest()
     report = {
         "method": method,
+        "compact_explicit": compact,
+        "reference": reference,
         "device": device,
-        "device_name": wp.get_device(s.device).name,
+        "device_name": backend.get("device", device),
+        "backend": backend,
+        "model_s": built-clock,
+        "prepare_s": prepared-built,
+        "warmup_s": warmed-prepared,
         "affinity": affinity(),
         "warp": wp.__version__,
         "python": platform.python_version(),
@@ -63,21 +110,66 @@ def benchmark(case, phases, method, device, directory, identity):
     }
     area = case.grid.areas.sum()
     inflow = rainfall = elapsed = 0.0
-    for name, seconds, q, rain in phases:
+    src = directory if reference_dir is None else reference_dir
+    baseline = src.resolve() == directory.resolve() and reference == method
+    data_path = directory / f"{method}.json"
+    # Alternate two generations. Interrupting the next save leaves the
+    # generation named by the published JSON available for exact restart.
+    def checkpoint(index):
+        return directory / f"{method}_restart_{index % 2}.npz"
+
+    if resume:
+        report = json.loads(data_path.read_text())
+        if (
+            report["trial_sha256"] != key
+            or report["device"] != device
+            or report["reference"] != reference
+            or report["method"] != method
+            or report["compact_explicit"] != compact
+        ):
+            raise ValueError("Checkpoint configuration mismatch")
+        last = report["intervals"][-1]
+        with np.load(checkpoint(len(report["intervals"])), allow_pickle=False) as saved:
+            if str(saved["key"]) != key or str(saved["phase"]) != last["phase"]:
+                raise ValueError("Checkpoint and timing receipt disagree")
+            restored = saved["q"]
+            if hashlib.sha256(restored.tobytes()).hexdigest() != last["state_sha256"]:
+                raise ValueError("Checkpoint state mismatch")
+            s.cells.q.assign(restored)
+            s.cells.totals.assign(saved["totals"])
+            s.steps = int(saved["steps"])
+        s.time = elapsed = last["end_s"]
+        for _, duration, discharge, rate in phases[:len(report["intervals"])]:
+            inflow += duration*discharge
+            rainfall += duration*rate*area/3.6e6
+    for name, seconds, q, rain in phases[len(report["intervals"]):]:
+        if before_interval:
+            before_interval(name, seconds)
+        bound = perf_counter()
         _forcing(s, case, (0, 0, q, rain))
+
+        bind_s = perf_counter()-bound
 
         def advance(seconds=seconds, rain=rain):
             stats = s.run_device_loop(
-                duration=seconds, sparse=method == "explicit" and rain == 0
+                duration=seconds, sparse=compact and method == "explicit" and rain == 0
             )
-            wp.synchronize_device(s.device)
+            if not native:
+                wp.synchronize_device(s.device)
             return stats
 
+        direct = getattr(s, "backend", None) == "direct_vulkan"
+        if direct:
+            s._plan.take_transfers()
         stats, timing = measure(advance)
+        if direct:
+            stats.update(s._plan.take_transfers())
         elapsed += seconds
         inflow += seconds * q
         rainfall += seconds * rain * area / 3.6e6
+        read = perf_counter()
         state, budget = s.get_conservative_state(), s.cumulative_accounting()
+        stats["read_accounting_s"] = perf_counter() - read
         if (
             s.time != elapsed
             or state[:, 0].min() < 0
@@ -92,8 +184,8 @@ def benchmark(case, phases, method, device, directory, identity):
             )
         ):
             raise ArithmeticError(f"State or budget error after {name}")
-        path = directory / f"explicit_{name}.npz"
-        if method == "explicit":
+        path = src / f"{reference}_{name}.npz"
+        if baseline:
             np.savez(path, q=state, key=key)
             ref = state
         else:
@@ -106,6 +198,7 @@ def benchmark(case, phases, method, device, directory, identity):
         report["intervals"].append(
             {
                 "phase": name,
+                "forcing_s": bind_s,
                 "end_s": elapsed,
                 "inflow_m3_s": q,
                 "rain_mm_h": rain,
@@ -118,9 +211,16 @@ def benchmark(case, phases, method, device, directory, identity):
                 **differences(case, state, ref),
             }
         )
+        np.savez(
+            checkpoint(len(report["intervals"])), q=state,
+            totals=s.cells.totals.numpy(), steps=s.steps, key=key, phase=name,
+        )
+        save_report(data_path, report)
         print(method, name, round(timing["wall_s"], 3), stats, flush=True)
     report["wall_s"] = sum(i["timing"]["wall_s"] for i in report["intervals"])
-    (directory / f"{method}.json").write_text(json.dumps(report, indent=2) + "\n")
+    save_report(data_path, report)
+    if native:
+        s.close()
     return report
 
 
@@ -133,21 +233,33 @@ def main():
     parser.add_argument(
         "--methods",
         nargs="+",
-        choices=("explicit", "auto", "packed"),
+        choices=flood.INTEGRATIONS,
         default=("explicit", "auto"),
     )
+    parser.add_argument("--reference", choices=flood.INTEGRATIONS, default="explicit")
+    parser.add_argument("--reference-dir", type=Path)
+    parser.add_argument("--output-seconds", type=int)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--diagnostic", action="store_true")
+    parser.add_argument("--dense-explicit", action="store_true")
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     case, table = flood.read_case(CASE)
+    phases = diagnostic(table) if args.diagnostic else hydrograph(table)
     results = {}
     for method in args.methods:
         results[method] = benchmark(
             case,
-            hydrograph(table),
+            windows(phases, args.output_seconds),
             method,
             args.device,
             args.output,
             flood.input_id(CASE),
+            reference=args.reference,
+            reference_dir=args.reference_dir,
+            resume=args.resume,
+            short=args.diagnostic,
+            compact=not args.dense_explicit,
         )
     for method, report in results.items():
         wall = report["wall_s"]

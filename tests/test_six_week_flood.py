@@ -378,3 +378,34 @@ def test_measured_projection_rejects_mixed_trials(tmp_path):
     path.write_text(json.dumps(dict(sample, initial_q_sha256="different")))
     with pytest.raises(ValueError, match="initial states"):
         estimate.measured(tmp_path, "fixture", forcing)
+
+
+def test_switching_output_clock_resume(tmp_path):
+    from benchmarks import floodplain_switching as switch
+
+    grid = GridBuilder(extent=(0.0, 0.0, 60.0, 40.0), base_size=5.0).build(
+        method="quadtree"
+    )
+    zero = np.zeros(grid.n)
+    west = grid.boundary_cells("west")
+    case = river.Floodplain(
+        grid, zero, zero + river.CHANNEL_N, zero + 0.5, zero, zero, zero,
+        np.full(len(west), 1.0 / len(west)),
+    )
+    phases = switch.windows([("rain", 3, 3.0, 1.0), ("dry", 1, 2.0, 0.0)], 2)
+    assert [row[1] for row in phases] == [2, 1, 1]
+    expected = switch.benchmark(case, phases, "explicit", "cpu", tmp_path, "test")
+
+    def interrupt(name, seconds):
+        if name == "rain_3":
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        switch.benchmark(case, phases, "explicit", "cpu", tmp_path, "test",
+                         before_interval=interrupt)
+    with pytest.raises(ValueError, match="configuration"):
+        switch.benchmark(case, phases, "explicit", "cpu", tmp_path, "new", resume=True)
+    resumed = switch.benchmark(case, phases, "explicit", "cpu", tmp_path, "test", resume=True)
+    for a, b in zip(resumed["intervals"], expected["intervals"], strict=True):
+        assert a["state_sha256"] == b["state_sha256"]
+        assert a["water_m3"] == b["water_m3"]

@@ -54,6 +54,10 @@ def differences(case, q, ref):
     channel = case.roughness == flood.CHANNEL_N
     plain = ~channel & (ref[:, 0] > 0.05)
     error = np.abs(q - ref)
+    relative = [
+        float(n / d) if d else None
+        for n, d in zip(area @ error, area @ abs(ref), strict=True)
+    ]
     return {
         "max_depth_error_m": float(error[:, 0].max()),
         "mean_abs_depth_error_m": float(area @ error[:, 0] / area.sum()),
@@ -65,7 +69,7 @@ def differences(case, q, ref):
         )
         if plain.any()
         else None,
-        "relative_l1_h_hu_hv": (area @ error / (area @ abs(ref))).tolist(),
+        "relative_l1_h_hu_hv": relative,
         "floodplain_over_5cm_m2": float(area[~channel & (q[:, 0] > 0.05)].sum()),
         "extent_disagreement_m2": float(
             area[~channel & ((q[:, 0] > 0.05) != plain)].sum()
