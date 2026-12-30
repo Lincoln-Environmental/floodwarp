@@ -698,3 +698,34 @@ def test_gravity_trajectory_transpose_across_method_changes():
         difference = (evaluate(1.e-5)-evaluate(-1.e-5))/2.e-5
         np.testing.assert_allclose(tangent, difference, rtol=1.e-5, atol=5.e-8)
         np.testing.assert_array_equal(accepted, model.get_conservative_state())
+
+
+@hardware
+def test_leaf_front_face_prediction():
+    from floodwarp import GridBuilder, create_local_solver
+
+    grid = GridBuilder(extent=(0., 0., 24., 12.), base_size=2.)
+    grid.refine_lines([[(8., 0.), (8., 12.)]], cell_size=.5, buffer=2.)
+    leaves = grid.build(method="quadtree").with_cell_ordered_faces()
+    x = leaves.centres[:, 0]
+    states = {}
+    trials = {}
+    for prediction in ("cell", "face"):
+        with create_local_solver(
+            leaves, device="vulkan:0", implicit_gravity=True, subcycle_mask=x < 12.,
+            manning_n=0., maximum_dt=8., subcycle_predictor=prediction,
+        ) as solver:
+            solver.set_water_depth((x < 10.) * 1.)
+            stats = solver.run_device_loop(duration=3.)
+            assert stats["backend"] == "direct_vulkan"
+            assert stats["subcycle_predictor"] == prediction
+            assert stats["rejected_cfl_trials"] > 0
+            assert stats["pressure_max_residual_ratio"] <= 1.01
+            assert abs(solver.cumulative_accounting()["residual"]) < 1.e-11
+            trials[prediction] = stats["rejected_substeps"]
+            states[prediction] = solver.get_conservative_state()[:, 0].copy()
+            assert states[prediction].min() >= 0.
+    assert 0 < trials["face"] < trials["cell"] // 2
+    # The inner clocks differ. A 5 ms reference gives maximum errors of
+    # 10.18 mm and 8.96 mm for these two choices on this advancing front.
+    np.testing.assert_allclose(states["cell"], states["face"], rtol=0., atol=.002)

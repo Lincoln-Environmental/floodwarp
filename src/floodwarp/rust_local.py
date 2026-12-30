@@ -143,13 +143,21 @@ class VulkanLocalHancock(_NativeLocalHancock):
 
     backend = "direct_vulkan"
 
-    def __init__(self, grid, *, device, implicit_gravity=False, subcycle_mask=None, **options):
+    def __init__(self, grid, *, device, implicit_gravity=False, subcycle_mask=None,
+                 subcycle_predictor="cell", **options):
+        if subcycle_predictor not in ("cell", "face"):
+            raise ValueError("Expected cell or face subcycle predictor")
+        if subcycle_predictor == "face" and subcycle_mask is None:
+            raise ValueError("Face prediction requires a subcycle mask")
+        self.subcycle_predictor = subcycle_predictor
         try:
             from gpu_execution.leaf import LeafSurface
         except ImportError as exc:
             raise ImportError("Install the GPU Execution direct wheel with leaf support") from exc
         if (implicit_gravity or subcycle_mask is not None) and not getattr(LeafSurface, "supports_subcycles", False):
             raise RuntimeError("Update the GPU Execution direct wheel for local pressure and subcycling")
+        if subcycle_predictor == "face" and not getattr(LeafSurface, "supports_face_prediction", False):
+            raise RuntimeError("Update GPU Execution for local face prediction")
         self._surface = LeafSurface
         super().__init__(grid, implicit_gravity=implicit_gravity, subcycle_mask=subcycle_mask, **options)
         self.device = device

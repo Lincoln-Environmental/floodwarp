@@ -30,7 +30,7 @@ budget and transfer data where exposed. Wall covers run_device_loop
 including list construction, native host mirrors and synchronisation.
 It excludes case read, solver creation, forcing setters, a one-second
 base warm-up followed by full restore, and subsequent state extraction.
-First-use costs beyond that warm-up remain charged. Device-wide sampled
+First-use costs beyond that warm-up remain charged. Device-wide sampled free
 memory includes other processes. Missing counters are unmeasured.
 CUDA graphs where supported, Warp 1.17, release native workers, i7-8750H
 CPU with four cores allowed. These are development measurements during
@@ -57,3 +57,31 @@ both commands. This adds a common 20 s output clock and preserves all
 forcing knots. Use --resume with unchanged options after interruption.
 The last published checkpoint includes the hydraulic fields, clock and
 cumulative accounting. Two generations protect against partial writes.
+
+## Inner timestep prediction
+
+[Paired trials](leaf_predictor_gtx1050.json) on GPU-execution c6035cc5
+with the FloodWarp predictor binding applied to d0dde786 use the same
+60 s diagnostic. Pass `subcycle_predictor="face"` when constructing
+the Vulkan local solver with a subcycle mask. This remembers the last
+accepted face bound only within an output interval. If the cell proposal
+exceeds the saved limit, try 95% of that limit, preserving all CFL checks.
+The standard proposal remains `"cell"`.
+
+| Proposal | Accepted inner | Rejected inner | Rain + return worker s | All intervals wall s |
+|---|---:|---:|---:|---:|
+| Cell | 105 | 100 | 1.608 | 1.912 |
+| Face | 107 | 16 | 1.115 | 1.458 |
+
+One run each, same release build, cooling waits outside measured
+intervals. Clock variation affects the timings, especially the short
+base interval. A changed substep sequence moved the largest sampled
+depth by 6.62 mm, spatial RMS by up to 0.031 mm versus standard CUDA.
+All three samples retained the same 1 mm inundation classification.
+Maximum absolute cumulative residual stayed below 1.74e-8 m³.
+
+A separate 3 s advancing-front check in test_leaf_front_face_prediction
+on a split mesh used maximum_dt=0.005 s on Warp CPU as a temporal
+reference. Depth RMSE was 2.553 mm with cell prediction and 2.269 mm
+with face prediction. The 0.010 s cap differed from the 0.005 s cap by
+0.310 mm RMS. This evidence covers one moving front and one short event.
