@@ -685,8 +685,14 @@ a minimum of one state. For large cases, reserve more only when there
 is headroom for state, workspaces and checkpoints. Before preparation
 set `DW_VK_SURFACE_TAPE_MIB` and check the actual `surface_tape_steps`
 reported by the installed worker. A reverse command still processes at
-most 16 states. The history can span up to 4,096 steps. Set
+most 16 states. The default history holds up to 4,096 steps. Set
 `DW_VK_SURFACE_TAPE_STEPS` to a lower limit to exercise bounded replay.
+GPU Execution 4874bf0582010a259a1504b583f7c0c31a251da3 also accepts
+a larger limit within the MiB budget. Each clock transfer remains at
+most 4,096 steps. The worker can reuse an exact suffix across transfers
+and reconstruct missing inputs in bounded windows. The [six-week
+channel](benchmarks/weekly_gtx1050.md#multi-day-adjoint-and-memory-qualification)
+compares one week of device history with all 60,480 states retained.
 
 ### Fitting through a pressure solve
 
