@@ -297,3 +297,33 @@ def test_sparse_pressure_windows(device):
             assert full._plan is worker
             assert worker.take_transfers()["bulk_upload_bytes"] == 0
             assert abs(full.cumulative_accounting()["residual"]) < 1.e-10
+
+
+@pytest.mark.skipif(os.getenv("FLOODWARP_VULKAN") != "1", reason="Requires Vulkan worker")
+def test_leaf_gravity_trial_checkpoints(monkeypatch):
+    """Sparse pressure observations span the tape and two stored cuts."""
+    monkeypatch.setenv("DW_VK_SURFACE_TAPE_STEPS", "3")
+    grid, fields = local_case()
+    x = grid.centres[:, 0]
+    ids = np.arange(0, grid.n, 5)
+    with create_local_solver(grid, device="vulkan:0", bed_elevation=fields["bed"],
+                             manning_n=fields["manning"], maximum_dt=.109, implicit_gravity=True,
+                             pressure_mask=x < 14, pressure_preconditioner="packed") as solver:
+        solver.set_water_depth(.68+fields["q"][:, 0])
+        solver.set_momentum(hu=fields["q"][:, 1], hv=fields["q"][:, 2])
+        rows = [Observation(.218, ids), Observation(1.09, ids, "q", 1)]
+        with solver.record_trajectory(rows, checkpoint_budget=3, max_steps=20) as op:
+            assert len(op.schedule) == 10
+            seed = np.linspace(-1., 1., len(op.predictions))
+            with op.linearized_trial({"manning": fields["manning"]*1.05}) as trial:
+                cached = trial.vjp(seed, fields=["manning"])["manning"]
+                reused = trial.diagnostics["reverse"]
+                assert reused["additional_forward_steps"] == 7
+                assert reused["pressure_solves"] == 27
+                assert reused["pressure_max_residual_ratio"]**2 <= 1.01
+                # The prior reverse consumed the trial's tape and cuts.
+                rebuilt = trial.vjp(seed, fields=["manning"])["manning"]
+                assert trial.diagnostics["reverse"]["additional_forward_steps"] > 7
+                np.testing.assert_array_equal(cached, rebuilt)
+            np.testing.assert_array_equal(op.replay(), op.predictions)
+        assert solver.steps == 0 and solver.time == 0.

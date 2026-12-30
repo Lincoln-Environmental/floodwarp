@@ -415,3 +415,44 @@ Maximum errors were 4.49 and 5.16 mm. At 5 cm the explicit wet set
 matched the reference and pressure changed four classifications.
 Prefer compact explicit for this baseflow. Pressure can reduce the
 number of accepted steps without reducing time per simulated second.
+
+### Longer pressure trials
+
+The [matched checkpoint comparison](https://github.com/pdurney93/Gpu-execution/blob/11e473294e9dc17ad7e2749b071401afc507ecee/platform/results/surface-gtx1050/leaf-forward-checkpoints.json)
+used 32 steps, 768 sites and a four-checkpoint budget. The default
+64 MiB tape holds nine input states on this mesh. Reusing two
+intermediate device checkpoints reduced extra hydraulic steps from
+41 to 23, and reverse pressure iterations from 630 to 522. Combined
+trial and reverse time fell from 1.040 to 0.951 s with diagonal pressure
+and from 0.879 to 0.777 s with explicit Hancock. All predictions and
+all 304,552 physical gradients matched.
+
+The [19.84 s inverse problem](leaf_32_fit_gtx1050.json) uses the same
+sites and unknowns as the four-step pressure fit above. There are 32
+output times at 0.62 s spacing and 49,152 observations before withholding.
+Set `DW_VK_SURFACE_TAPE_MIB=256` before solver construction on a device
+with enough memory. With Model Optimizers available, run the following
+on hardware with sustained cooling.
+
+```python
+from benchmarks.rust_river_fit import recover
+result = recover(device="vulkan:0", integration="single-diagonal",
+                 checkpoint_budget=4, repeats=8)
+```
+
+All 32 accepted steps projected with no rejected trials. The original
+record needed 192 pressure iterations. The reverse retained the entire
+trajectory and used 64 pressure solves in 384 iterations. Its worker
+allocation reached 757.93 MB. The two weighted derivative products
+agreed to 5.6e-14 relative.
+
+The objective fell from 1,255,496 to 0.248 in 14 evaluations. Withheld
+depth RMS fell from 0.534 to 0.000300 mm. RMS error in log Manning
+factors fell from 0.09256 to 0.000063. The optimiser reached its
+12-update limit. The final gradient infinity norm was 251.4.
+
+Mean binding, forward, reverse and projection took 1.19, 267.29,
+560.35 and 0.44 ms respectively. The active fit took 11.63 s.
+Cooling added 288.09 s during the fit. Wall time from construction
+through optimiser return was 318.06 s. These short synthetic baseflow
+windows do not establish recovery through a wetting storm.

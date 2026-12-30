@@ -610,9 +610,8 @@ mask, boundary types, stage elevations and knot times are unchanged.
 For derivatives use `track.jvp({"bed": dz})` and
 `track.vjp(weights, fields=["bed"])`. The adjoint returns a flat
 array in cell order. An observation offset remains a constant. For
-variable-bed stage observations add the bed direction at the gauge
-to the depth tangent, and accumulate its corresponding weight into
-the bed cotangent.
+variable-bed observations use [the stage gauge](#water-level-with-a-fitted-terrain).
+It includes the bed term in both derivative directions automatically.
 
 The local pressure pulse on Lavapipe uploaded 30,456 bytes for one
 3,783-cell bed direction including two replay intervals. It yielded
@@ -885,3 +884,10 @@ state. The reverse diagnostics include `tape_steps`, `retained_steps`,
 hydraulic work, excluding sparse readbacks, checkpoint copies and
 control uploads. Changing a control invalidates the previous history.
 A fresh trial or tangent can supply the history at the new controls.
+
+
+The signed worker can also save the first cuts of the checkpoint
+schedule during `linearized_trial`. Request `trial.vjp` directly after
+recording to use them. Only exact matching controls and the same
+checkpoint budget can use those cuts. The next forward, tangent or
+failed action discards them. See [the 32-step projected fit](benchmarks/leaf_gtx1050.md#longer-pressure-trials).
