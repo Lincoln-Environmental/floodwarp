@@ -63,13 +63,15 @@ class _NativeLocalHancock(LocalHancockSolver):
         return self._run(duration, max_steps, sparse=sparse)
 
     def record_trajectory(self, observations, *, checkpoint_budget=1, linearize=True, max_steps=1000000):
-        """Record independent explicit signed-mesh observations at fixed forcing."""
+        """Record independent single-rate signed-mesh observations at fixed forcing."""
         from .rust_local_actions import LocalTrajectory
 
         if self._closed:
             raise RuntimeError("Native local worker is closed")
-        if self._subcycle is not None or self.implicit_gravity:
-            raise NotImplementedError("Local trajectories require explicit single-rate Hancock")
+        if self._subcycle is not None or self.auto_switch:
+            raise NotImplementedError("Local trajectories require single-rate Hancock with fixed method")
+        if self.implicit_gravity and not getattr(self._surface, "supports_pressure_actions", False):
+            raise NotImplementedError("Local pressure trajectories require a compatible direct Vulkan wheel")
         if linearize is not True:
             raise ValueError("Use run_gauges for forward-only local observations")
         return LocalTrajectory(self, observations, checkpoint_budget, max_steps)

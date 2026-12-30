@@ -141,3 +141,66 @@ def test_fixed_local_boundaries_dry_bank(device):
                 values.append(op.replay(controls=changed))
             np.testing.assert_allclose(tangent, (values[1]-values[0])/4.e-6, atol=1.e-8, rtol=1.e-6)
             np.testing.assert_array_equal(op.replay(), op.predictions)
+
+
+@pytest.mark.skipif(os.getenv("FLOODWARP_VULKAN") != "1", reason="Requires direct Vulkan")
+@pytest.mark.parametrize("pc", ["packed", "diagonal"])
+def test_leaf_gravity_actions(monkeypatch, pc):
+    """Differentiate coarse/fine fluxes and a partially projected channel."""
+    monkeypatch.setenv("DW_VK_SURFACE_TAPE_STEPS", "2")
+    grid, fields = local_case()
+    fields["q"][:, 0] += .68
+    x = grid.centres[:, 0]
+    dt = .109 if pc == "packed" else .28
+    cells = np.arange(grid.n)
+    opts = dict(bed_elevation=fields["bed"], manning_n=fields["manning"], maximum_dt=dt,
+                implicit_gravity=True, pressure_mask=x < (14 if pc == "packed" else 20),
+                pressure_preconditioner=pc)
+    with create_local_solver(grid, device="vulkan:0", **opts) as solver:
+        ref = create_local_solver(grid, device="cpu", **opts)
+        for m in (solver, ref):
+            m.set_water_depth(fields["q"][:, 0])
+            m.set_momentum(hu=fields["q"][:, 1], hv=fields["q"][:, 2])
+            m.set_source_rates(rain=fields["rain"], infil=fields["infil"])
+        fs = np.arange(solver.graph.m)
+        rows = [Observation(dt, cells, "stage"), Observation(3*dt, cells), Observation(3*dt, cells, "q", 1),
+                Observation(3*dt, cells, "q", 2), Observation(3*dt, fs, "volume")]
+        rng = np.random.default_rng(192)
+        with solver.record_trajectory(rows, checkpoint_budget=2, max_steps=30) as op:
+            assert op.diagnostics["backend"] == "direct_vulkan"
+            assert op.diagnostics["pressure_solves"] == len(op.schedule) == 3
+            if pc == "packed":
+                assert op.diagnostics["pressure_rows"] < grid.n
+                assert op.diagnostics["pressure_levels"] == 3
+            else:
+                assert op.diagnostics["pressure_iterations"] > 9*len(op.schedule)
+            volume = np.zeros(len(fs))
+            for j, (_, step) in enumerate(op.schedule):
+                receipt = ref.step_with_receipt(remaining_time=step)
+                volume += receipt.face_volumes.numpy()[:len(fs)]
+                if j+1 == op.stops[0]:
+                    level = ref.get_conservative_state()[:, 0]+fields["bed"]
+            full = np.r_[level, ref.get_conservative_state().T.ravel(), volume]
+            np.testing.assert_allclose(op.predictions, full, atol=1.e-10, rtol=1.e-9)
+            np.testing.assert_array_equal(op.predictions, op.replay())
+            direction = {k: rng.normal(size=v.shape)*(.00002 if k in ("infil", "rain") else .002)
+                         for k, v in fields.items()}
+            tangent = op.jvp(direction)
+            seed = rng.normal(size=len(tangent))
+            gradient = op.vjp(seed, fields=direction)
+            dot = sum(np.vdot(value, gradient[k]) for k, value in direction.items())
+            np.testing.assert_allclose(dot, seed @ tangent, atol=1.e-10, rtol=2.e-9)
+            reverse = op.diagnostics["reverse"]
+            assert reverse["retained_steps"] == 2 and reverse["additional_forward_steps"] == 1
+            assert reverse["pressure_solves"] == 7
+            assert reverse["pressure_max_residual_ratio"]**2 <= 1.01
+            answers = []
+            for eps in (-1.e-5, 1.e-5):
+                trial = {k: v+eps*direction[k] for k, v in fields.items()}
+                answers.append(op.replay(controls=trial))
+            np.testing.assert_allclose(tangent, (answers[1]-answers[0])/2.e-5, atol=1.e-8, rtol=1.e-6)
+            fast = fields["q"].copy()
+            fast[:, 1] = 200.
+            with pytest.raises(RuntimeError, match="CFL"):
+                op.replay(controls={"q": fast})
+            np.testing.assert_array_equal(op.predictions, op.replay())

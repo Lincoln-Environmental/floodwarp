@@ -379,7 +379,7 @@ from pathlib import Path
 from examples.orton_bradley.time_resolution import sample, score
 
 directory = Path("orton_bradley_v0.1.0")
-fine, timing = sample(directory, device="vulkan:0", maximum_dt=.0225)
+fine, timing = sample(directory, device="vulkan:0", maximum_dt=.01125)
 fields, trial = sample(directory, device="vulkan:0", predictor="damped")
 print(score(fields, fine))
 ```
@@ -397,24 +397,34 @@ print(score(fields, fine))
 | Vulkan explicit cap .09 s | 336 / 0 | 9.008 | .22237 | 3.168 | 3,103 |
 | Vulkan explicit cap .045 s | 669 / 0 | 17.700 | .20120 | 2.075 | 692 |
 | Vulkan explicit cap .0225 s | 1,335 / 0 | 35.940 | .19307 | 1.649 | 209 |
+| Vulkan explicit cap .01125 s | 2,667 / 0 | 84.701 | .19030 | 1.460 | 136 |
 
 The first two rows reuse diagnostic runs with per-trial fences. Use the
 unprofiled measurements above for speed comparisons. Numerical loop time
 excludes initialisation, compilation, verification, readback and cooling.
-The finest run inserted cooling breaks after 148 and 296 capped steps
+The 22.5 ms run inserted cooling breaks after 148 and 296 capped steps
 in each 10 s interval. All three intervals used exactly 445 accepted steps.
-The comparison script omits cooling breaks. The four-thread worker used
+The [11.25 ms refinement](temporal_refinement_gtx1050.json) used 889
+steps per interval. It required 291 short thermal windows and three
+checkpoint restores. Its 96.90 s of measured work includes construction,
+restarts, preparation, verification and extraction, excluding cooling
+and checkpoint writes. Extra host fences make the loop timing unsuitable
+for an uninterrupted throughput comparison. Water residuals stayed below
+8e-11 m³. The comparison script omits cooling breaks. The four-thread worker used
 CPU affinity 0–3. Its maximum depth difference from damped Vulkan was
 3.55e-10 m. At the same cap and predictor, agreement across backends
 supports a temporal explanation for the differences between schedules.
 
 No Orton trial selected pressure in this window. The screen retained
 explicit dynamics. Total water storage differed by less than 0.12 m³
-across the table, out of about 7,237 m³. This is compatible with the
+across these trials, out of about 7,237 m³. This is compatible with the
 changes in coastal exchange. Spatial differences remain important near
 the 0.1 mm dry threshold. From .045 to .0225 s the depth RMS difference
 was .0194 mm but 483 cells changed 1 mm class and cumulative coastal
-volume changed by 4%. The finest run is a comparison point. This sequence
+volume changed by 4%. Halving the step again to 11.25 ms reduced
+the successive RMS difference to .00812 mm and the coastal change to
+1.43%. The number of cells above 1 mm still dropped by 73 of 209.
+The finest run is a comparison point. This sequence
 has **not** established convergence of peak depths or mapped extent.
 Use the damped predictor for throughput studies and test timestep
 refinement for the intended output before interpreting flood thresholds.

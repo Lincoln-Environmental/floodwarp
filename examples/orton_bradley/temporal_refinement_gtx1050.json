@@ -1,0 +1,362 @@
+{
+  "revisions": {
+    "floodwarp": "2caebd2290123a6a86437cca717c1f9b62afccb1",
+    "gpu_execution": "a7143068c89f016b6548b12f59a9a75708da3782"
+  },
+  "comparison": "Full 5 m 559985-cell Orton Bradley dry start, t0 rain 86250 s, legacy predictor at 0.01125 s maximum. Re-score retained end and peak states from temporal_gtx1050.json. Diagnostic only. Additional cooling and restart fences. No estimate of uninterrupted throughput.",
+  "device": "NVIDIA GeForce GTX 1050",
+  "allocated_bytes": 398722128,
+  "worker_pipeline_s": 1.383372584,
+  "sessions": [
+    {
+      "start": 0.0,
+      "prepared": 1.7442272320040502,
+      "build_restore": 1.1903579880017787,
+      "transfer": {
+        "bulk_upload_bytes": 178037348,
+        "bulk_upload_seconds": 0.051449359,
+        "bulk_download_bytes": 0,
+        "bulk_download_seconds": 0.0
+      }
+    },
+    {
+      "start": 7.560000000000129,
+      "prepared": 0.5201370340073481,
+      "build_restore": 2.0498686579812784,
+      "transfer": {
+        "bulk_upload_bytes": 178037348,
+        "bulk_upload_seconds": 0.035314457,
+        "bulk_download_bytes": 0,
+        "bulk_download_seconds": 0.0
+      }
+    },
+    {
+      "start": 10.0,
+      "prepared": 0.42456126600154676,
+      "build_restore": 1.8923021120135672,
+      "transfer": {
+        "bulk_upload_bytes": 178037348,
+        "bulk_upload_seconds": 0.032555025,
+        "bulk_download_bytes": 0,
+        "bulk_download_seconds": 0.0
+      }
+    },
+    {
+      "start": 20.0,
+      "prepared": 0.5711255859932862,
+      "build_restore": 2.7533104110043496,
+      "transfer": {
+        "bulk_upload_bytes": 178037348,
+        "bulk_upload_seconds": 0.035940400000000004,
+        "bulk_download_bytes": 0,
+        "bulk_download_seconds": 0.0
+      }
+    }
+  ],
+  "measured_s_excluding_cooling_and_checkpoint_writes": 96.89810233929893,
+  "extraction_s": 0.06869586001266725,
+  "windows": 291,
+  "advance_s": 85.65332965709968,
+  "verification_s": 0.03018653517938219,
+  "max_abs_balance_m3": 7.865147422236873e-11,
+  "transfer": {
+    "bulk_upload_bytes": 4656,
+    "bulk_upload_seconds": 0.098560085,
+    "bulk_download_bytes": 22874184,
+    "bulk_download_seconds": 0.056556437
+  },
+  "outputs": [
+    {
+      "steps": 889,
+      "time_s": 10.0,
+      "storage_m3": 2412.0028416044024,
+      "residual_m3": -2.7284841053187847e-12,
+      "numerical": {
+        "solver_method": "fv1_hancock",
+        "nx": 843,
+        "ny": 1123,
+        "dx": 5.0,
+        "dy": 5.0,
+        "gravity": 9.80665,
+        "dry_depth": 0.0001,
+        "cfl": 0.4,
+        "maximum_dt": 0.01125,
+        "minimum_dt": 1e-06,
+        "stage_boundary_momentum": "velocity_extrapolation",
+        "flux_scheme": "contact_hll",
+        "thin_film_flux_revision": 2,
+        "method": "fv1_hancock",
+        "limiter": "adaptive",
+        "reconstruction": "muscl_ordered_bed_velocity_v2",
+        "integration": "unsplit_hancock_strang_drag",
+        "stage_forcing": {
+          "x": null,
+          "y": null
+        },
+        "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
+        "free_boundary_reconstruction": "one_sided",
+        "manning_precision": "fp32_power"
+      },
+      "rain": 2901.8942202118956,
+      "infiltration": 489.88146811495784,
+      "boundary_inflow": 0.0,
+      "boundary_outflow": 0.00991049253800897,
+      "storage": 2412.002841604403,
+      "residual": -3.2088290358167626e-12,
+      "precision": {
+        "state_storage": "float64",
+        "arithmetic": "mixed",
+        "manning_depth_power": "float32",
+        "face_flux": "fp64",
+        "predictor": "fp64"
+      },
+      "execution_mode": "dense",
+      "cuda_graph": false
+    },
+    {
+      "steps": 889,
+      "time_s": 20.0,
+      "storage_m3": 4824.321299451349,
+      "residual_m3": 4.001776687800884e-11,
+      "numerical": {
+        "solver_method": "fv1_hancock",
+        "nx": 843,
+        "ny": 1123,
+        "dx": 5.0,
+        "dy": 5.0,
+        "gravity": 9.80665,
+        "dry_depth": 0.0001,
+        "cfl": 0.4,
+        "maximum_dt": 0.01125,
+        "minimum_dt": 1e-06,
+        "stage_boundary_momentum": "velocity_extrapolation",
+        "flux_scheme": "contact_hll",
+        "thin_film_flux_revision": 2,
+        "method": "fv1_hancock",
+        "limiter": "adaptive",
+        "reconstruction": "muscl_ordered_bed_velocity_v2",
+        "integration": "unsplit_hancock_strang_drag",
+        "stage_forcing": {
+          "x": null,
+          "y": null
+        },
+        "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
+        "free_boundary_reconstruction": "one_sided",
+        "manning_precision": "fp32_power"
+      },
+      "rain": 5803.788440423746,
+      "infiltration": 979.401064872631,
+      "boundary_inflow": 0.0,
+      "boundary_outflow": 0.06607609972646003,
+      "storage": 4824.321299451349,
+      "residual": 3.971820095038936e-11,
+      "precision": {
+        "state_storage": "float64",
+        "arithmetic": "mixed",
+        "manning_depth_power": "float32",
+        "face_flux": "fp64",
+        "predictor": "fp64"
+      },
+      "execution_mode": "dense",
+      "cuda_graph": false
+    },
+    {
+      "steps": 889,
+      "time_s": 30.0,
+      "storage_m3": 7236.9329493402065,
+      "residual_m3": -7.185008144006133e-11,
+      "numerical": {
+        "solver_method": "fv1_hancock",
+        "nx": 843,
+        "ny": 1123,
+        "dx": 5.0,
+        "dy": 5.0,
+        "gravity": 9.80665,
+        "dry_depth": 0.0001,
+        "cfl": 0.4,
+        "maximum_dt": 0.01125,
+        "minimum_dt": 1e-06,
+        "stage_boundary_momentum": "velocity_extrapolation",
+        "flux_scheme": "contact_hll",
+        "thin_film_flux_revision": 2,
+        "method": "fv1_hancock",
+        "limiter": "adaptive",
+        "reconstruction": "muscl_ordered_bed_velocity_v2",
+        "integration": "unsplit_hancock_strang_drag",
+        "stage_forcing": {
+          "x": null,
+          "y": null
+        },
+        "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
+        "free_boundary_reconstruction": "one_sided",
+        "manning_precision": "fp32_power"
+      },
+      "rain": 8705.682660635595,
+      "infiltration": 1468.5594066094045,
+      "boundary_inflow": 0.0,
+      "boundary_outflow": 0.19030468605624137,
+      "storage": 7236.932949340205,
+      "residual": -7.012077030132957e-11,
+      "precision": {
+        "state_storage": "float64",
+        "arithmetic": "mixed",
+        "manning_depth_power": "float32",
+        "face_flux": "fp64",
+        "predictor": "fp64"
+      },
+      "execution_mode": "dense",
+      "cuda_graph": false
+    }
+  ],
+  "scores": {
+    "legacy": {
+      "peak_m": 0.006347959232198746,
+      "coastal_volume_m3": 0.28856346356377915,
+      "rms_depth_m": 0.00015280122223695173,
+      "maximum_depth_difference_m": 0.00521915668629201,
+      "maximum_peak_difference_m": 0.00521915668629201,
+      "wet_cells": 559984,
+      "wet_class_changes": 1,
+      "end_above_mm": 11951,
+      "peak_above_mm": 11952,
+      "mm_class_changes": 11815
+    },
+    "geometric": {
+      "peak_m": 0.007410726984950638,
+      "coastal_volume_m3": 0.30502060990893415,
+      "rms_depth_m": 0.0001803595140200814,
+      "maximum_depth_difference_m": 0.006281924439043902,
+      "maximum_peak_difference_m": 0.006281924439043902,
+      "wet_cells": 559977,
+      "wet_class_changes": 8,
+      "end_above_mm": 14988,
+      "peak_above_mm": 14992,
+      "mm_class_changes": 14852
+    },
+    "damped": {
+      "peak_m": 0.007270100747829985,
+      "coastal_volume_m3": 0.30055189415096617,
+      "rms_depth_m": 0.00017584682951519046,
+      "maximum_depth_difference_m": 0.00614129820192325,
+      "maximum_peak_difference_m": 0.00614129820192325,
+      "wet_cells": 559979,
+      "wet_class_changes": 6,
+      "end_above_mm": 14468,
+      "peak_above_mm": 14475,
+      "mm_class_changes": 14332
+    },
+    "cuda_damped": {
+      "peak_m": 0.007270100699724094,
+      "coastal_volume_m3": 0.30055189093413354,
+      "rms_depth_m": 0.00017584682936471285,
+      "maximum_depth_difference_m": 0.006141298153817358,
+      "maximum_peak_difference_m": 0.006141298153817358,
+      "wet_cells": 559979,
+      "wet_class_changes": 6,
+      "end_above_mm": 14468,
+      "peak_above_mm": 14475,
+      "mm_class_changes": 14332
+    },
+    "rust_damped": {
+      "peak_m": 0.007270100699758359,
+      "coastal_volume_m3": 0.30055189093378887,
+      "rms_depth_m": 0.00017584682936496663,
+      "maximum_depth_difference_m": 0.006141298153851623,
+      "maximum_peak_difference_m": 0.006141298153851623,
+      "wet_cells": 559979,
+      "wet_class_changes": 6,
+      "end_above_mm": 14468,
+      "peak_above_mm": 14475,
+      "mm_class_changes": 14332
+    },
+    "global": {
+      "peak_m": 0.006347959232198746,
+      "coastal_volume_m3": 0.28856346356377915,
+      "rms_depth_m": 0.00015280122223695173,
+      "maximum_depth_difference_m": 0.00521915668629201,
+      "maximum_peak_difference_m": 0.00521915668629201,
+      "wet_cells": 559984,
+      "wet_class_changes": 1,
+      "end_above_mm": 11951,
+      "peak_above_mm": 11952,
+      "mm_class_changes": 11815
+    },
+    "local": {
+      "peak_m": 0.006347959232198746,
+      "coastal_volume_m3": 0.28856346356377915,
+      "rms_depth_m": 0.00015280122223695173,
+      "maximum_depth_difference_m": 0.00521915668629201,
+      "maximum_peak_difference_m": 0.00521915668629201,
+      "wet_cells": 559984,
+      "wet_class_changes": 1,
+      "end_above_mm": 11951,
+      "peak_above_mm": 11952,
+      "mm_class_changes": 11815
+    },
+    "0.18": {
+      "peak_m": 0.005683671224429462,
+      "coastal_volume_m3": 0.26939454951859476,
+      "rms_depth_m": 0.00013452891010530104,
+      "maximum_depth_difference_m": 0.004554868678522727,
+      "maximum_peak_difference_m": 0.004554868678522727,
+      "wet_cells": 559985,
+      "wet_class_changes": 0,
+      "end_above_mm": 9944,
+      "peak_above_mm": 9945,
+      "mm_class_changes": 9808
+    },
+    "0.09": {
+      "peak_m": 0.003167803809361515,
+      "coastal_volume_m3": 0.22236868269057097,
+      "rms_depth_m": 6.494809983064724e-05,
+      "maximum_depth_difference_m": 0.0020653149022243147,
+      "maximum_peak_difference_m": 0.0020653149022243147,
+      "wet_cells": 559985,
+      "wet_class_changes": 0,
+      "end_above_mm": 3103,
+      "peak_above_mm": 3103,
+      "mm_class_changes": 2967
+    },
+    "0.045": {
+      "peak_m": 0.0020745131730624043,
+      "coastal_volume_m3": 0.20119600366847668,
+      "rms_depth_m": 2.6672756900615682e-05,
+      "maximum_depth_difference_m": 0.0008257401582273385,
+      "maximum_peak_difference_m": 0.0008257401582273385,
+      "wet_cells": 559985,
+      "wet_class_changes": 0,
+      "end_above_mm": 692,
+      "peak_above_mm": 692,
+      "mm_class_changes": 556
+    },
+    "0.0225": {
+      "peak_m": 0.0016494360613495006,
+      "coastal_volume_m3": 0.19307158582765965,
+      "rms_depth_m": 8.116900448945072e-06,
+      "maximum_depth_difference_m": 0.0002402322111453607,
+      "maximum_peak_difference_m": 0.0002402322111453607,
+      "wet_cells": 559985,
+      "wet_class_changes": 0,
+      "end_above_mm": 209,
+      "peak_above_mm": 209,
+      "mm_class_changes": 73
+    },
+    "0.01125": {
+      "peak_m": 0.0014599047006040743,
+      "coastal_volume_m3": 0.19030468605624137,
+      "rms_depth_m": 0.0,
+      "maximum_depth_difference_m": 0.0,
+      "maximum_peak_difference_m": 0.0,
+      "wet_cells": 559985,
+      "wet_class_changes": 0,
+      "end_above_mm": 136,
+      "peak_above_mm": 136,
+      "mm_class_changes": 0
+    }
+  },
+  "steps": 2667,
+  "loop_seconds": 84.70078852099999,
+  "rejected_cfl_trials": 0,
+  "host_state_syncs": 291,
+  "balance_check_seconds": 0.750078261
+}

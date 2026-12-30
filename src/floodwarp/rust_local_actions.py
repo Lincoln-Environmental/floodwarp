@@ -55,7 +55,7 @@ def _samples(solver, observations):
 
 
 class LocalTrajectory:
-    """Read-only snapshot of explicit hydraulics under one forcing configuration.
+    """Read-only snapshot of single-rate hydraulics under one forcing configuration.
 
     The public boundary vector follows faces.boundary_value. Entries are stage
     (m), per-face discharge (m³/s) or friction slope, according to boundary

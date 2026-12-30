@@ -575,8 +575,8 @@ decision itself is returned. Prescribed-clock instability raises an error.
 Local derivatives include all ten explicit substeps, shared mean
 interface discharge, signed momentum, bed force and coupling to the
 pressure solve. Band membership stays fixed for differentiation.
-Tiled trajectories and refined pressure remain forward-only. See the
-signed-grid section below for refined explicit trajectories.
+Tiled trajectories remain forward only. See the signed-grid section
+below for refined explicit and pressure trajectories.
 
 The small regression `test_gravity_trajectory_transpose_across_method_changes`
 checks a reflected wave, multiple gauges, one retained checkpoint, a
@@ -784,8 +784,9 @@ available for comparison.
 
 ## Signed-grid Vulkan derivatives
 
-For single-rate explicit Hancock on a local mesh, create the solver
-with `create_local_solver(grid, device="vulkan:0")`. Set the initial
+For single-rate Hancock on a local mesh, create the solver with
+`create_local_solver(grid, device="vulkan:0")`. Add `implicit_gravity=True`
+and optionally a boolean `pressure_mask` to project the channel. Set the initial
 water and momentum, source rates and boundary conditions as usual.
 The direct release worker accepts the same physical controls and
 observation rows as the [Rust CPU implementation](docs/rust_cpu.md).
@@ -820,8 +821,16 @@ raises an error. Start a fresh adaptive trajectory outside the derivative
 call if a new clock is needed. The live model remains unchanged.
 The budget includes the root. A smaller budget increases recomputation.
 Use a realistic `max_steps` to limit clock allocation.
-Signed-grid pressure and subcycling currently support forward execution
-only. For derivatives of structured pressure see the sections above.
+
+Both `pressure_preconditioner="packed"` and `"diagonal"` use the
+converged pressure equation. Tangents include changes in conductance and
+provisional face discharge. The reverse uses the same symmetric operator,
+including area scaling on unequal leaves. The active pressure faces and
+viscosity branches are fixed at the current trial. Inspect
+`pressure_solves`, `pressure_iterations` and `pressure_max_residual_ratio`
+in the trajectory and each action's diagnostics. Action totals include
+any primal replay. Signed-grid subcycling and automatic switching currently
+support forward execution only.
 
 Run `benchmarks.rust_local_actions.measure("vulkan:0")` on a physical
 adapter to check the prepared 304,552-leaf river. Use `"rust:cpu"`
