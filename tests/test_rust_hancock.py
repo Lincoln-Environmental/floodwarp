@@ -529,3 +529,58 @@ def test_unmet_contact_derivative_and_dry_rain_knots(device):
         model.set_rainfall_hyetograph(times_s=times, rates_m_s=np.full(3, 1.e-4))
         model.restore_device_state(state=checkpoint)
         np.testing.assert_array_equal(model.capture_state()["rain_rates"], np.zeros(3))
+
+
+@installed
+@pytest.mark.parametrize("gravity", [False, True])
+def test_rust_refined_gauge_history(gravity):
+    """A late step limit restores the state, ledger, clock and worker."""
+    from floodwarp import RectilinearGrid, as_local_grid, create_local_solver
+
+    grid = as_local_grid(RectilinearGrid.uniform(nx=32, ny=8, dx=1.))
+    depth = 1.+.01*np.sin(.2*grid.centres[:, 0])
+    if not gravity:
+        depth[grid.centres[:, 1] > 1.] = 0.
+    options = dict(device="rust:cpu", implicit_gravity=gravity, auto_switch=gravity,
+                   maximum_dt=.2, threads=4)
+    cells = [16, 127, 16]
+    faces = [8, 9]
+    gauges = [("depth", cells), ("hv", cells), ("infiltration", cells), ("volume", faces)]
+    times = [.12, .35, .6]
+    expected = []
+    cumulative = np.zeros(1)
+    with create_local_solver(grid, **options) as reference:
+        reference.set_water_depth(depth)
+        reference.set_source_rates(rain=.0001 if gravity else 0., infil=.00001)
+        for t in times:
+            reference.run_device_loop(duration=t-reference.time, sparse=not gravity)
+            q = reference.get_conservative_state().copy()
+            totals = reference.cells.totals.numpy().copy()
+            cumulative = cumulative + reference.get_interval_face_volumes()
+            expected.append(np.r_[q[cells, 0], q[cells, 2], totals[cells, 1], cumulative[faces]])
+        steps = reference.steps
+
+    with create_local_solver(grid, **options) as solver:
+        solver.set_water_depth(depth)
+        solver.set_source_rates(rain=.0001 if gravity else 0., infil=.00001)
+        stats = solver.run_gauges(times=times, gauges=gauges, sparse=not gravity)
+        assert stats["backend"] == "rust_cpu"
+        if gravity:
+            assert stats["pressure_solves"] > 0
+            assert len(stats["schedules"]) >= len(times)
+            np.testing.assert_allclose([event["elapsed_s"] for event in stats["schedules"]], [0., *times[:-1]])
+        assert sum(stats["window_steps"]) == solver.steps == steps
+        np.testing.assert_allclose(stats["gauges"], expected, atol=1.e-13, rtol=0.)
+        np.testing.assert_array_equal(solver.get_conservative_state(), q)
+        ledger = solver.get_interval_face_volumes().copy()
+        np.testing.assert_allclose(ledger, cumulative, atol=1.e-13, rtol=0.)
+        assert np.max(np.abs(ledger)) > 0.
+        worker = solver._plan
+        with pytest.raises(RuntimeError, match="local step limit"):
+            solver.run_gauges(times=[.601, .8], gauges=gauges, max_steps=1, sparse=not gravity)
+        assert solver.time == .6 and solver.steps == steps and solver._plan is worker
+        np.testing.assert_array_equal(solver.get_conservative_state(), q)
+        np.testing.assert_array_equal(solver.cells.totals.numpy(), totals)
+        np.testing.assert_array_equal(solver.get_interval_face_volumes(), ledger)
+        solver.run_gauges(times=[.65], gauges=gauges, sparse=not gravity)
+        assert solver.time == .65

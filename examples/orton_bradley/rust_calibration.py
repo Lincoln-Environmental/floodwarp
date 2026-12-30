@@ -37,18 +37,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--optimizer", choices=("model-optimizers", "scipy"), default="model-optimizers")
+    parser.add_argument("--windows", type=int, default=1, help="Output every 0.68 s after the shared spin-up")
     parser.add_argument("--iterations", type=int, default=12)
     parser.add_argument("--output", type=Path, default=Path("cpu-calibration.json"))
     args = parser.parse_args()
-    if args.iterations < 1:
-        parser.error("iterations must be positive")
+    if min(args.iterations, args.windows) < 1:
+        parser.error("iterations and windows must be positive")
     optimizer = scipy_fit if args.optimizer == "scipy" else None
     gradient = check_gradient(args.directory, device="rust:cpu", budget=2)
     print("gradient", json.dumps(gradient), flush=True)
-    fit = recover(args.directory, device="rust:cpu", optimizer=optimizer, iterations=args.iterations)
+    fit = recover(args.directory, device="rust:cpu", optimizer=optimizer, iterations=args.iterations,
+                  windows=args.windows)
     fit.update(gradient=gradient, optimizer=args.optimizer)
     assert fit["active_cells"] == 559985 and fit["control_nodes"] == 674
     assert fit["iterations"] > 0
+    if args.windows > 2:
+        for row in fit["evaluations"]:
+            stats = row["diagnostics"]
+            assert stats["reverse_intervals"] < args.windows
+            assert stats["reverse_replay_steps"] >= stats["steps"]
     args.output.write_text(json.dumps(fit, indent=2)+"\n", encoding="utf-8")
     print("calibration", json.dumps(fit), flush=True)
 

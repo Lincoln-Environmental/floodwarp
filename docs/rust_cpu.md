@@ -126,6 +126,14 @@ neighbours. It expands the list before the next trial if water enters a new
 cell. Use get_interval_face_volumes for the last interval, or the standard
 step_with_receipt for coupling one accepted water step.
 
+Use `solver.run_gauges(times=[60., 120.], gauges=[("depth", [10, 12]),
+("volume", [7])])` for sparse local observations under the current
+forcing. Times are absolute and strictly increasing. The result contains
+one row per window under `gauges`. Volumes start at the beginning of
+the request, while the four cell ledgers remain cumulative across calls.
+The worker sends one final state. All windows share the step limit. A
+failed hydraulic window restores the starting state and previous ledger.
+
 The local solver mirrors accepted cell state and cumulative quantities
 to FloodWarp at the end of each interval so existing checkpoint and
 transport workflows can use them. The loop_seconds field excludes this
@@ -181,7 +189,11 @@ fixes the state after 30 s and fits log multipliers for Manning roughness
 and initial infiltration capacity over the next 0.68 s. The observations
 are synthetic. The reported withheld errors use separate spatial blocks.
 The output separates parameter binding, forward and reverse actions,
-gradient projection and optimisation time.
+gradient projection and optimisation time. Use `--windows 6 --iterations 6`
+to fit the series at 0.68 s intervals through 34.08 s. The two saved
+roots split the series. Each native reverse injects its observations at
+the corresponding accepted times. Reported component errors combine
+all observation times, with the same spatial holdout at every time.
 
 ## CPU qualification results
 

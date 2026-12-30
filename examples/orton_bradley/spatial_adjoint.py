@@ -35,8 +35,10 @@ def rms(error):
     return np.sqrt(np.mean(error**2, axis=-1)).tolist()
 
 
-def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None):
+def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, windows=1):
     """Fit Manning and initial infiltration capacity using Model Optimizers."""
+    if type(windows) is not int or windows < 1:
+        raise ValueError("Expected a positive number of observation windows")
     if optimizer is None:
         from model_optimizer.adjoint import calibrate_adjoint
         optimizer = calibrate_adjoint
@@ -72,7 +74,9 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None):
         train = rng.choice(active[~held], size=4096, replace=False)
         test = rng.choice(active[held], size=1024, replace=False)
         nodes = np.r_[train, test]
-        rows = [Observation(30.68, nodes, "q", component) for component in range(3)]
+        times = [30.+.68*(k+1) for k in range(windows)]
+        rows = [Observation(t, nodes, "q", component) for t in times for component in range(3)]
+        receipt["observation_times"] = times
         receipt.update(active_cells=len(active), control_nodes=count, training=len(train),
                        withheld=len(test), evaluations=[])
         clock = None
@@ -93,8 +97,8 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None):
             targets = op.predictions.copy()
         # Scales condition depth and momentum residuals. The held observations
         # have zero weight and are never used for optimisation or stopping.
-        weights = np.zeros((3, len(nodes)))
-        weights[:, :len(train)] = np.array([2.e6, 2.e5, 2.e5])[:, None]
+        weights = np.zeros((3*windows, len(nodes)))
+        weights[:, :len(train)] = np.tile([2.e6, 2.e5, 2.e5], windows)[:, None]
 
         def evaluate(parameters, observed, weights):
             started = perf_counter()
@@ -111,10 +115,12 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None):
                 reverse = perf_counter()
                 g = np.stack([grad[key][active] for key in ("manning", "f0")])
                 projected = (mapping.T @ (g*factors).T).T.ravel()
-                errors = residual.reshape(3, -1)
+                errors = residual.reshape(windows, 3, len(nodes))
+                train_errors = errors[:, :, :len(train)].transpose(1, 0, 2).reshape(3, -1)
+                test_errors = errors[:, :, len(train):].transpose(1, 0, 2).reshape(3, -1)
                 row = dict(binding_s=ready-started, forward_s=forward-ready, reverse_s=reverse-forward,
                            projection_s=perf_counter()-reverse, transfers=solver.take_transfers(),
-                           train_rms=rms(errors[:, :len(train)]), withheld_rms=rms(errors[:, len(train):]),
+                           train_rms=rms(train_errors), withheld_rms=rms(test_errors),
                            log_parameter_rms=rms(log_values-truth), diagnostics=op.diagnostics)
                 receipt["evaluations"].append(row)
                 print(len(receipt["evaluations"]), row["train_rms"], row["reverse_s"], flush=True)
