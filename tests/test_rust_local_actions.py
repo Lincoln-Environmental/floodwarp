@@ -224,7 +224,7 @@ def test_sparse_pressure_windows():
                 implicit_gravity=True, pressure_mask=channel)
     with create_local_solver(grid, **opts) as full, create_local_solver(grid, **opts) as compact:
         for solver in (full, compact):
-            solver.set_water_depth(np.where(channel, 1.-inputs["bed"], 0.))
+            solver.set_water_depth(np.where(channel, 1.-inputs["bed"]+.005*np.cos(y), 0.))
         gauges = [("depth", np.arange(grid.n)), ("volume", np.arange(full.faces.axis.size))]
         for t, rain in ((0., 0.), (.48, np.where((y > 5) & (x < 4), .002, 0.))):
             for solver in (full, compact):

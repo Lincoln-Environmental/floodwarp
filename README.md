@@ -7,6 +7,26 @@ and limitations. They are excluded from the main release artifacts. See
 [development scope](docs/DEVELOPMENT.md), [static controls](validation/static_review/REPORT.md)
 and [reconstruction investigation](validation/static_reconstruction_review/REPORT.md).
 
+## Native Rust CPU hydraulics
+
+Use `device="rust:cpu"` with `solver_method="hancock"` on structured
+or refined local models. The worker advances complete intervals on a
+persistent CPU pool. Four threads are the default. Use `threads=1` for
+serial comparisons. No graphics driver is required.
+
+Build the CPU wheel in the same Python environment as FloodWarp from a
+sibling GPU Execution checkout with stable Rust and a system linker.
+
+```sh
+GPU_EXECUTION_NATIVE_WHEEL=cpu python -m pip install ../Gpu-execution
+python -m pip install .
+```
+
+See [the CPU guide](docs/rust_cpu.md) for restart, sparse pressure,
+subcycling, fixed-clock derivatives, measured scaling and model limitations.
+The guide distinguishes matched solver comparisons from differences
+caused by choosing another timestep or integration method.
+
 ## Direct Vulkan on structured Hancock models
 
 Install the GPU Execution direct release wheel alongside FloodWarp. Build
