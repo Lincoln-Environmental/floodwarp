@@ -16,6 +16,7 @@ on:
       - validation/rust_cpu.py
       - examples/orton_bradley/rust_cpu.py
       - examples/orton_bradley/rust_coast.py
+      - examples/orton_bradley/rust_desktop.py
       - examples/orton_bradley/rust_resolution.py
       - examples/orton_bradley/rust_calibration.py
       - tests/test_rust_hancock.py
@@ -97,8 +98,9 @@ jobs:
           cd "$RUNNER_TEMP"
           PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_inverse --optimizer scipy --fixed-clock
       - name: Matched Orton Bradley qualification on request
-        if: inputs.orton || contains(github.event.head_commit.message, '[resolution-cpu]') || contains(github.event.head_commit.message, '[coast-cpu]') || contains(github.event.head_commit.message, '[orton-cpu]') || contains(github.event.head_commit.message, '[calibrate-cpu]') || contains(github.event.head_commit.message, '[extended-cpu]')
+        if: inputs.orton || contains(github.event.head_commit.message, '[desktop-cpu]') || contains(github.event.head_commit.message, '[resolution-cpu]') || contains(github.event.head_commit.message, '[coast-cpu]') || contains(github.event.head_commit.message, '[orton-cpu]') || contains(github.event.head_commit.message, '[calibrate-cpu]') || contains(github.event.head_commit.message, '[extended-cpu]')
         env:
+          DESKTOP: ${{ contains(github.event.head_commit.message, '[desktop-cpu]') }}
           RESOLUTION: ${{ contains(github.event.head_commit.message, '[resolution-cpu]') }}
           COAST: ${{ contains(github.event.head_commit.message, '[coast-cpu]') }}
           RESCALE: ${{ contains(github.event.head_commit.message, '[rescale-cpu]') }}
@@ -115,6 +117,10 @@ jobs:
           tar -xzf orton_bradley_v0.1.0.tar.gz
           (cd orton_bradley_v0.1.0 && sha256sum -c SHA256SUMS)
           export PYTHONPATH="$GITHUB_WORKSPACE"
+          if [[ "$DESKTOP" == true ]]; then
+            python -m examples.orton_bradley.rust_desktop --export orton_bradley_v0.1.0 "$GITHUB_WORKSPACE/orton-start.npz"
+            if [[ "$RESCALE" != true ]]; then exit 0; fi
+          fi
           if [[ "$RESOLUTION" == true ]]; then
             python -m examples.orton_bradley.rust_resolution orton_bradley_v0.1.0
             exit 0
@@ -138,6 +144,13 @@ jobs:
           else
             python -m examples.orton_bradley.rust_cpu orton_bradley_v0.1.0 qualified --qualify
           fi
+      - uses: actions/upload-artifact@v7
+        if: contains(github.event.head_commit.message, '[desktop-cpu]')
+        with:
+          name: orton-start
+          path: orton-start.npz
+          if-no-files-found: error
+          retention-days: 1
       - name: Analytical and wetting references
         run: |
           cd "$RUNNER_TEMP"
@@ -189,3 +202,42 @@ jobs:
           python -m pip install 'shapely>=2.0'
           cd "$RUNNER_TEMP"
           PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_cpu restart --start-hour 431 --hours 48
+
+  desktop:
+    needs: installed
+    if: contains(github.event.head_commit.message, '[desktop-cpu]')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    env:
+      GPU_EXECUTION_NATIVE_WHEEL: cpu
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: pdurney93/Gpu-execution
+          ref: 2080a19036939d3f6ff5e8d1c5a10a544f1e0ffe
+          persist-credentials: false
+          path: peer
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v8
+        with:
+          name: orton-start
+      - run: rustc -Vv
+      - if: runner.os == 'macOS'
+        run: sysctl -n machdep.cpu.brand_string
+      - if: runner.os == 'Windows'
+        run: Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors
+      - run: python -m pip install ./peer psutil
+      - run: python -I examples/orton_bradley/rust_desktop.py orton-start.npz

@@ -409,6 +409,19 @@ The first 180 s took 57.66 s. The number of accepted steps per minute
 grew from 236 to 774 as the flood developed. Never extrapolate the
 dry start at a constant simulated-time rate.
 
+The [30-minute Orton replay](../examples/orton_bradley/rust_coast.json)
+ran on a Xeon Platinum 8370C with four logical processors. The loop took
+815.45 s for 19,608 accepted steps and one rejection. Every minute the
+212 coastal face integrals agreed with net boundary exchange. The highest
+one-minute mean was 17.775 m³/s over minutes 23 to 24. Peak depth reached
+3.442 m and 14,049 cells reached 10 cm. The final budget in m³ was
+267,798.83 rain less 82,877.38 infiltration and 14,491.18 discharge,
+leaving 170,430.27 stored. The largest absolute residual was 6.99e-10 m³.
+Saving the 246 MB checkpoint at minute 29 cost 2.21 s. Loading took 0.88 s
+plus 0.68 s to prepare a new worker. The last minute reproduced all 27
+arrays exactly. Run `python -m examples.orton_bradley.rust_coast DIRECTORY`
+with the extracted v0.1.0 directory.
+
 The [refined automatic run](../benchmarks/rust_automatic.json) on the
 same machine used 5,378 outer steps, 1,067 fast substeps and 1,011
 pressure solves. The complete hydraulic loop took 57.50 s, including
