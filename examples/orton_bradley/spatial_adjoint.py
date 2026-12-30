@@ -35,10 +35,12 @@ def rms(error):
     return np.sqrt(np.mean(error**2, axis=-1)).tolist()
 
 
-def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, windows=1):
+def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, windows=1, checkpoint_budget=2):
     """Fit Manning and initial infiltration capacity using Model Optimizers."""
     if type(windows) is not int or windows < 1:
         raise ValueError("Expected a positive number of observation windows")
+    if type(checkpoint_budget) is not int or checkpoint_budget < 1:
+        raise ValueError("Expected a positive checkpoint budget")
     if optimizer is None:
         from model_optimizer.adjoint import calibrate_adjoint
         optimizer = calibrate_adjoint
@@ -76,6 +78,7 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
         nodes = np.r_[train, test]
         times = [30.+.68*(k+1) for k in range(windows)]
         rows = [Observation(t, nodes, "q", component) for t in times for component in range(3)]
+        receipt["checkpoint_budget"] = checkpoint_budget
         receipt["observation_times"] = times
         receipt.update(active_cells=len(active), control_nodes=count, training=len(train),
                        withheld=len(test), evaluations=[])
@@ -92,7 +95,7 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
             return factors
 
         bind(truth)
-        with solver.record_trajectory(rows, checkpoint_budget=2, linearize=True) as op:
+        with solver.record_trajectory(rows, checkpoint_budget=checkpoint_budget, linearize=True) as op:
             clock = op.schedule.copy()
             targets = op.predictions.copy()
         # Scales condition depth and momentum residuals. The held observations
@@ -106,7 +109,7 @@ def recover(directory, *, iterations=12, device="vulkan:0", optimizer=None, wind
             log_values = (mapping @ parameters.reshape(2, count).T).T
             factors = bind(log_values)
             ready = perf_counter()
-            with solver.record_trajectory(rows, checkpoint_budget=2, linearize=True) as op:
+            with solver.record_trajectory(rows, checkpoint_budget=checkpoint_budget, linearize=True) as op:
                 np.testing.assert_array_equal(op.schedule, clock)
                 forward = perf_counter()
                 residual = op.predictions-observed

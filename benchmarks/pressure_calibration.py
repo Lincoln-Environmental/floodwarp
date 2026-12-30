@@ -9,9 +9,11 @@ from floodwarp import create_overland_solver
 from floodwarp.hydraulic_adjoint import Observation
 
 
-def fit_pool(device, *, iterations=20, before_run=None):
+def fit_pool(device, *, iterations=20, before_run=None, optimizer=None):
     """Estimate spatial log multipliers and withhold the final observation time."""
-    from model_optimizer.adjoint import calibrate_adjoint
+    if optimizer is None:
+        from model_optimizer.adjoint import calibrate_adjoint
+        optimizer = calibrate_adjoint
 
     started = perf_counter()
     ny, nx = 24, 48
@@ -95,7 +97,7 @@ def fit_pool(device, *, iterations=20, before_run=None):
                                    diagnostics=trajectory.diagnostics.copy()))
                 return trajectory.predictions.copy(), gradient
 
-        result = calibrate_adjoint(evaluate=evaluate, initial=np.zeros(2*count),
+        result = optimizer(evaluate=evaluate, initial=np.zeros(2*count),
                                    lower=np.full(2*count, -.5), upper=np.full(2*count, .5),
                                    observed=target, weights=weight, prior_precision=prior_precision,
                                    max_iterations=iterations)

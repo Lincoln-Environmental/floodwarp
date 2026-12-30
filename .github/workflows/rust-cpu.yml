@@ -6,6 +6,7 @@ on:
       - src/floodwarp/rust_hancock.py
       - src/floodwarp/rust_local.py
       - benchmarks/rust_cpu.py
+      - benchmarks/rust_inverse.py
       - validation/rust_cpu.py
       - examples/orton_bradley/rust_cpu.py
       - examples/orton_bradley/rust_calibration.py
@@ -54,6 +55,11 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           python -I -m pytest --import-mode=importlib -q "$GITHUB_WORKSPACE/tests/test_rust_hancock.py"
+      - name: Synthetic pressure calibration on request
+        if: contains(github.event.head_commit.message, '[pool-cpu]')
+        run: |
+          cd "$RUNNER_TEMP"
+          PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_inverse --optimizer scipy
       - name: Matched Orton Bradley qualification on request
         if: inputs.orton || contains(github.event.head_commit.message, '[orton-cpu]') || contains(github.event.head_commit.message, '[calibrate-cpu]') || contains(github.event.head_commit.message, '[extended-cpu]')
         env:

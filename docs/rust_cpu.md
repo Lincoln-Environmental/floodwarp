@@ -211,6 +211,17 @@ roots split the series. Each native reverse injects its observations at
 the corresponding accepted times. Reported component errors combine
 all observation times, with the same spatial holdout at every time.
 
+Use `--checkpoints 8` to allow more saved states. The
+[paired six-output comparison](https://github.com/pdurney93/Gpu-execution/blob/main/platform/results/surface-cpu/series.json)
+also seeds face discharge and integrated coastal volumes. On a Xeon
+6975P-C with four logical CPUs the reverse time fell from 23.61 to
+19.64 s with eight slots. The number of recomputed steps fell from 156
+to 42. The larger budget allowed six roots and two replay slots.
+Tracked array payload during the pullback rose from 1.36 to 1.85 GB,
+including resident snapshots. This excludes allocator overhead, host
+arrays and the Python process. The 93,816 samples and all five gradient
+fields matched exactly at both budgets.
+
 The [six-output fit](../examples/orton_bradley/rust_series.json) held out
 1,024 gauges in whole spatial blocks. On EPYC 7763 each of the nine
 evaluations averaged 0.161 s binding, 1.632 s forward, 34.571 s reverse
