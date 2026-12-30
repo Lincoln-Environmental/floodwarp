@@ -624,3 +624,20 @@ gradients were identical. The pressure variant used 214 accepted steps
 including 26 pressure steps, with a transpose discrepancy of 1.35e-12.
 These checks measure repeated work and transfer counts. They do not
 measure physical GPU speed.
+
+### Native stage and free-face options
+
+The installed direct Vulkan and Rust workers support dense hydraulic
+actions for `stage_boundary_momentum="discharge_extrapolation"` and
+`"characteristic"` as well as the default velocity extrapolation. The
+characteristic law differentiates the outgoing invariant and the active
+sonic or imposed-stage branch. A supercritical outlet ignores the imposed
+stage. Supercritical inflow and wetting a dry cell by stage alone require
+additional information and raise an error. Use explicit Hancock for
+`flux_scheme="low_froude_hll"` or `free_boundary_reconstruction="constant"`.
+The pressure path retains one-sided reconstruction and contact HLL.
+
+`test_native_face_options_derivatives` probes initial state, terrain and
+both exterior x-face stages against central differences and a transpose
+identity on the accepted clock. Branch changes at a dry threshold, a
+sonic limit or a flow reversal are outside that linearisation.

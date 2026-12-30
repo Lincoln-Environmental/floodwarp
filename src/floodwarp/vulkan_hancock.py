@@ -46,10 +46,12 @@ class VulkanHancock(HancockSolver):
         self.device = "vulkan:0"
 
     def _validate_native_scheme(self):
-        if (self.flux_scheme != "contact_hll" or self.free_boundary_reconstruction != "one_sided"
-                or self.stage_boundary_momentum != "velocity_extrapolation" or self._mixed_flux
-                or self._mixed_predictor):
-            raise NotImplementedError("Vulkan requires FP64 contact-HLL, one-sided free faces and velocity extrapolation")
+        if self.flux_scheme not in ("contact_hll", "low_froude_hll") or self._mixed_flux or self._mixed_predictor:
+            raise NotImplementedError("Vulkan requires FP64 contact-HLL or low-Froude HLL")
+        if ((self.flux_scheme != "contact_hll" or self.free_boundary_reconstruction != "one_sided"
+             or self.stage_boundary_momentum != "velocity_extrapolation")
+                and not getattr(self._surface, "supports_face_options", False)):
+            raise RuntimeError("Update GPU Execution for the selected Vulkan boundary law")
 
     def _allocate_pressure(self, local_switching):
         # The worker allocates shared pressure and band scratch after input binding.

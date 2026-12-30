@@ -388,12 +388,19 @@ def test_pressure_clock_jvp_and_pullback(local, shape, targets, include_bed):
         np.testing.assert_allclose(op.replay(controls={}), op.predictions, rtol=1.e-11, atol=1.e-12)
 
 
-@installed
+native_devices = pytest.mark.parametrize("device", [
+    pytest.param("rust:cpu", marks=installed),
+    pytest.param("vulkan:0", marks=pytest.mark.skipif(
+        os.getenv("FLOODWARP_VULKAN") != "1", reason="requires direct Vulkan wheel")),
+])
+
+
+@native_devices
 @pytest.mark.parametrize("momentum,scheme", [
     ("discharge_extrapolation", "low_froude_hll"),
     ("characteristic", "contact_hll"),
 ])
-def test_cpu_face_options(momentum, scheme):
+def test_native_face_options(device, momentum, scheme):
     y, x = np.indices((9, 43))
     levels = np.full((9, 44), .77)
     edges = np.zeros_like(levels, dtype=np.int32)
@@ -404,7 +411,8 @@ def test_cpu_face_options(momentum, scheme):
     options = dict(stage_boundary_momentum=momentum, free_boundary_reconstruction="constant",
                    flux_scheme=scheme)
     reference = create_overland_solver(device="cpu", **geometry, **options)
-    with create_overland_solver(device="rust:cpu", execution_mode="compact", **geometry, **options) as solver:
+    mode = "compact" if device == "rust:cpu" else "tiles"
+    with create_overland_solver(device=device, execution_mode=mode, **geometry, **options) as solver:
         for model in (reference, solver):
             model.set_water_depth(depth=.75+.002*x)
             model.set_momentum(hu=.04+.0008*x, hv=.003*y)
@@ -420,12 +428,12 @@ def test_cpu_face_options(momentum, scheme):
                                        atol=1.e-11, rtol=1.e-10)
 
 
-@installed
-def test_characteristic_requires_incoming_momentum():
+@native_devices
+def test_characteristic_requires_incoming_momentum(device):
     shape = (3, 5)
     edges = np.zeros((3, 6), dtype=np.int32)
     edges[:, 0] = 3
-    with create_overland_solver(device="rust:cpu", nx=5, ny=3, dx=1., dy=1.,
+    with create_overland_solver(device=device, nx=5, ny=3, dx=1., dy=1.,
                                 bed_elevation=np.zeros(shape), active_mask=np.ones(shape, bool),
                                 stage_boundary_momentum="characteristic") as solver:
         solver.set_boundary_type_qx(boundary_type=edges)
@@ -436,3 +444,54 @@ def test_characteristic_requires_incoming_momentum():
         solver.restore_device_state(state=initial)
         assert solver.time == 0.
         np.testing.assert_array_equal(solver.get_water_depth(), np.zeros(shape))
+
+
+@native_devices
+@pytest.mark.parametrize("law,scheme", [
+    ("discharge_extrapolation", "low_froude_hll"),
+    ("characteristic", "contact_hll"),
+])
+def test_native_face_options_derivatives(device, law, scheme):
+    """Probe both normals, including a sonic outlet, using the accepted clock."""
+    from floodwarp.hydraulic_adjoint import Observation
+
+    ny, nx = 7, 19
+    rng = np.random.default_rng(692)
+    y, x = np.indices((ny, nx))
+    bed = .001*(x+y)+.0002*rng.normal(size=x.shape)
+    depth = .75+.002*x+.001*rng.normal(size=x.shape)
+    kind = np.zeros((ny, nx+1), dtype=np.int32)
+    kind[:, 0] = kind[:, -1] = 3
+    levels = np.full(kind.shape, .785)
+    if law == "characteristic":
+        levels[:2, -1] = .12
+    left = np.arange(ny)*nx
+    nodes = np.r_[left, left+nx-1, left+3]
+    faces = np.arange(ny)*(nx+1)
+    rows = [Observation(.05, nodes), Observation(.10, nodes, "q", 1),
+            Observation(.10, nodes, "q", 2), Observation(.10, np.r_[faces, faces+nx], "volume_x")]
+    with create_overland_solver(device=device, nx=nx, ny=ny, dx=2., dy=2., active_mask=x >= 0,
+                                explicit_maximum_dt=.025, execution_mode="dense", bed_elevation=bed,
+                                manning_precision="fp64", stage_boundary_momentum=law,
+                                flux_scheme=scheme) as model:
+        model.set_water_depth(depth=depth)
+        model.set_momentum(hu=.04+.0008*x+.001*rng.normal(size=x.shape),
+                           hv=.003*y+.001*rng.normal(size=x.shape))
+        model.set_boundary_type_qx(boundary_type=kind)
+        model.set_boundary_stage_qx(stage=levels)
+        q = model.get_conservative_state().reshape(-1, 3).copy()
+        with model.record_trajectory(rows, linearize=True, checkpoint_budget=1) as op:
+            direction = dict(q=.001*rng.normal(size=q.shape), stages_x=.01*rng.normal(size=levels.shape),
+                             bed=.0002*rng.normal(size=x.shape))
+            seed = rng.normal(size=op.predictions.size)
+            tangent = op.jvp(direction)
+            gradient = op.vjp(seed, fields=direction)
+            dot = sum(gradient[key].ravel() @ d.ravel() for key, d in direction.items())
+            np.testing.assert_allclose(tangent @ seed, dot, rtol=1.e-8, atol=1.e-11)
+            base = dict(q=q, stages_x=levels, bed=bed)
+            values = []
+            eps = 1.e-5
+            for amount in (eps, -eps):
+                controls = {key: base[key]+amount*d for key, d in direction.items()}
+                values.append(op.replay(controls=controls))
+            np.testing.assert_allclose(tangent, (values[0]-values[1])/(2*eps), rtol=1.e-5, atol=1.e-8)
