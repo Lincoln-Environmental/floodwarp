@@ -19,7 +19,7 @@ def test_unsupported_vulkan_methods_are_explicit():
 hardware = pytest.mark.skipif(os.environ.get("FLOODWARP_VULKAN") != "1", reason="requires FP64 Vulkan")
 
 
-def storm(device, *, timestep_predictor="legacy"):
+def storm(device, **options):
     y, x = np.indices((8, 29))
     terrain = terrain_from_array(elevation=0.002 * (x + y), dx=1.1, dy=1.5,
                                  row_order="south_to_north", vertical_datum="local")
@@ -27,10 +27,9 @@ def storm(device, *, timestep_predictor="legacy"):
     west[:, 0] = 3
     west[:, -1] = 1
     model = create_model(terrain=terrain, device=device, initial_depth=np.where(x < 8, 0.2, 0.0),
-                         timestep_predictor=timestep_predictor,
                          rainfall_series=([0., 0.3, 0.9], [0., 0.001, 0.]),
                          rainfall_end_behavior="finite_support", stage_datum="local", boundary_qx=west,
-                         stage_series_qx=([0., 0.5, 2.], [0.2, 0.4, 0.2]), explicit_maximum_dt=0.25)
+                         stage_series_qx=([0., 0.5, 2.], [0.2, 0.4, 0.2]), explicit_maximum_dt=0.25, **options)
     model.solver.set_exponential_infiltration(f0=1.e-4, fd=0.002, conductivity=2.e-5)
     model.solver.set_rainfall_spatial_multiplier(multiplier=0.5 + 0.01*x)
     return model
@@ -347,13 +346,17 @@ def test_initial_state_trial_updates_inventory_only_for_trial():
 
 
 @hardware
-@pytest.mark.skipif(os.environ.get("FLOODWARP_CUDA_RESTART") != "1", reason="requires NVIDIA Warp")
-def test_resident_control_trials_against_native_tangent_and_reverse():
+@pytest.mark.parametrize("reference_device,predictor,precision", [
+    ("cpu", "damped", "fp64"),
+    pytest.param("cuda:0", "legacy", "fp32_power", marks=pytest.mark.skipif(
+        os.environ.get("FLOODWARP_CUDA_RESTART") != "1", reason="requires NVIDIA Warp")),
+])
+def test_resident_control_trials_against_native_tangent_and_reverse(reference_device, predictor, precision):
     from floodwarp.hydraulic_adjoint import HydraulicLinearization, Observation
 
     def wet_storm(device):
         # Avoid ambiguous initial velocity slopes at a uniform, stationary front.
-        solver = storm(device).solver
+        solver = storm(device, timestep_predictor=predictor, manning_precision=precision).solver
         rng = np.random.default_rng(3214)
         solver.set_water_depth(depth=rng.uniform(.14, .18, (8, 29)))
         solver.set_momentum(hu=rng.normal(size=(8, 29)) * .01, hv=rng.normal(size=(8, 29)) * .01)
@@ -363,9 +366,9 @@ def test_resident_control_trials_against_native_tangent_and_reverse():
     rows = [Observation(.2, np.arange(7)), Observation(.45, ids, "flux_x"),
             Observation(.45, ids, "volume_x"), Observation(.6, ids, "soil"),
             Observation(.6, ids, "q", 1)]
-    cuda = wet_storm("cuda:0")
-    initial = cuda.get_conservative_state().reshape(-1, 3).copy()
-    native = HydraulicLinearization(cuda, rows, checkpoint_budget=2, device_loop=True)
+    reference = wet_storm(reference_device)
+    initial = reference.get_conservative_state().reshape(-1, 3).copy()
+    native = HydraulicLinearization(reference, rows, checkpoint_budget=2, device_loop=True)
     rng = np.random.default_rng(416)
     scales = dict(manning=.01, multiplier=.2, f0=2.e-5, fd=.001, conductivity=1.e-5)
     direction = {key: scale * rng.normal(size=len(initial)) for key, scale in scales.items()}

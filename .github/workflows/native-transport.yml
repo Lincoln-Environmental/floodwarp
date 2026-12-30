@@ -72,4 +72,4 @@ jobs:
           export VK_DRIVER_FILES="$icd" VK_ICD_FILENAMES="$icd" DW_VK_PCI=lavapipe LP_NUM_THREADS=2
           FLOODWARP_VULKAN=1 python -I -m pytest --import-mode=importlib -q \
             "$GITHUB_WORKSPACE/tests/test_vulkan_hancock.py" \
-            -k 'public_advance or bounded_observation or initial_state_trial or stage_trials or fixed_clock_trials or cfl_violation'
+            -k 'public_advance or bounded_observation or initial_state_trial or stage_trials or fixed_clock_trials or cfl_violation or resident_control_trials'

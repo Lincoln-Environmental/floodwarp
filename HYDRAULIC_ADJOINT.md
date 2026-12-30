@@ -478,3 +478,35 @@ times are already included in the enclosing operations. Device-only
 checkpoint copies and inline progress messages are excluded. The
 [Orton Bradley example](examples/orton_bradley/README.md#short-control-trials-on-the-full-5-m-grid)
 demonstrates the timing scopes.
+
+### Installed software Vulkan regression
+
+The installed-wheel job also runs the wet-storm control test on Lavapipe
+with a native Warp CPU derivative reference. It uses the damped predictor,
+FP64 Manning powers, two checkpoints and the original central-difference
+step of 1e-4. The 23 observations include depths, momentum, face fluxes,
+signed cumulative volumes and infiltration. Roughness, spatial rainfall,
+rain rates, infiltration coefficients, stage levels and initial state
+vary together. The NVIDIA test retains the legacy predictor and mixed
+Manning powers.
+
+In the local Mesa run against the release worker at
+`b9166dfe536a953781ee90dfdd52f8bc11e9ac80`, the maximum absolute
+Vulkan difference versus the native tangent was 7.65e-13 or smaller.
+The projected difference versus native reverse was 1.58e-12 and the
+native transpose discrepancy was 4.17e-17. These numbers test forward
+replay against Warp derivatives. Vulkan does not yet propagate the
+hydraulic tangent or adjoint.
+
+A separate test using the damped clock and FP32 Manning powers had
+one of 23 components outside tolerance at 1e-4 (maximum error 6.02e-7).
+At 1e-3 the maximum was 7.35e-8. Subtraction amplifies rounding in the
+power operation. Use FP64 for small derivative checks and inspect a
+range of perturbations before interpreting a mismatch near a switch.
+The physical performance qualification retains FP32 Manning powers.
+
+For forward prediction only, `replay(controls=trial, adaptive_on_rejection=True)`
+recovers from an unstable prescribed clock by restoring the initial
+checkpoint and recomputing every requested interval adaptively. Inspect
+`last_replay["adaptive_retry"]`. A new clock changes the conditional
+derivative, so record a fresh trajectory there before differentiating.
