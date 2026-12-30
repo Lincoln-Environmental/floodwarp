@@ -96,6 +96,31 @@ def run(directory, seconds, threads, mode, output):
     print("receipt", json.dumps(row), flush=True)
     with (output / "timings.jsonl").open("a") as stream:
         print(json.dumps(row), file=stream)
+    return row
+
+
+def qualify(directory, output):
+    """Select the Warp CPU comparator on the short window before scaling."""
+    short = run(directory, 30, 4, "dense", output)
+    assert short["matched_work"]
+    times = {}
+    for mode in ("dense", "sparse", "dynamic", "tiles", "hybrid"):
+        row = run(directory, 30, 0, mode, output)
+        assert row["matched_work"]
+        assert row["max_error"]["depth"] < 1.e-6
+        times[mode] = row["loop_s"]
+        gc.collect()
+    best = min(times, key=times.get)
+    print("screen", json.dumps(dict(warp_s=times, selected=best)), flush=True)
+    for threads in (4, 2, 1, 0):
+        row = run(directory, 180, threads, "dense" if threads else best, output)
+        assert row["matched_work"]
+        if threads in (1, 2):
+            assert max(row["max_error"].values()) == 0.
+        if threads == 0:
+            assert row["max_error"]["depth"] < 1.e-6 and row["max_error"]["peak"] < 1.e-6
+            assert max(row["max_error"]["vx"], row["max_error"]["vy"]) < 1.e-5
+        gc.collect()
 
 
 def main():
@@ -105,9 +130,13 @@ def main():
     parser.add_argument("--seconds", type=int, choices=(30, 180, 600), nargs="+", default=[30, 180])
     parser.add_argument("--threads", type=int, nargs="+", default=[4, 1, 2, 0],
                         help="zero selects original Warp CPU")
+    parser.add_argument("--qualify", action="store_true", help="screen five Warp modes and scale the full window")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     print(platform.platform(), os.cpu_count(), platform.python_version(), np.__version__, flush=True)
+    if args.qualify:
+        qualify(args.directory, args.output)
+        return
     for seconds in args.seconds:
         for threads in args.threads:
             run(args.directory, seconds, threads, "dense", args.output)

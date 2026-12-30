@@ -37,7 +37,17 @@ The work counters include rejected trials. Use capture_device_state and
 restore_device_state for a resident checkpoint or save_checkpoint and
 load_checkpoint for an external restart. Restore after an interval error.
 Accepted-clock replay, gauges and control rebinding use the shared resident
-trajectory interface. Structures and routed contact losses are unsupported.
+trajectory interface. Set `routed_contact_infiltration=True` to carry
+unmet constant sink demand to the second source half-step. This rule
+leaves exponential infiltration unchanged. Structures are unsupported.
+
+Set `track_hazard=True` when constructing a structured model to record
+two additional endpoint maxima. `solver.get_hazard()` returns
+`maximum_speed` in m/s and `maximum_unit_discharge` in m²/s. The second
+field is the maximum of instantaneous depth times speed. The worker
+samples the initial state and each accepted wet endpoint above the model
+dry threshold. It excludes rejected trials and predicted midpoints. Use
+the same diagnostic option to reload a file checkpoint.
 
 ## Fixed-clock derivatives
 
@@ -87,7 +97,7 @@ Run the matched peak window with the [verified release inputs](../examples/orton
 and rasterio. Each duration starts from the original dry terrain.
 
 ```sh
-python -m examples.orton_bradley.rust_cpu orton_bradley_v0.1.0 cpu-results
+python -m examples.orton_bradley.rust_cpu orton_bradley_v0.1.0 cpu-results --qualify
 ```
 
 ## Refined meshes
@@ -157,3 +167,31 @@ and initial infiltration capacity over the next 0.68 s. The observations
 are synthetic. The reported withheld errors use separate spatial blocks.
 The output separates parameter binding, forward and reverse actions,
 gradient projection and optimisation time.
+
+## CPU qualification results
+
+The [full-grid calibration](../examples/orton_bradley/rust_spatial.json)
+used the SciPy driver. Fourteen evaluations averaged 0.421 s forward and
+3.330 s reverse. The fit took 56.92 s, or 70.58 s with model construction,
+preparation, spin-up and targets. It reached the 12-iteration limit.
+Withheld depth RMS fell from 3.70e-7 m to 4.10e-8 m. The short synthetic
+window tests computation and gradient transport. It cannot establish
+field identifiability.
+
+The [600 s Orton run](../examples/orton_bradley/rust_extended.json)
+took 353.74 s on a Xeon Platinum 8573C with four logical processors.
+The first 180 s took 57.66 s. The number of accepted steps per minute
+grew from 236 to 774 as the flood developed. Never extrapolate the
+dry start at a constant simulated-time rate.
+
+The [refined automatic run](../benchmarks/rust_automatic.json) on the
+same machine used 5,378 outer steps, 1,067 fast substeps and 1,011
+pressure solves. The complete hydraulic loop took 57.50 s, including
+5.92 s in pressure preparation and 6.06 s solving. At baseflow the Rust
+loop took 4.54 s versus 9.11 s for Warp CPU, with identical conservative
+fields. The full explicit hour was measured on a different runner.
+After the hour, switching changed total stored volume by 22.76 m³ out of
+233,274 m³ relative to explicit stepping. The two accepted clocks differ.
+The final automatic ledger residual was 1.20e-7 m³. Use
+`python -m benchmarks.rust_cpu rank` to compare the methods on a common
+state at the onset of the storm.

@@ -14,11 +14,14 @@ class RustHancock(VulkanHancock):
     _gravity_modes = ("dense", "compact", "auto")
 
     def __init__(self, *, threads=4, device, pressure_layout="auto", pressure_solver="pcg",
-                 execution_mode="auto", **options):
+                 execution_mode="auto", track_hazard=False, **options):
         try:
             from gpu_execution.surface_cpu import CpuSurface
         except ImportError as exc:
             raise ImportError("Install the GPU Execution CPU wheel alongside FloodWarp") from exc
+        if not isinstance(track_hazard, bool):
+            raise ValueError("track_hazard must be boolean")
+        self.track_hazard = track_hazard
         self.threads = threads
         if pressure_layout not in ("auto", "dense", "packed") or pressure_solver not in ("pcg", "chebyshev"):
             raise ValueError("Invalid pressure layout or solver")
@@ -26,12 +29,37 @@ class RustHancock(VulkanHancock):
             raise RuntimeError("Update GPU Execution to the CPU release with gravity projection")
         self.pressure_layout = pressure_layout
         self.pressure_solver = pressure_solver
-        if options.get("structures") or options.get("routed_contact_infiltration"):
-            raise NotImplementedError("Rust CPU does not support structures or routed contact losses")
+        if options.get("structures"):
+            raise NotImplementedError("Rust CPU does not support structures")
+        routed = options.pop("routed_contact_infiltration", False)
+        if not isinstance(routed, bool):
+            raise ValueError("routed_contact_infiltration must be boolean")
+        if routed and not getattr(CpuSurface, "supports_routed_contact", False):
+            raise RuntimeError("Update GPU Execution for routed contact losses")
         options.setdefault("compact_step", True)
         super().__init__(device=device, execution_mode=execution_mode, **options)
+        self._routed_contact_infiltration = routed
         self.device = "rust:cpu"
         self._surface = CpuSurface
+        if self.track_hazard:
+            import warp as wp
+            if not hasattr(CpuSurface, "track_hazard"):
+                raise RuntimeError("Update GPU Execution for accepted endpoint diagnostics")
+            for key in ("maximum_speed", "maximum_unit_discharge"):
+                self._fields[key] = wp.zeros_like(self._fields["maximum"])
+
+    def _download(self):
+        super()._download()
+        if self.track_hazard:
+            for key, array in self._plan.get_hazard().items():
+                self._fields[key].numpy()[:] = array.ravel()
+
+    def get_hazard(self):
+        """Return peak water speed (m/s) and peak depth times speed (m²/s)."""
+        if not self.track_hazard:
+            raise RuntimeError("Set track_hazard=True when creating the model")
+        self.prepare()
+        return self._plan.get_hazard()
 
     @property
     def threads(self):

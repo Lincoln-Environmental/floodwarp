@@ -1,0 +1,488 @@
+{
+  "floodwarp": "610902ba1e6217ddc1ff8e39e8030f2adf66b387",
+  "gpu_execution": "c28b941dd3ca17cfae41287d1be53f83a5ec61b3",
+  "cpu": "Intel Xeon Platinum 8573C, 4 vCPU (SMT2), 15 GiB, stable rustc 1.100.1 locked release",
+  "job": "https://github.com/Lincoln-Environmental/FloodWarp/actions/runs/52728190442/job/163190718820",
+  "setup": {
+    "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+    "method": "auto",
+    "cells": 304552,
+    "loading_s": 5.021949413000016,
+    "construction_s": 0.7693884070000649,
+    "prepare_s": 0.4342321559998936
+  },
+  "warp_base": {
+    "warp": {
+      "steps": 1437,
+      "duration_s": 900,
+      "cuda_graph": false,
+      "pressure_rows": 26516,
+      "pressure_levels": 3,
+      "pressure_solves": 0,
+      "pressure_iterations": 0,
+      "pressure_max_residual_ratio": 0,
+      "packs": 1,
+      "active_cells": 14180,
+      "active_faces": 30508,
+      "schedules": [
+        {
+          "mode": "compact",
+          "step": 0,
+          "elapsed_s": 0,
+          "list_cells": 21860
+        }
+      ],
+      "substeps": 0,
+      "subcycle_cells": 62620
+    },
+    "wall_s": 9.107383829000014,
+    "budget": {
+      "storage": 193159.42643363032,
+      "rain": 0,
+      "infiltration": 0,
+      "exfiltration": 0,
+      "boundary_inflow": 6585.365853658534,
+      "boundary_outflow": 6695.183911994867,
+      "residual": 1.1641532182693481e-9
+    },
+    "maximum": [
+      0,
+      0,
+      0
+    ],
+    "mean": [
+      0,
+      0,
+      0
+    ]
+  },
+  "refined": [
+    {
+      "phase": "base",
+      "seconds": 900,
+      "q": 7.317073170731708,
+      "rain_mm_h": 0,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 900,
+        "steps": 1437,
+        "rejected_cfl_trials": 0,
+        "cells": 25738071,
+        "faces": 43063944,
+        "rebuilds": 45,
+        "list_s": 0.055811944,
+        "loop_seconds": 4.538863535,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 0,
+        "pressure_iterations": 0,
+        "pressure_max_residual_ratio": 0,
+        "pressure_prepare_s": 0,
+        "pressure_s": 0,
+        "correction_s": 0,
+        "subcycle_cells": 62620,
+        "substeps": 0,
+        "rejected_substeps": 0,
+        "schedules": [
+          {
+            "mode": "compact",
+            "step": 0,
+            "elapsed_s": 0,
+            "list_cells": 21860
+          }
+        ],
+        "setup_seconds": 0.026476026999944224,
+        "interval_seconds": 4.60372517899998
+      },
+      "budget": {
+        "storage": 193159.42643363032,
+        "rain": 0,
+        "infiltration": 0,
+        "exfiltration": 0,
+        "boundary_inflow": 6585.365853658534,
+        "boundary_outflow": 6695.183911994867,
+        "residual": 1.1641532182693481e-9
+      },
+      "extent_m2": 341600,
+      "peak_m": 0.619259608595942,
+      "read_s": 0.007033010999975886,
+      "total_s": 4.612611349999952
+    },
+    {
+      "phase": "crest",
+      "seconds": 120,
+      "q": 120,
+      "rain_mm_h": 9.895833333333332,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 15,
+        "rejected_cfl_trials": 0,
+        "cells": 37882120,
+        "faces": 76966702,
+        "rebuilds": 1,
+        "list_s": 0.008924076,
+        "loop_seconds": 10.489675447,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 270,
+        "pressure_iterations": 1623,
+        "pressure_max_residual_ratio": 0.9985662292568759,
+        "pressure_prepare_s": 2.1442651859999993,
+        "pressure_s": 1.4245753319999985,
+        "correction_s": 0.06360329,
+        "subcycle_cells": 62620,
+        "substeps": 281,
+        "rejected_substeps": 266,
+        "schedules": [
+          {
+            "mode": "implicit",
+            "step": 0,
+            "elapsed_s": 0,
+            "list_cells": 304552
+          }
+        ],
+        "setup_seconds": 0.022094481999943127,
+        "interval_seconds": 10.549238780999985
+      },
+      "budget": {
+        "storage": 233003.35660213526,
+        "rain": 32986.1111112167,
+        "infiltration": 6638.286666658225,
+        "exfiltration": 0,
+        "boundary_inflow": 20985.365853658543,
+        "boundary_outflow": 7599.078187934544,
+        "residual": 1.1504744179546833e-7
+      },
+      "extent_m2": 345750,
+      "peak_m": 1.7308211829090316,
+      "read_s": 0.006142981999914809,
+      "total_s": 10.557423486999937
+    },
+    {
+      "phase": "high_river",
+      "seconds": 240,
+      "q": 120,
+      "rain_mm_h": 0,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 240,
+        "steps": 30,
+        "rejected_cfl_trials": 0,
+        "cells": 28861860,
+        "faces": 58491330,
+        "rebuilds": 1,
+        "list_s": 0.004671826,
+        "loop_seconds": 9.80480113,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 284,
+        "pressure_iterations": 1982,
+        "pressure_max_residual_ratio": 0.9400664915902227,
+        "pressure_prepare_s": 1.475644001,
+        "pressure_s": 1.6949795509999988,
+        "correction_s": 0.226430963,
+        "subcycle_cells": 62620,
+        "substeps": 289,
+        "rejected_substeps": 56,
+        "schedules": [
+          {
+            "mode": "implicit",
+            "step": 0,
+            "elapsed_s": 0,
+            "list_cells": 304552
+          }
+        ],
+        "setup_seconds": 0.021826783999927102,
+        "interval_seconds": 9.864671629999975
+      },
+      "budget": {
+        "storage": 246716.62943638934,
+        "rain": 32986.1111112167,
+        "infiltration": 19914.841914026878,
+        "exfiltration": 0,
+        "boundary_inflow": 49785.36585365854,
+        "boundary_outflow": 9409.250106375197,
+        "residual": 5.1601091399788857e-8
+      },
+      "extent_m2": 376400,
+      "peak_m": 1.9044281967759746,
+      "read_s": 0.0060790769999812255,
+      "total_s": 9.872321492999959
+    },
+    {
+      "phase": "recession",
+      "seconds": 360,
+      "q": 7.317073170731708,
+      "rain_mm_h": 0,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 360,
+        "steps": 45,
+        "rejected_cfl_trials": 0,
+        "cells": 38439740,
+        "faces": 77861480,
+        "rebuilds": 2,
+        "list_s": 0.015206510999999999,
+        "loop_seconds": 11.74603035,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 344,
+        "pressure_iterations": 2641,
+        "pressure_max_residual_ratio": 0.9048982310778614,
+        "pressure_prepare_s": 1.7726249540000012,
+        "pressure_s": 2.1968580329999994,
+        "correction_s": 0.29054082700000006,
+        "subcycle_cells": 62620,
+        "substeps": 362,
+        "rejected_substeps": 78,
+        "schedules": [
+          {
+            "mode": "implicit",
+            "step": 0,
+            "elapsed_s": 0,
+            "list_cells": 304552
+          }
+        ],
+        "setup_seconds": 0.02123475700000199,
+        "interval_seconds": 11.806496215000038
+      },
+      "budget": {
+        "storage": 233734.13902642424,
+        "rain": 32986.1111112167,
+        "infiltration": 32817.25189320282,
+        "exfiltration": 0,
+        "boundary_inflow": 52419.51219512198,
+        "boundary_outflow": 12123.476878575224,
+        "residual": 1.0416260920464993e-7
+      },
+      "extent_m2": 365325,
+      "peak_m": 1.2563006873524518,
+      "read_s": 0.006215618000055656,
+      "total_s": 11.81431660499993
+    },
+    {
+      "phase": "after_flood",
+      "seconds": 900,
+      "q": 7.317073170731708,
+      "rain_mm_h": 0,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 900,
+        "steps": 1995,
+        "rejected_cfl_trials": 0,
+        "cells": 46236828,
+        "faces": 80433194,
+        "rebuilds": 70,
+        "list_s": 0.11625631900000001,
+        "loop_seconds": 8.60284915,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 0,
+        "pressure_iterations": 0,
+        "pressure_max_residual_ratio": 0,
+        "pressure_prepare_s": 0,
+        "pressure_s": 0,
+        "correction_s": 0,
+        "subcycle_cells": 62620,
+        "substeps": 0,
+        "rejected_substeps": 0,
+        "schedules": [
+          {
+            "mode": "compact",
+            "step": 0,
+            "elapsed_s": 0,
+            "list_cells": 37743
+          }
+        ],
+        "setup_seconds": 0.024633017999917683,
+        "interval_seconds": 8.665290572999993
+      },
+      "budget": {
+        "storage": 233490.10810776986,
+        "rain": 32986.1111112167,
+        "infiltration": 32874.06908625956,
+        "exfiltration": 0,
+        "boundary_inflow": 59004.87804878052,
+        "boundary_outflow": 18896.05645782765,
+        "residual": 1.0794610716402531e-7
+      },
+      "extent_m2": 352900,
+      "peak_m": 1.0168874957963692,
+      "read_s": 0.005847407000032945,
+      "total_s": 8.67275155499999
+    },
+    {
+      "phase": "shower",
+      "seconds": 60,
+      "q": 7.317073170731708,
+      "rain_mm_h": 3.666666666666667,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 60,
+        "steps": 8,
+        "rejected_cfl_trials": 0,
+        "cells": 4753356,
+        "faces": 9608666,
+        "rebuilds": 1,
+        "list_s": 0.00604582,
+        "loop_seconds": 1.658812759,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 38,
+        "pressure_iterations": 303,
+        "pressure_max_residual_ratio": 0.6215108433106371,
+        "pressure_prepare_s": 0.19934922800000004,
+        "pressure_s": 0.254961402,
+        "correction_s": 0.033977419999999994,
+        "subcycle_cells": 62620,
+        "substeps": 45,
+        "rejected_substeps": 0,
+        "schedules": [
+          {
+            "mode": "implicit",
+            "step": 0,
+            "elapsed_s": 0,
+            "list_cells": 304552
+          }
+        ],
+        "setup_seconds": 0.021020356000008178,
+        "interval_seconds": 1.7162859709999339
+      },
+      "budget": {
+        "storage": 236270.8248276879,
+        "rain": 39097.2222223392,
+        "infiltration": 36193.21241959643,
+        "exfiltration": 0,
+        "boundary_inflow": 59443.90243902438,
+        "boundary_outflow": 19346.33190593134,
+        "residual": 1.157168298959732e-7
+      },
+      "extent_m2": 352900,
+      "peak_m": 1.0095419012152367,
+      "read_s": 0.005266868000035174,
+      "total_s": 1.7231207659999654
+    },
+    {
+      "phase": "draining",
+      "seconds": 120,
+      "q": 7.317073170731708,
+      "rain_mm_h": 0,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 120,
+        "steps": 15,
+        "rejected_cfl_trials": 0,
+        "cells": 9264780,
+        "faces": 18733020,
+        "rebuilds": 1,
+        "list_s": 0.004405135,
+        "loop_seconds": 2.529533881,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 75,
+        "pressure_iterations": 600,
+        "pressure_max_residual_ratio": 0.6044800999172003,
+        "pressure_prepare_s": 0.328423082,
+        "pressure_s": 0.49149873400000005,
+        "correction_s": 0.062542013,
+        "subcycle_cells": 62620,
+        "substeps": 90,
+        "rejected_substeps": 0,
+        "schedules": [
+          {
+            "mode": "implicit",
+            "step": 0,
+            "elapsed_s": 0,
+            "list_cells": 304552
+          }
+        ],
+        "setup_seconds": 0.021131476000050498,
+        "interval_seconds": 2.588056581000046
+      },
+      "budget": {
+        "storage": 233480.30600991088,
+        "rain": 39097.2222223392,
+        "infiltration": 38961.92669846834,
+        "exfiltration": 0,
+        "boundary_inflow": 60321.95121951217,
+        "boundary_outflow": 20246.18522532155,
+        "residual": 1.1842348612844944e-7
+      },
+      "extent_m2": 352950,
+      "peak_m": 0.995352035398369,
+      "read_s": 0.005600473999948008,
+      "total_s": 2.5952393879999818
+    },
+    {
+      "phase": "after_shower",
+      "seconds": 900,
+      "q": 7.317073170731708,
+      "rain_mm_h": 0,
+      "stats": {
+        "cuda_graph": false,
+        "duration_s": 900,
+        "steps": 1833,
+        "rejected_cfl_trials": 0,
+        "cells": 41207540,
+        "faces": 72038421,
+        "rebuilds": 476,
+        "list_s": 0.6783541299999998,
+        "loop_seconds": 8.128122327,
+        "backend": "rust_cpu",
+        "threads": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 3,
+        "pressure_solves": 0,
+        "pressure_iterations": 0,
+        "pressure_max_residual_ratio": 0,
+        "pressure_prepare_s": 0,
+        "pressure_s": 0,
+        "correction_s": 0,
+        "subcycle_cells": 62620,
+        "substeps": 0,
+        "rejected_substeps": 0,
+        "schedules": [
+          {
+            "mode": "compact",
+            "step": 0,
+            "elapsed_s": 0,
+            "list_cells": 26467
+          }
+        ],
+        "setup_seconds": 0.021623087000079977,
+        "interval_seconds": 8.187249407000081
+      },
+      "budget": {
+        "storage": 233296.27068684954,
+        "rain": 39097.2222223392,
+        "infiltration": 38998.633045128816,
+        "exfiltration": 0,
+        "boundary_inflow": 66907.31707317081,
+        "boundary_outflow": 26978.88005537913,
+        "residual": 1.203734427690506e-7
+      },
+      "extent_m2": 352700,
+      "peak_m": 0.9359195775482199,
+      "read_s": 0.0059739900000295165,
+      "total_s": 8.19491110399997
+    }
+  ],
+  "loop_s": 57.498688578999996,
+  "steps": 5378,
+  "worker_cpu_s": 167.911543
+}

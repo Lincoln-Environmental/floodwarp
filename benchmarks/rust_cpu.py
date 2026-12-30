@@ -8,7 +8,7 @@ from time import perf_counter
 import numpy as np
 
 from . import floodplain_six_weeks as flood
-from .floodplain_crest import CASE, _forcing
+from .floodplain_crest import CASE, _forcing, _set_state, differences
 from .floodplain_switching import hydrograph
 from .hancock_month import weekly_forward
 
@@ -89,13 +89,52 @@ def refined(*, base_only, method="explicit", compare=False):
     print("refined worker CPU seconds", runtime()-cpu, flush=True)
 
 
+def rank():
+    """Use the same state for all schedules at the start of the high-flow pulse."""
+    case, table = flood.read_case(CASE)
+    base, crest = hydrograph(table)[:2]
+    assert case.grid.n == 304552
+    with case.solver("rust:cpu", integration="explicit") as initial:
+        _forcing(initial, case, (0, 0, *base[2:]))
+        initial.run_device_loop(duration=base[1], sparse=True)
+        q = initial.get_conservative_state().copy()
+    _, duration, discharge, rain = crest
+    expected = [discharge*duration, rain*duration*case.grid.areas.sum()/3.6e6]
+    print("rank setup", flood.input_id(CASE), duration, discharge, rain, flush=True)
+    reference = None
+    for method in ("explicit", "subcycled", "single-packed", "diagonal", "packed", "auto"):
+        start = perf_counter()
+        with case.solver("rust:cpu", integration=method) as solver:
+            _set_state(solver, q)
+            _forcing(solver, case, (0, 0, discharge, rain))
+            constructed = perf_counter()
+            solver.prepare()
+            ready = perf_counter()
+            result = solver.run_device_loop(duration=duration)
+            budget = solver.cumulative_accounting()
+            state = solver.get_conservative_state()
+            assert solver.time == duration and np.isfinite(state).all() and np.min(state[:, 0]) >= 0.
+            assert abs(budget["residual"]) <= 1.e-4
+            np.testing.assert_allclose([budget["boundary_inflow"], budget["rain"]], expected,
+                                       rtol=1.e-8, atol=1.e-6)
+            if method == "explicit":
+                reference = state.copy()
+            report = dict(method=method, construction_s=constructed-start, prepare_s=ready-constructed,
+                          stats=result, budget=budget, differences=differences(case, state, reference))
+            if result.get("pressure_solves"):
+                assert result["pressure_max_residual_ratio"]**2 <= 1.01
+            print("rank", json.dumps(report), flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=("weekly", "base", "switching"))
+    parser.add_argument("case", choices=("weekly", "base", "switching", "rank"))
     parser.add_argument("--method", choices=flood.INTEGRATIONS, default="explicit")
     parser.add_argument("--compare", action="store_true", help="time Warp baseflow for this method too")
     args = parser.parse_args()
     if args.case == "weekly":
         continuous()
+    elif args.case == "rank":
+        rank()
     else:
         refined(base_only=args.case == "base", method=args.method, compare=args.compare)

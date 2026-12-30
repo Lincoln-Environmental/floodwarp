@@ -38,8 +38,10 @@ def storm(device, **options):
 @installed
 @pytest.mark.parametrize("predictor", ["legacy", "geometric", "damped"])
 def test_cpu_accepted_state_and_restart(tmp_path, predictor):
+    diagnostics_on = predictor == "damped"
     reference = storm("cpu", timestep_predictor=predictor)
-    direct = storm("rust:cpu", threads=4, execution_mode="compact", timestep_predictor=predictor)
+    direct = storm("rust:cpu", threads=4, execution_mode="compact", timestep_predictor=predictor,
+                   track_hazard=diagnostics_on)
     with direct.solver as solver:
         assert solver.prepare()["threads"] == 4
         initial = solver.capture_device_state()
@@ -60,13 +62,20 @@ def test_cpu_accepted_state_and_restart(tmp_path, predictor):
             if end == .3:
                 save_checkpoint(model=direct, path=tmp_path/"middle.npz")
         endpoint = solver.get_conservative_state()
+        if diagnostics_on:
+            peaks = solver.get_hazard()
         solver.restore_device_state(state=initial)
         assert solver.steps == 0 and solver.time == 0.
-    resumed = storm("rust:cpu", threads=1, execution_mode="dense", timestep_predictor=predictor)
+    resumed = storm("rust:cpu", threads=1, execution_mode="dense", timestep_predictor=predictor,
+                    track_hazard=diagnostics_on)
     with resumed.solver:
         load_checkpoint(model=resumed, path=tmp_path/"middle.npz")
         advance(model=resumed, end_time=.7)
         np.testing.assert_array_equal(resumed.solver.get_conservative_state(), endpoint)
+        if diagnostics_on:
+            for key, values in resumed.solver.get_hazard().items():
+                assert np.max(values) > 0.
+                np.testing.assert_array_equal(values, peaks[key])
 
 
 @installed
@@ -241,3 +250,48 @@ def test_local_pressure_and_subcycling(height, initial, device, worker_options):
                 np.add.at(change, ids[ids>=0], sign*volumes[ids>=0])
             np.testing.assert_allclose(change, 0., atol=1.e-12)
             assert abs(worker.cumulative_accounting()["residual"]) < 1.e-9
+
+
+@installed
+def test_unmet_contact_demand_at_receiving_cell():
+    x = np.indices((4, 12))[1]
+    options = dict(nx=12, ny=4, dx=1., dy=1., bed_elevation=np.zeros_like(x),
+                   active_mask=np.ones_like(x, bool), manning_n=.02, explicit_maximum_dt=.02)
+    warp = create_overland_solver(device="cpu", routed_contact_infiltration=True, **options)
+    with create_overland_solver(device="rust:cpu", routed_contact_infiltration=True, **options) as solver:
+        for model in (warp, solver):
+            model.set_water_depth(depth=np.where(x<5, .3, 0.))
+            model.set_source_rates(infil=np.where(x==5, .001, 0.))
+            model.run_device_loop(duration=.02)
+        np.testing.assert_allclose(solver.cumulative_infiltration_m()[:, 5], 2.e-5, atol=1.e-15)
+        np.testing.assert_allclose(solver.get_conservative_state(), warp.get_conservative_state(), atol=1.e-12)
+        assert abs(solver.cumulative_accounting()["residual"]) < 1.e-12
+
+
+@installed
+def test_uniform_manning_channel():
+    from floodwarp import LocalGrid, create_local_solver
+
+    grid = LocalGrid([(x, y, 1, 1) for y in range(8) for x in range(80)],
+                     np.zeros(2), np.full(2, 5.), 1, "quadtree")
+    x = grid.centres[:, 0]
+    slope, roughness, depth = .0015, .03, 1.3
+    unit = depth**(5./3.)*np.sqrt(slope)/roughness
+    options = dict(bed_elevation=slope*(400.-x), manning_n=roughness, maximum_dt=.2)
+    reference = create_local_solver(grid, device="cpu", **options)
+    with create_local_solver(grid, device="rust:cpu", **options) as solver:
+        for model in (solver, reference):
+            model.set_water_depth(depth)
+            model.set_momentum(hu=unit, hv=0.)
+            model.set_boundary_inflow(side="west", discharge_m3_s=unit*40.)
+            model.set_boundary_normal_depth(side="east", friction_slope=slope)
+            assert model.run_device_loop(duration=10.)["steps"] == 50
+        q = solver.get_conservative_state()
+        # The analytical wide-channel check excludes the boundary closures.
+        interior = q[(x>90.) & (x<310.)]
+        uniform = np.broadcast_to([depth, unit, 0.], interior.shape)
+        np.testing.assert_allclose(interior, uniform, atol=2.e-6, rtol=0.)
+        np.testing.assert_allclose(q, reference.get_conservative_state(), atol=1.e-11, rtol=1.e-11)
+        budget = solver.cumulative_accounting()
+        assert budget["boundary_inflow"] == pytest.approx(400.*unit, abs=1.e-9, rel=0.)
+        assert abs(budget["residual"]) < 1.e-9
