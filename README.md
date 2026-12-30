@@ -29,6 +29,10 @@ caused by choosing another timestep or integration method.
 
 ## Direct Vulkan on structured Hancock models
 
+See the [hydraulic qualification report](docs/VULKAN_HANCOCK.md) for
+structured and refined execution, method selection, GTX 1050 and
+four-thread CPU comparisons, timestep sensitivity and calibration.
+
 Install the GPU Execution direct release wheel alongside FloodWarp. Build
 it from the GPU Execution checkout with
 `GPU_EXECUTION_NATIVE_WHEEL=direct python -m pip install .`.

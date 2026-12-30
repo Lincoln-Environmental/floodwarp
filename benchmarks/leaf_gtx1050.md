@@ -456,3 +456,50 @@ Mean binding, forward, reverse and projection took 1.19, 267.29,
 Cooling added 288.09 s during the fit. Wall time from construction
 through optimiser return was 318.06 s. These short synthetic baseflow
 windows do not establish recovery through a wetting storm.
+
+### Matching the 64-step river inversion
+
+[Direct Vulkan](leaf_64_fit_gtx1050.json) and the first
+[hosted Rust CPU case](rust_longitudinal.json) use the same 304,552
+leaves, 51 log multipliers, 512 training and 256 withheld sites, 64
+projection steps of 0.62 s and nine checkpoints. Observations are
+depth and x momentum. Both use the same SciPy L-BFGS-B routine and
+native reverse callback. Run from the FloodWarp repository with the
+published river inputs and an installed direct release worker.
+
+```sh
+DW_VK_SURFACE_TAPE_MIB=512 python -m benchmarks.rust_river_fit \
+    --device vulkan:0 --integration single-diagonal --optimizer scipy \
+    --repeats 16 --checkpoints 9 --iterations 12
+```
+
+| Seconds | GTX 1050 | Hosted Xeon 6975P-C, four vCPUs |
+|---|---:|---:|
+| Mean forward | 0.511 | 0.358 |
+| Mean reverse | 0.956 | 1.897 |
+| Active optimisation | 22.39 | 33.89 |
+| Wall through optimiser return | 684.15 | 42.50 |
+
+These machines and storage budgets differ. This is a reproducibility
+check, unsuitable for ranking hardware. The laptop held all 64 accepted
+inputs on a 512 MiB tape. The action allocation reached 1,035 MB.
+Minimum sampled free device memory was 2,605 MiB. The recorded
+projection used 384 iterations without a retry. Reversing the retained
+trial needed 768 iterations and no extra forward steps. The CPU
+reverse required 129 hydraulic steps including 65 extra, with 1,158
+pressure iterations. The largest difference in fitted log multipliers
+was 5.03e-15 or less.
+
+The Vulkan case spent 7.80 s in construction, 1.02 s recording, 0.46 s
+generating targets and 2.26 s checking the weighted transpose. The two
+products agreed to 2.8e-13 relative. Waiting for cooling took 16.01 s
+before the fit and 634.21 s within it. The wall column includes those
+waits. Re-evaluating the optimiser's solution and restoring the initial
+controls and observations came afterwards. The peak sampled GPU
+temperature was 83 °C.
+
+Both runs reached the 12-update limit in 15 evaluations. The loss
+fell from 3,492,640 to 0.14292. Withheld depth RMS decreased from
+0.72955 to 0.000438 mm and log factor RMS error from 0.09256 to
+0.0000323. The study spans 39.68 s of channel baseflow with synthetic
+targets. It does not establish convergence or wet-season recovery.
