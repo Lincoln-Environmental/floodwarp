@@ -442,6 +442,35 @@ smaller than the footprint used for switching. Pressure and substep counters
 cover only the parts of the call using those operations. Omit `sparse=True`
 in automatic mode. The single-step transport receipt API is unchanged.
 
+### Local Vulkan gauge histories
+
+For steady forcing between changes, group observation times in one
+`run_gauges` call on a local Vulkan solver. For example, from time zero
+
+```python
+record = water.run_gauges(
+    times=[60., 120., 180.],
+    gauges=[("depth", [7, 14]), ("hu", [7]), ("volume", [5])],
+)
+history = record["gauges"]
+```
+
+The four columns follow the supplied order, including repeated indices.
+Times are absolute seconds, strictly increasing beyond the current time.
+Depth in m and hu and hv in m²/s use cell IDs. The cumulative cell
+ledgers `rain`, `infiltration`, `boundary_inflow` and `boundary_outflow`
+use m³. `volume` uses face IDs and integrates signed discharge in m³ from
+the beginning of this call. End a call at each forcing change and rebind
+before continuing. Within one call only the final endpoint returns the
+whole state. Intermediate samples come from the accepted device planes.
+
+Each time remains a hydraulic endpoint, including CFL review and the
+usual automatic schedule selection. The `max_steps` budget covers the
+whole call. A failed window restores the state and face ledger at entry.
+The reply includes `window_steps`, `window_seconds` (worker loop times),
+and the combined step statistics. Use ordinary `run_device_loop` when
+every window needs a full spatial field.
+
 ### Suspended sediment
 
 Create the sediment state before the flow step to capture Manning shear

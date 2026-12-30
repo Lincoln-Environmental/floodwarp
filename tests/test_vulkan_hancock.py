@@ -786,3 +786,49 @@ def test_resident_control_trials_reverse_gauge_series(monkeypatch):
                 for name in direction:
                     np.testing.assert_allclose(jt[name], reference[name], rtol=0., atol=1.e-13)
                 np.testing.assert_array_equal(live, solver.get_conservative_state())
+
+
+@hardware
+def test_leaf_gravity_gauge_windows_and_late_rollback():
+    """Keep sparse samples and the signed ledger on one accepted transaction."""
+    from floodwarp import RectilinearGrid, as_local_grid, create_local_solver
+
+    grid = as_local_grid(RectilinearGrid.uniform(nx=32, ny=8, dx=1.))
+    depth = 1.+.01*np.sin(.2*grid.centres[:, 0])
+    options = dict(device="vulkan:0", implicit_gravity=True, auto_switch=True, maximum_dt=.2)
+    cells = [16, 127, 16]
+    faces = [8, 9]
+    gauges = [("depth", cells), ("hv", cells), ("rain", cells), ("volume", faces)]
+    times = [.12, .35, .6]
+    expected = []
+    cumulative = 0.
+    with create_local_solver(grid, **options) as reference:
+        reference.set_water_depth(depth)
+        reference.set_source_rates(rain=.0001, infil=.00001)
+        for t in times:
+            reference.run_device_loop(duration=t-reference.time)
+            q = reference.get_conservative_state()
+            totals = reference.cells.totals.numpy()
+            cumulative = cumulative + reference.get_interval_face_volumes()
+            expected.append(np.r_[q[cells, 0], q[cells, 2], totals[cells, 0], cumulative[faces]])
+        steps = reference.steps
+    with create_local_solver(grid, **options) as solver:
+        solver.set_water_depth(depth)
+        solver.set_source_rates(rain=.0001, infil=.00001)
+        solver.prepare()
+        solver._plan.take_transfers()
+        stats = solver.run_gauges(times=times, gauges=gauges)
+        transfer = solver._plan.take_transfers()
+        assert transfer["bulk_download_bytes"] == 8*(7*grid.n+2*11+2)
+        assert stats["backend"] == "direct_vulkan" and stats["pressure_solves"] > 0
+        assert sum(stats["window_steps"]) == solver.steps == steps
+        assert solver.time == .6
+        np.testing.assert_allclose(stats["gauges"], expected, atol=1.e-12)
+        np.testing.assert_allclose(solver.get_conservative_state(), q, atol=1.e-12)
+        np.testing.assert_allclose(solver.get_interval_face_volumes(), cumulative, atol=1.e-12)
+        assert abs(solver.cumulative_accounting()["residual"]) < 1.e-10
+        with pytest.raises(ArithmeticError, match="step limit"):
+            solver.run_gauges(times=[.65, .8], gauges=gauges, max_steps=1)
+        assert solver.time == .6 and solver.steps == steps
+        np.testing.assert_allclose(solver.get_conservative_state(), q, atol=1.e-12)
+        np.testing.assert_allclose(solver.get_interval_face_volumes(), cumulative, atol=1.e-12)

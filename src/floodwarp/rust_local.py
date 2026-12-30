@@ -62,7 +62,7 @@ class _NativeLocalHancock(LocalHancockSolver):
             raise ValueError("sparse=True requires single-rate explicit Hancock")
         return self._run(duration, max_steps, sparse=sparse)
 
-    def _run(self, duration, limit, one=False, fixed=False, *, sparse=False):
+    def _run(self, duration, limit, one=False, fixed=False, *, sparse=False, history=None):
         if (not math.isfinite(duration) or duration <= 0. or not math.isfinite(self.time+duration)
                 or self.time+duration <= self.time or isinstance(limit, bool)
                 or not isinstance(limit, (int, np.integer)) or limit < 1):
@@ -83,7 +83,11 @@ class _NativeLocalHancock(LocalHancockSolver):
                 self._plan.bind_forcing(self)
             ready = perf_counter()
             try:
-                stats, fields, exchange = self._plan.advance(duration, limit, sparse=sparse, one=one, fixed=fixed)
+                if history is None:
+                    stats, fields, exchange = self._plan.advance(duration, limit, sparse=sparse, one=one, fixed=fixed)
+                else:
+                    stats, fields, exchange = self._plan.advance_gauges(*history, limit, sparse=sparse)
+                    stats["duration_s"] = duration
             except RuntimeError as exc:
                 if self.backend == "direct_vulkan" and ("step limit" in str(exc) or "solver guard" in str(exc)):
                     raise ArithmeticError(f"Invalid leaf interval or CFL limit: {exc}") from exc
@@ -107,7 +111,9 @@ class _NativeLocalHancock(LocalHancockSolver):
             stats.update(setup_seconds=ready-started, interval_seconds=perf_counter()-started)
             return stats
         except BaseException:
-            self._restore_previous_state(*before)
+            # A failed Vulkan interval has restored its device checkpoint.
+            # Keep the last host mirror so its face ledger stays readable.
+            super()._restore_previous_state(*before)
             if self._plan.closed or self.backend == "rust_cpu":
                 self._discard()
             raise
@@ -194,6 +200,28 @@ class VulkanLocalHancock(_NativeLocalHancock):
             self._plan = self._surface.from_floodwarp(self)
             self._mirror = np.column_stack((self.cells.q.numpy(), self.cells.totals.numpy()))
         return dict(self._plan.settings, backend=self.backend, cells=self.graph.n, faces=self.faces.axis.size)
+
+    def run_gauges(self, *, times, gauges, max_steps=1000000, sparse=False):
+        """Advance to increasing absolute output times with current forcing.
+
+        Supply (field, indices) pairs. Depth, hu, hv and the four water
+        ledgers use cell indices. Volume is signed face flow integrated in
+        m³ since this call began. A failed window rolls back the entire call.
+        """
+        if sparse and (self.implicit_gravity or self._subcycle is not None):
+            raise ValueError("sparse=True requires single-rate explicit Hancock")
+        if not hasattr(self._surface, "advance_gauges"):
+            raise RuntimeError("Update GPU Execution for signed-grid gauge histories")
+        clock = np.asarray(times)
+        if (clock.ndim != 1 or not clock.size or clock.dtype.kind not in "fiu"
+                or not np.isfinite(clock).all()):
+            raise ValueError("Expected finite observation times")
+        durations = np.diff(clock.astype(np.float64), prepend=self.time)
+        if np.any(durations <= 0.):
+            raise ValueError("Observation times must increase after the current clock")
+        stats = self._run(float(clock[-1])-self.time, max_steps, sparse=sparse, history=(durations, gauges))
+        self.time = float(clock[-1])
+        return stats
 
     def _finish_exchange(self, receipt, down, *, gross=None):
         raise NotImplementedError("Direct leaf hydraulics support prescribed source rates only")

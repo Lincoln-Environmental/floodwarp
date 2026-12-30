@@ -101,3 +101,39 @@ methods. At short output intervals a survey can consume the whole
 window, so inspect the returned `method_samples` on Vulkan. A measured
 trajectory depends on device timing. Use fixed methods for deterministic
 manual replay and derivative qualification.
+
+### Smooth wave and pool release
+
+[Recorded costs and deviations](leaf_selection_gtx1050.json) on 128 by
+32 one-metre cells with 1 m base depth, Manning 0.02 and a 1 s cap.
+Call `benchmarks.leaf_selection.compare(device)` on each device separately,
+with `refine=True` for `rust:cpu` and a four-core affinity. The test
+restores all fields after a 0.5 s warmup and runs for 10 s. Each entry
+below is one wall time in milliseconds, including native state return
+or CUDA graph synchronisation. Treat the ordering of close times as
+unresolved.
+
+| Case | Method | GTX Vulkan | GTX CUDA | Rust 4 | Steps | Rust depth RMSE mm |
+|---|---|---:|---:|---:|---:|---:|
+| Smooth | Explicit | 66.4 | 29.5 | 76.1 | 88 | 0.043 |
+| Smooth | Pressure | 59.0 | 51.8 | 98.3 | 28 | 0.133 |
+| Smooth | Measured | 55.5 | — | 72.9 | 29 | 0.131 |
+| Pool | Explicit | 63.6 | 35.8 | 91.9 | 106 | 1.381 |
+| Pool | Pressure | 95.7 | 65.7 | 130.3 | 36 | 11.126 |
+| Pool | Measured | 55.5 | — | 146.8 | 104 | 1.274 |
+
+The initial sinusoid has 10 mm amplitude. The pool starts 300 mm higher
+to the left of x = 40 m. The two measured policies followed the same
+switch steps on both machines. Both tried two pressure steps and two
+explicit steps, then used pressure for the smooth wave and explicit for
+the pool. The CPU survey did poorly on cost. CUDA's hydraulic occupancy
+rule selected pressure throughout (51.0 and 79.0 ms). Keep measured
+selection opt-in. An occupancy threshold alone cannot distinguish the two
+fully inundated problems.
+
+The temporal reference is Rust explicit with a 12.5 ms cap. The 25 ms
+cap differed by 0.006 and 0.259 mm RMS. CUDA and Rust fixed-method
+endpoints differed by less than 2e-15 in h, hu and hv. Vulkan and Rust
+matched in step counts and in maximum and RMS deviations from their own
+explicit controls within 1e-13. Only aggregate deviations were saved for
+Vulkan. The RMSE column uses the saved Rust states.
