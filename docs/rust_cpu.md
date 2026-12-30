@@ -769,6 +769,35 @@ insufficient to establish time resolution. Refine the clock for the
 threshold and event of interest before interpreting inundation or fitting
 parameters. Use `python -m examples.orton_bradley.rust_resolution DIRECTORY`.
 
+### Refining all 180 seconds
+
+In the [full 180 s study](../examples/orton_bradley/rust_refinement.json)
+all runs use the three published reporting times, the original storm
+offset, active mask, soil and coastal stages. The 1 s row uses the
+damped predictor. Smaller caps use the legacy controller to enforce the
+listed maximum. Runtime is for four EPYC 9V74 threads. The reference
+column compares final depth at all active cells with the finest run.
+
+| Cap s | Accepted | Loop s | Peak m | Net coastal m³ | Peak ≥10 cm, cells | RMS to finest, mm |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 745 | 24.45 | 0.5810 | 32.771 | 233 | 3.606 |
+| 0.09 | 2,001 | 64.84 | 0.2943 | 26.682 | 103 | 1.111 |
+| 0.045 | 4,002 | 129.36 | 0.2701 | 23.905 | 68 | 0.395 |
+| 0.0225 | 8,001 | 258.09 | 0.2554 | 22.762 | 54 | 0.159 |
+| 0.01125 | 16,002 | 518.20 | 0.2508 | 22.462 | 48 | 0.079 |
+| 0.005625 | 32,001 | 1,034.75 | 0.2499 | 22.378 | 48 | 0 |
+
+The benchmark peak moved from row 271, column 794 to row 384, column
+425 under refinement. The largest local depth change was 0.480 m. Even
+the finest pair differed locally by 16.5 mm, despite agreeing on all
+48 cells reaching 10 cm. The largest ledger error was 1.02e-10 m³.
+Total infiltration agreed to within 2.2e-7 m³. The extra 10.39 m³ net
+coastal discharge at the benchmark clock corresponds to lower final
+storage. Treat the published 745-step run as a throughput comparison.
+For inundation, investigate convergence on the cells, thresholds and
+reporting times of interest. Reproduce with
+`python -m examples.orton_bradley.rust_refinement DIRECTORY`.
+
 ### Earlier paired studies
 
 The [expanded Orton Bradley comparison](../examples/orton_bradley/rust_graphs.json)
