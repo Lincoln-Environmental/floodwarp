@@ -198,9 +198,13 @@ def test_resident_tangent_and_reverse():
         np.testing.assert_array_equal(state, solver.get_conservative_state())
 
 
-@installed
+@pytest.mark.parametrize("device,worker_options", [
+    pytest.param("rust:cpu", dict(threads=4), marks=installed),
+    pytest.param("vulkan:0", {}, marks=pytest.mark.skipif(
+        os.getenv("FLOODWARP_VULKAN") != "1", reason="requires direct Vulkan wheel")),
+])
 @pytest.mark.parametrize("height,initial", [(20, "implicit"), (48, "compact")])
-def test_local_pressure_and_subcycling(height, initial):
+def test_local_pressure_and_subcycling(height, initial, device, worker_options):
     from floodwarp import LocalGrid, create_local_solver
 
     leaves = [(x, y, 2, 2) for y in range(0, height, 2) for x in range(0, 24, 2)]
@@ -211,15 +215,15 @@ def test_local_pressure_and_subcycling(height, initial):
     options = dict(implicit_gravity=True, subcycle_mask=x > 24., auto_switch=True,
                    bed_elevation=bed, manning_n=.028, maximum_dt=1.)
     model = create_local_solver(grid, device="cpu", **options)
-    with create_local_solver(grid, device="rust:cpu", threads=4, **options) as rust:
-        for solver in (rust, model):
+    with create_local_solver(grid, device=device, **worker_options, **options) as worker:
+        for solver in (worker, model):
             solver.set_water_depth(np.where(y < 1., .15+.001*np.cos(x/3.), 0.))
         for rain in (0., 2.e-5):
-            for solver in (rust, model):
+            for solver in (worker, model):
                 solver.set_source_rates(rain=rain)
-            prev = rust.get_conservative_state().copy()
+            prev = worker.get_conservative_state().copy()
             reference = model.run_device_loop(duration=3.)
-            result = rust.run_device_loop(duration=3.)
+            result = worker.run_device_loop(duration=3.)
             expected = "implicit" if rain else initial
             assert result["schedules"][0]["mode"] == reference["schedules"][0]["mode"] == expected
             assert result["schedules"][0]["list_cells"] == reference["schedules"][0]["list_cells"]
@@ -228,12 +232,12 @@ def test_local_pressure_and_subcycling(height, initial):
             if rain:
                 assert result["substeps"] and result["pressure_solves"]
                 assert result["pressure_max_residual_ratio"]**2 <= 1.01
-            q = rust.get_conservative_state()
+            q = worker.get_conservative_state()
             np.testing.assert_allclose(q, model.get_conservative_state(), atol=1.e-10, rtol=1.e-7)
-            volumes = rust.get_interval_face_volumes()
+            volumes = worker.get_interval_face_volumes()
             change = grid.areas*(q[:, 0]-prev[:, 0]-rain*3.)
-            for sign, cells in ((1., rust.faces.conn.left), (-1., rust.faces.conn.right)):
+            for sign, cells in ((1., worker.faces.conn.left), (-1., worker.faces.conn.right)):
                 ids = cells.numpy()
                 np.add.at(change, ids[ids>=0], sign*volumes[ids>=0])
             np.testing.assert_allclose(change, 0., atol=1.e-12)
-            assert abs(rust.cumulative_accounting()["residual"]) < 1.e-9
+            assert abs(worker.cumulative_accounting()["residual"]) < 1.e-9

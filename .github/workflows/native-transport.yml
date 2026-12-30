@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CUDA_VISIBLE_DEVICES: ""
-      GPU_EXECUTION_REV: 1a5b9b7d41458ec9c65135ba673200954856ee83
+      GPU_EXECUTION_REV: 6d2f1732731cf2556f4f5114ead4c694b6ac0b71
     steps:
       - uses: actions/checkout@v6
         with:
@@ -71,5 +71,5 @@ jobs:
           test -n "$icd"
           export VK_DRIVER_FILES="$icd" VK_ICD_FILENAMES="$icd" DW_VK_PCI=lavapipe LP_NUM_THREADS=2
           FLOODWARP_VULKAN=1 python -I -m pytest --import-mode=importlib -q \
-            "$GITHUB_WORKSPACE/tests/test_vulkan_hancock.py" "$GITHUB_WORKSPACE/tests/test_rust_hancock.py" \
-            -k 'public_advance or bounded_observation or initial_state_trial or stage_trials or fixed_clock_trials or cfl_violation or resident_control_trials or gravity or split_interface or leaf_front'
+            "$GITHUB_WORKSPACE/tests/test_vulkan_hancock.py" "$GITHUB_WORKSPACE/tests/test_rust_hancock.py" "$GITHUB_WORKSPACE/tests/local/test_auto_switch.py" \
+            -k 'public_advance or bounded_observation or initial_state_trial or stage_trials or fixed_clock_trials or cfl_violation or resident_control_trials or gravity or split_interface or leaf_front or local_pressure_and_subcycling or leaf_switch'

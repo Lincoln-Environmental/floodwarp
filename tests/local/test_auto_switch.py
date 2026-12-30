@@ -1,5 +1,7 @@
 """Shared-state explicit and implicit stepping on a single local mesh."""
 
+import os
+
 import numpy as np
 import pytest
 
@@ -32,6 +34,10 @@ def modes(stats):
 
 @pytest.mark.parametrize("two_rate", [True, False])
 def test_return_to_compact_during_one_call(strip, device, two_rate):
+    check_recession(strip, device, two_rate)
+
+
+def check_recession(strip, device, two_rate):
     s = channel(strip, device, two_rate=two_rate, dt=0.05)
     infil = np.where(strip.centres[:, 0] < 5, 0.0, 0.002)
     s.set_source_rates(infil=infil)
@@ -65,6 +71,16 @@ def test_return_to_compact_during_one_call(strip, device, two_rate):
 
 
 def test_spreading_front_switches_without_rain(strip, device):
+    check_spreading(strip, device)
+
+
+@pytest.mark.skipif(os.getenv("FLOODWARP_VULKAN") != "1", reason="requires installed direct worker")
+def test_leaf_switch(strip):
+    check_recession(strip, "vulkan:0", True)
+    check_spreading(strip, "vulkan:0")
+
+
+def check_spreading(strip, device):
     x = strip.centres[:, 0]
     s = create_local_solver(
         strip,

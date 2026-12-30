@@ -655,3 +655,13 @@ and the moving front on the device. `solver.get_interval_face_volumes()`
 returns accepted signed volumes including the boundary faces. The public
 arrays are synchronised at output boundaries. Use the context manager or
 call `solver.close()` to release the resident plan.
+
+On local grids, `implicit_gravity=True` also accepts the existing boolean
+`pressure_mask` and either the packed V-cycle or diagonal preconditioner.
+Set `subcycle_mask` to the cells requiring short steps. Any pressure mask
+must be inside that region. Use `auto_switch=True` with implicit gravity
+to switch between compact explicit and pressure steps at common times.
+The interval report records mode changes, pressure iterations, true
+residual ratios and short-step counts. The existing explicit default
+remains appropriate for advancing fronts. Evaluate pressure and
+subcycling against a timestep refinement for the intended application.

@@ -46,7 +46,7 @@ class _NativeLocalHancock(LocalHancockSolver):
         self._mirror = None
 
     def run_device_loop(self, *, duration, max_steps=1000000, sparse=False):
-        if sparse and self.implicit_gravity:
+        if sparse and (self.implicit_gravity or self._subcycle is not None):
             raise ValueError("sparse=True requires single-rate explicit Hancock")
         return self._run(duration, max_steps, sparse=sparse)
 
@@ -126,11 +126,6 @@ class RustLocalHancock(_NativeLocalHancock):
         self._surface = LeafSurface
         super().__init__(grid, implicit_gravity=implicit_gravity, subcycle_mask=subcycle_mask, **options)
 
-    def run_device_loop(self, *, duration, max_steps=1000000, sparse=False):
-        if sparse and (self.implicit_gravity or self._subcycle is not None):
-            raise ValueError("sparse=True requires single-rate explicit Hancock")
-        return self._run(duration, max_steps, sparse=sparse)
-
     def prepare(self):
         if self._closed:
             raise RuntimeError("Rust CPU worker is closed")
@@ -149,14 +144,14 @@ class VulkanLocalHancock(_NativeLocalHancock):
     backend = "direct_vulkan"
 
     def __init__(self, grid, *, device, implicit_gravity=False, subcycle_mask=None, **options):
-        if subcycle_mask is not None or options.get("auto_switch"):
-            raise NotImplementedError("Vulkan leaf execution requires single-rate Hancock")
         try:
             from gpu_execution.leaf import LeafSurface
         except ImportError as exc:
             raise ImportError("Install the GPU Execution direct wheel with leaf support") from exc
+        if (implicit_gravity or subcycle_mask is not None) and not getattr(LeafSurface, "supports_subcycles", False):
+            raise RuntimeError("Update the GPU Execution direct wheel for local pressure and subcycling")
         self._surface = LeafSurface
-        super().__init__(grid, implicit_gravity=implicit_gravity, **options)
+        super().__init__(grid, implicit_gravity=implicit_gravity, subcycle_mask=subcycle_mask, **options)
         self.device = device
 
     def prepare(self):
