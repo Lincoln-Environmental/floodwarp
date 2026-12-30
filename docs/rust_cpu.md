@@ -1,5 +1,15 @@
 # Resident Rust CPU hydraulics
 
+For method selection, matched throughput and accuracy limits, see the
+[four-thread results and capability table](rust_cpu_results.md).
+
+The [wheel workflow](https://github.com/pdurney93/Gpu-execution/actions/workflows/surface-cpu.yml)
+can also build a CPU release for Linux x86-64, Linux ARM64, Windows x64
+and Apple Silicon. Download the appropriate artifact, extract it, then
+install the wheel in a clean Python environment with
+`python -m pip install path/to/file.whl`. The tested Linux x86-64
+artifact needs glibc 2.35 or newer. On older distributions build locally.
+
 Use stable Rust and a system linker to build the CPU wheel. Use the same
 Python 3.14 environment for both packages. A prebuilt CPU wheel needs
 neither Rust nor a GPU driver at runtime.
@@ -519,6 +529,38 @@ limit, the returned solution reduced held-out depth RMS from 0.730 to
 relative. The data are synthetic. The independent Orton adaptive-clock
 test later in that job failed its schedule equality check.
 
+### Matching the physical GPU pressure fits
+
+These tests fit 51 longitudinal log-Manning factors on 304,552 cells.
+Both workers used single-rate diagonal pressure and the same observation
+times, training and held-out indices, hydraulic inputs and synthetic
+truth. Each 12-iteration run stopped at the iteration limit. Times
+include the observation and optimisation work within the fit. The GPU
+fit times exclude waits for cooling, 288 s and 634 s respectively.
+Storage is the action workspace from reverse diagnostics, excluding
+the model and the operating system.
+
+| Steps and worker | Mean forward s | Mean reverse s | Fit s | MB | Reconstructed steps per reverse |
+|---|---:|---:|---:|---:|---:|
+| [32 CPU, four checkpoints](../benchmarks/rust_32_fit.json) | 0.211 | 1.204 | 19.89 | 151 | 78 |
+| [32 GTX 1050 Vulkan](../benchmarks/leaf_32_fit_gtx1050.json) | 0.267 | 0.560 | 11.63 | 758 | 32 |
+| [64 CPU, nine checkpoints](../benchmarks/rust_longitudinal.json) | 0.358 | 1.897 | 33.89 | 154 | 129 |
+| [64 GTX 1050 Vulkan](../benchmarks/leaf_64_fit_gtx1050.json) | 0.511 | 0.956 | 22.39 | 1,035 | 64 |
+
+The 32-step comparison uses EPYC 9V74. The maximum absolute difference
+in fitted parameters was 1.19e-14. Across 14 evaluations, comparing
+the CPU objective with half the sum of the GPU data and prior terms
+gave a maximum difference of 9.32e-10. At 64 steps, both runs needed
+15 evaluations and agreed on fitted log multipliers to 5.03e-15.
+Vulkan retained all forward states. The Rust checkpoints also store
+forward states, with sparse storage on the wet reach and additional
+reconstruction between checkpoints. Repeat the 32-step CPU comparison
+using the following command.
+
+```sh
+python -m benchmarks.rust_river_fit --optimizer scipy --integration single-diagonal --repeats 8 --checkpoints 4
+```
+
 ## CPU qualification results
 
 The [full-grid calibration](../examples/orton_bradley/rust_spatial.json)
@@ -586,7 +628,7 @@ selection or a pinned method for reproducible replay. See the interval
 report's `schedules` for actual transitions. The controls are also
 available through `solver.configure_cpu_schedule` before preparation.
 
-With a subcycle mask, set `maximum_substep=.25` in `create_local_solver`
+With the same `subcycle_mask` as the Warp or Vulkan model, set `maximum_substep=.25` in `create_local_solver`
 or call `solver.configure_cpu_schedule(maximum_substep=.25)` before
 preparation to limit channel steps to 250 ms. Pass all requested
 schedule options together. The default is no additional limit.
