@@ -270,3 +270,34 @@ def test_fixed_clock_trials_recompute_checkpoints_and_preserve_live_controls():
             for name in ("manning", "multiplier", "f0", "conductivity", "rain", "q", "soil", "volume_x",
                          "volume_y", "dt_histogram", "fv2_cfl_predictor", "maximum"):
                 np.testing.assert_array_equal(after["arrays"][name],snapshot["arrays"][name])
+
+
+@hardware
+def test_stage_trials_retain_device_and_restore_written_levels():
+    from floodwarp.hydraulic_adjoint import Observation
+
+    rows = [Observation(.2, [0, 29]), Observation(.7, [0, 30], "volume_x")]
+    with storm("vulkan:0").solver as solver:
+        with solver.record_trajectory(rows, checkpoint_budget=2) as track:
+            plan = solver._plan
+            saved = solver.capture_device_state()
+            stages = np.full((9, 29), .22)
+            changed = dict(levels_x=[.201, .401, .201], stages_y=stages)
+            trial = track.replay(controls=changed)
+            assert np.max(abs(trial-track.predictions)) > 1.e-7
+            assert solver._plan is plan
+            assert solver._stage_identity == saved["stages"]
+            np.testing.assert_array_equal(solver._fields["stages_y"].numpy(), saved["forcing"]["stages_y"])
+            np.testing.assert_array_equal(track.replay(), track.predictions)
+            with pytest.raises(ValueError, match="unprepared"):
+                track.replay(controls={"stages_x": np.zeros((8, 30))})
+            with pytest.raises(ValueError, match="knot"):
+                track.replay(controls={"levels_x": [1.]})
+            assert solver._plan is plan
+            durable = solver.capture_state()
+            solver.set_stage_series(axis="x", series=([0., .5, 2.], [.21, .41, .21]))
+            assert durable["configuration"]["stage_forcing"] == saved["stages"]
+            assert solver._plan is plan
+            solver.restore_device_state(state=saved)
+            assert solver._configuration()["stage_forcing"] == saved["stages"]
+            saved["checkpoint"].release()

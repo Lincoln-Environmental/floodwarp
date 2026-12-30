@@ -437,3 +437,9 @@ intermediate checkpoints because their hydraulic states belong to the
 reference run. Observation times must already exist. This interface
 evaluates predictions and supports numerical checks of subsequent
 derivative work. It does not evaluate a JVP or VJP.
+
+With GPU Execution beac165 or newer, use `levels_x` and `levels_y` for
+stage elevations at existing time knots (one signed elevation per knot).
+On an axis without a forcing curve, use `stages_x` or `stages_y` for
+the static face array. Changing knot times requires a new trajectory.
+Saved device states restore both the elevations and the host configuration.

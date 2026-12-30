@@ -190,6 +190,16 @@ class VulkanHancock(HancockSolver):
             self._plan.set_rainfall_rates(rates_m_s=self._rates)
 
     def set_stage_series(self, *, axis, series):
+        self._require_open()
+        previous = self._stage_identity.get(axis)
+        if (self._plan is not None and not self._restoring and previous is not None
+                and series is not None and self._plan.settings.get("surface_stage_controls")):
+            times, levels = series
+            if np.array_equal(times, previous[0]):
+                self._plan.set_stage_levels(axis=axis, levels=levels)
+                super().set_stage_series(axis=axis, series=(times, levels))
+                return
+            series = times, levels
         self._bind_inputs()
         super().set_stage_series(axis=axis, series=series)
 
@@ -352,7 +362,8 @@ class VulkanHancock(HancockSolver):
         state.update(checkpoint=checkpoint, time=self.time, steps=self.steps, ledger=self._ledger,
                      histogram=self._fields["dt_histogram"].numpy().copy(),
                      proposal=self._fields["fv2_cfl_predictor"].numpy().copy(),
-                     forcing=self._forcing.copy(), rain_rates=self._rates.copy())
+                     forcing=self._forcing.copy(), rain_rates=self._rates.copy(),
+                     stages=self._stage_identity.copy())
         return state
 
     def restore_device_state(self, *, state):
@@ -368,6 +379,9 @@ class VulkanHancock(HancockSolver):
                 self._forcing[name] = values
         if not np.array_equal(self._rates, state["rain_rates"]):
             super().set_rainfall_hyetograph(times_s=self._times, rates_m_s=state["rain_rates"])
+        for axis, series in state["stages"].items():
+            if self._stage_identity[axis] != series:
+                super().set_stage_series(axis=axis, series=series)
         self._ledger = state["ledger"]
 
     def _validate_transport_receipts(self):
@@ -457,9 +471,19 @@ class VulkanTrajectory:
             available.update(("rain_rates", "multiplier"))
         if plan.exponential:
             available.update(soil)
+        for axis, series in solver._stage_identity.items():
+            if series is None:
+                available.add("stages_" + axis)
+            elif plan.settings.get("surface_stage_controls"):
+                available.add("levels_" + axis)
         unsupported = set(controls).difference(available)
         if unsupported:
             raise ValueError(f"Unsupported or unprepared Vulkan controls {sorted(unsupported)}")
+        for axis, series in solver._stage_identity.items():
+            if "levels_" + axis in controls:
+                solver.set_stage_series(axis=axis, series=(series[0], controls["levels_" + axis]))
+            if "stages_" + axis in controls:
+                solver._boundary(axis=axis, values=controls["stages_" + axis], stage=True)
         if "manning" in controls:
             solver.set_manning(manning_n=controls["manning"])
         if "rain" in controls or "infil" in controls:

@@ -254,7 +254,7 @@ class FV2Solver(FullSWESolver):
             limiter=self.limiter,
             reconstruction="muscl_ordered_bed_velocity_v2",
             integration=self.integration,
-            stage_forcing=self._stage_identity,
+            stage_forcing=self._stage_identity.copy(),
         )
         if self.limiter == "adaptive":
             configuration["shock_sensor"] = "compressive_froude_band_one_cell_halo_v1"
