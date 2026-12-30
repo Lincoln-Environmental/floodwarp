@@ -159,6 +159,13 @@ def restart(hours):
     identity = flood.input_id(CASE)+"/auto"
     ready = perf_counter()
     records = table[:hours*flood.HOUR//flood.PERIOD]
+    plain = case.roughness != flood.CHANNEL_N
+    maximum_extent = maximum_plain_depth = worst_residual = 0.
+    worst_pressure = 0.
+    work = dict(rejected_cfl_trials=0, substeps=0, rejected_substeps=0, pressure_iterations=0,
+                pressure_solves=0, cells=0, faces=0, rebuilds=0, pressure_prepare_s=0.,
+                pressure_s=0., list_s=0.)
+    periods = {}
     history = []
     peak = case.depth.copy()
     hydraulic = output = checkpoints = setup = 0.
@@ -184,6 +191,22 @@ def restart(hours):
                                            expected, atol=1.e-6, rtol=1.e-8)
                 assert abs(budget["residual"]) < 1.e-4 and solver.time == right
                 assert stats["pressure_max_residual_ratio"]**2 <= 1.01
+                worst_pressure = max(worst_pressure, stats["pressure_max_residual_ratio"])
+                worst_residual = max(worst_residual, abs(budget["residual"]))
+                maximum_extent = max(maximum_extent, float(case.grid.areas[plain & (h>.05)].sum()))
+                maximum_plain_depth = max(maximum_plain_depth, float(h[plain].max()))
+                for key in work:
+                    work[key] += stats.get(key, 0)
+                phase = "dry"
+                if rain > 0.:
+                    phase = "excess" if rain > flood.INFILTRATION_MM_H else "rain_within_loss"
+                elif left >= (flood.STORMS[0][0]+flood.STORMS[0][1]/2)*flood.HOUR:
+                    phase = "after_rain"
+                item = periods.setdefault(phase, dict(intervals=0, steps=0, substeps=0, hydraulic_s=0.))
+                item["intervals"] += 1
+                item["steps"] += stats["steps"]
+                item["substeps"] += stats.get("substeps", 0)
+                item["hydraulic_s"] += stats["loop_seconds"]
                 history.append([right, solver.steps, *(budget[k] for k in flood.BUDGET_KEYS),
                                 h.max(), case.grid.areas[h>=.05].sum()])
                 output += perf_counter()-start
@@ -194,7 +217,9 @@ def restart(hours):
                     checkpoints += perf_counter()-start
                 if right % flood.HOUR == 0:
                     print("hour", json.dumps(dict(time=right, steps=solver.steps, hydraulic_s=hydraulic,
-                          output_s=output, checkpoints_s=checkpoints, budget=budget)), flush=True)
+                          output_s=output, checkpoints_s=checkpoints, budget=budget,
+                          plain_max_m=float(h[plain].max()), plain_over_5cm_m2=float(case.grid.areas[plain & (h>.05)].sum()),
+                          final_interval_rain_mm_h=rain)), flush=True)
             state = solver.get_conservative_state().copy()
             totals = solver.cells.totals.numpy().copy()
             volumes = solver.get_interval_face_volumes().copy()
@@ -217,7 +242,9 @@ def restart(hours):
               worker_cpu_s=worker, hydraulic_s=hydraulic, binding_and_sync_s=setup, output_s=output,
               checkpoints_s=checkpoints, wall_s=wall, restored_from_s=previous[-1][0], restore_s=restore_s,
               bytes=(path/"checkpoint.npz").stat().st_size, replay_s=replayed["loop_seconds"],
-              exact_state_totals_peak_and_faces=True)), flush=True)
+              exact_state_totals_peak_and_faces=True, work=work, periods=periods, worst_residual_m3=worst_residual,
+              maximum_pressure_ratio=worst_pressure, maximum_sampled_extent_m2=maximum_extent,
+              maximum_sampled_plain_depth_m=maximum_plain_depth)), flush=True)
 
 
 def crest_accuracy():

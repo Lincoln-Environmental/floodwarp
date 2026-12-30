@@ -246,28 +246,43 @@ last 15-minute interval. The example writes only to a temporary directory.
 
 ## Paired timing and accuracy
 
-On an EPYC 7763 with two exposed physical cores and four logical CPUs,
-the [matched Orton Bradley run](../examples/orton_bradley/rust_scaling.json)
-recorded 745 accepted steps and one rejection on every backend.
+The [expanded Orton Bradley comparison](../examples/orton_bradley/rust_graphs.json)
+screened five Warp modes with and without CPU graph replay on the same
+Xeon 6975P-C runner. It exposed two physical cores with four SMT threads
+and 15 GiB of memory. The short 30 s window selected sparse CPU graphs
+at 19.865 s, with sparse host execution close at 19.899 s. Rust took 4.118 s.
+Use the 180 s results for the main comparison. Every worker accepted
+745 steps and rejected one, with outputs at 60, 120 and 180 s.
 
-| Hardware and method | 180 s loop | ms per accepted step |
-|---|---:|---:|
-| Warp CPU, sparse | 188.40 s | 252.88 |
-| Rust, 1 thread | 138.20 s | 185.51 |
-| Rust, 2 threads | 70.89 s | 95.16 |
-| Rust, 4 threads | 50.45 s | 67.72 |
-| GTX 1050, Vulkan | 24.50 s | 32.88 |
-| GTX 1050, CUDA graphs | 23.71 s | 31.82 |
+| Hardware and method | Hydraulic loop | ms per accepted step | Wall through readback |
+|---|---:|---:|---:|
+| Warp CPU, sparse graphs | 140.25 s | 188.26 | 140.62 s |
+| Rust, 1 thread | 73.29 s | 98.38 | 74.18 s |
+| Rust, 2 threads | 37.35 s | 50.14 | 38.24 s |
+| Rust, 4 threads | 28.26 s | 37.93 | 29.13 s |
+| GTX 1050, Vulkan | 24.50 s | 32.88 | — |
+| GTX 1050, CUDA graphs | 23.71 s | 31.82 | — |
 
-The 30 s screen selected sparse at 27.06 s, narrowly ahead of dense at
-27.20 s. The other Warp CPU modes took 29.30–33.66 s. The four-thread
-worker took 7.26 s. The 180 s comparison used the selected Warp mode
-and three separate Rust thread counts on that same runner. Thread
-counts agreed exactly on the checked fields. Maximum depth difference
-from Warp was 3.82e-10 m and maximum integrated face-volume difference
-was 9.16e-9 m³. The [GPU measurements](../examples/orton_bradley/damped_gtx1050.json)
-use separate hardware. Later interior specialization in GPU Execution
-took 47.28 s on a different EPYC 7763 job.
+The four-thread worker sustained 14.76 million nominal active cell-steps/s
+or 6.37 simulated seconds/s. This is 4.96 times the Warp CPU rate and
+86.7% and 83.9% respectively of the separate [physical GPU measurements](../examples/orton_bradley/damped_gtx1050.json).
+The build used a locked portable release and runtime AVX2 dispatch.
+Model construction took 295 ms, initial preparation 369 ms and final
+readback 132 ms. The initial worker allocation was 526 MB. Process CPU
+time was 112.37 s during a 29.13 s run. The runner has two exposed cores.
+These figures cannot predict performance on four physical desktop cores.
+
+The three Rust thread counts agreed exactly on conservative state, peak
+depth, both face discharges and cumulative volumes. Relative to Warp the
+maximum absolute errors were 3.82e-10 m in depth and peak, 2.15e-9 m²/s
+in momentum and 9.16e-9 m³ in integrated face volume. Peak depth was
+0.580970 m. Cumulative outlet volumes were 2.340, 13.650 and 32.771 m³ at
+the outputs. The final water residual was -7.28e-12 m³. The earlier
+[EPYC 7763 comparison](../examples/orton_bradley/rust_scaling.json)
+used a worker predating the interior-face and soil capacity optimisations.
+It took 50.45 s with four threads versus 188.40 s for Warp sparse host
+execution on that runner. Use paired builds on the same host to attribute
+changes to a particular optimisation.
 
 The [refined crest](../benchmarks/rust_crest.json) starts each method from
 the same 900 s baseflow state. Over 120 s of heavy rain, single-rate

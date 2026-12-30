@@ -29,7 +29,7 @@ permissions:
 jobs:
   installed:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[first-storm-cpu]') && 85 || 40 }}
     env:
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: pdurney93/Gpu-execution
-          ref: d93e83cdf3b0922692f64b86803bcea651fcfbf5
+          ref: 07b53fc58917bae3bd3a9d83191f6c0e8d5d4471
           persist-credentials: false
           path: peer
       - uses: actions/setup-python@v6
@@ -117,3 +117,9 @@ jobs:
           python -m pip install 'shapely>=2.0'
           cd "$RUNNER_TEMP"
           PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_cpu accuracy
+      - name: First 105 hours of continuous 304552-cell forcing through the first complete storm
+        if: contains(github.event.head_commit.message, '[first-storm-cpu]')
+        run: |
+          python -m pip install 'shapely>=2.0'
+          cd "$RUNNER_TEMP"
+          PYTHONPATH="$GITHUB_WORKSPACE" python -m benchmarks.rust_cpu restart --hours 105
