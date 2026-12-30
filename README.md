@@ -61,9 +61,17 @@ Unsuitable trials use explicit Hancock on the same Vulkan device.
 Inspect `pressure_steps`, `local_steps`, `pressure_residual_fraction`
 and `pressure_retries` in the interval report. The default remains explicit.
 
-Vulkan rejects other equations and unsupported structures.
+For hydraulic links pass the usual `structures` records. Circular and box
+culverts, bridges and sharp or broad crests use FloodWarp's post-surface
+transfer with shared donor and receiver limits. Call
+`get_structure_diagnostics()` for discharge and cumulative volumes.
+Restore a portable checkpoint with the same ordered structure definitions.
+Fixed-flow, head-dependent and screw pumps retain their on/off state.
+Use `set_pump_enabled` to change a control between advances. External
+pump volumes are accounted for separately from open boundary flow.
+Hydraulic trajectories with structures do not yet support derivatives.
 [Resident tangent and reverse actions](HYDRAULIC_ADJOINT.md#native-vulkan-trajectory-derivatives)
-support dense explicit and global projected trajectories. The structured
+support dense explicit, global and locally projected trajectories. The structured
 worker does not supply coupled transport stage receipts. Errors never
 select a CPU solver. To check the worker and CUDA restart on hardware, set
 `FLOODWARP_VULKAN=1 FLOODWARP_CUDA_RESTART=1` when running

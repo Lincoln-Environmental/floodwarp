@@ -694,6 +694,9 @@ def test_gravity_trajectory_transpose_across_method_changes(local):
         assert op.diagnostics["checkpoints"] == 1
         if local:
             assert op.diagnostics["local_steps"] > 0
+        else:
+            # The small global solve shares PCG directions across invocations.
+            assert op.diagnostics["pressure_retries"] == 0
         accepted = model.get_conservative_state().copy()
         seed = rng.normal(size=op.predictions.size)
         reverse = op.vjp(seed, fields=direction)

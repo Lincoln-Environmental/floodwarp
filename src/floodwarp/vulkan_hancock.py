@@ -16,7 +16,6 @@ class VulkanHancock(HancockSolver):
     """
 
     backend = "direct_vulkan"
-    _supports_structures = False
     _gravity_modes = ("dense", "tiles", "auto")
 
     def __init__(self, *, device, structures=(), execution_mode="auto", **options):
@@ -26,8 +25,8 @@ class VulkanHancock(HancockSolver):
             raise ImportError("Install the GPU Execution direct Vulkan wheel alongside FloodWarp") from exc
         if not hasattr(Surface, "step"):
             raise RuntimeError("Update GPU Execution to the release with Hancock step and restart statistics")
-        if structures and not self._supports_structures:
-            raise NotImplementedError("Vulkan requires Hancock without structures")
+        if structures and self.backend == "direct_vulkan" and not getattr(Surface, "supports_structures", False):
+            raise RuntimeError("Update GPU Execution for native hydraulic structures")
         if options.get("routed_contact_infiltration") and not getattr(Surface, "supports_routed_contact", False):
             raise RuntimeError("Update GPU Execution for routed contact infiltration")
         if options.get("compact_step") is False:
@@ -113,6 +112,8 @@ class VulkanHancock(HancockSolver):
     def prepare(self, *, linearize=False):
         """Upload the current inputs once. Further intervals reuse the same plan."""
         self._require_open()
+        if linearize and (self._structures is not None or self._pumps is not None):
+            raise NotImplementedError("Vulkan hydraulic derivatives with structures are unavailable")
         if linearize and self._requested_mode not in ("auto", "dense"):
             raise NotImplementedError("Vulkan trajectory derivatives require dense Hancock")
         if self._plan is None:
@@ -127,6 +128,9 @@ class VulkanHancock(HancockSolver):
                 if not hasattr(self._surface, "set_direction"):
                     raise RuntimeError("Update GPU Execution for hydraulic derivatives")
                 self._plan = self._surface.from_floodwarp(state, linearize=True)
+            elif self._structures is not None or self._pumps is not None:
+                self._plan = self._surface.from_floodwarp(
+                    state, execution_mode=self.execution_mode, structures=self._network())
             elif self.execution_mode == "tiles":
                 self._plan = self._surface.from_floodwarp(state, execution_mode="tiles")
             else:
@@ -289,6 +293,10 @@ class VulkanHancock(HancockSolver):
             for key in ("packed_pressure_solves", "packed_pressure_rows"):
                 if key in report:
                     result[key] = report[key]
+        self._read_structures()
+        if self._pumps is not None:
+            exported = self._pumps.records.numpy()[self._pumps.external, 1]
+            self._ledger["pump_outflow"] = float(exported.sum())
         if record_clock:
             result["schedule"] = report["schedule"]
         return result
@@ -377,7 +385,44 @@ class VulkanHancock(HancockSolver):
             return super().get_cumulative_face_volumes()
         return self._plan.get_cumulative_face_volumes()
 
+    def _network(self):
+        """Translate validated FloodWarp definitions into native rows once."""
+        links = np.empty((0, 16))
+        pumps = np.empty((0, 12))
+        points = np.empty((0, 2))
+        if self._structures is not None:
+            model = self._structures
+            ends = model.cells.numpy()[model.ends.numpy()]
+            opening = model.openings.numpy()
+            names = ("kind", "width", "height", "invert_a", "invert_b", "length", "manning",
+                     "entrance", "exit_loss", "crest", "crest_length", "weir_factor", "one_way", "capacity")
+            links = np.column_stack((ends, *[opening[name] for name in names]))
+        if self._pumps is not None:
+            definitions = self._pumps.definitions.numpy()
+            names = ("inlet", "outlet", "inlet_area", "outlet_area", "tail", "start", "stop",
+                     "shutoff", "capacity", "full", "first", "last")
+            pumps = np.column_stack([definitions[name] for name in names])
+            points = self._pumps.points.numpy()
+        return links, pumps, points
+
+    def _read_structures(self):
+        if self._plan is None or (self._structures is None and self._pumps is None):
+            return
+        links, pumps, enabled = self._plan.structure_records()
+        if self._structures is not None:
+            self._structures.records.assign(links)
+        if self._pumps is not None:
+            self._pumps.records.assign(pumps)
+            self._pumps.enabled.assign(enabled)
+
+    def set_pump_enabled(self, *, enabled):
+        self._require_open()
+        super().set_pump_enabled(enabled=enabled)
+        if self._plan is not None:
+            self._plan.set_pump_enabled(self._pumps.enabled.numpy())
+
     def _download(self):
+        self._read_structures()
         q, peak = self._plan.get_state_and_peak()
         self.q.numpy()[:] = q.reshape(-1, 3)
         self._fields["maximum"].numpy()[:] = peak.ravel()
@@ -446,6 +491,7 @@ class VulkanHancock(HancockSolver):
             if self._stage_identity[axis] != series:
                 super().set_stage_series(axis=axis, series=series)
         self._ledger = state["ledger"]
+        self._read_structures()
 
     def _validate_transport_receipts(self):
         raise NotImplementedError("Vulkan does not export per-stage transport receipts")

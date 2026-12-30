@@ -696,3 +696,13 @@ root required 78 reconstructed steps per CPU gradient and zero with
 the 16-state Vulkan tape. Both optimisations reached the iteration
 limit. Synthetic recovery on this short fixed trajectory leaves
 identifiability under field conditions open.
+
+[GTX 1050 measurements](benchmarks/pressure_calibration_gtx1050.json)
+on FloodWarp 2caebd22 with the coherent pressure direction fix in
+GPU-execution reproduce the same objective, held errors and iteration
+limit. Median rebind, forward, reverse and projection times were 1.75,
+20.55, 19.90 and 0.29 ms. All 33 evaluations together spent 1.535 s
+in these operations. Elapsed optimisation was 141.6 s including
+deliberate cooling between evaluations. This result demonstrates
+tape reuse and gradient cost on a small problem. It cannot establish
+sustained optimisation throughput.

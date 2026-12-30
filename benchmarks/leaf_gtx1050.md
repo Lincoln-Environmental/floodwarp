@@ -137,3 +137,49 @@ endpoints differed by less than 2e-15 in h, hu and hv. Vulkan and Rust
 matched in step counts and in maximum and RMS deviations from their own
 explicit controls within 1e-13. Only aggregate deviations were saved for
 Vulkan. The RMSE column uses the saved Rust states.
+
+## One simulated hour at the common output clock
+
+[Phase results](leaf_hour_gtx1050.json) use the compressed forcing above
+with the default hydraulic switch, cell predictor and full state every
+20 s. All 180 CUDA windows used graphs. This is an hour of hydraulics
+on the six-week mesh, with shortened event durations.
+
+| Phase | Simulated s | CUDA s | Vulkan s | Vulkan worker s |
+|---|---:|---:|---:|---:|
+| Base flow | 900 | 1.585 | 4.712 | 2.420 |
+| Crest | 120 | 3.729 | 4.874 | 4.502 |
+| High river | 240 | 3.833 | 5.100 | 4.397 |
+| Recession | 360 | 4.688 | 6.734 | 5.629 |
+| After flood | 900 | 3.355 | 7.774 | 4.924 |
+| Shower | 60 | 0.614 | 0.961 | 0.761 |
+| Draining | 120 | 0.796 | 1.398 | 1.067 |
+| After shower | 900 | 3.163 | 7.639 | 5.063 |
+| Total | 3600 | 21.761 | 39.192 | 28.763 |
+
+CUDA led at 165.43 simulated s/s to Vulkan's 91.86. The three
+channel-dominated periods account for 12.02 s of the 17.43 s gap.
+The Vulkan worker excludes host mirroring, setup and IPC. Across all
+windows the direct plan used 234 MB, uploaded 29.34 MB in 0.062 s,
+downloaded 3.070 GB in 1.124 s and recorded 744 synchronisations.
+Interval setup took 2.157 s. Forcing and accounting outside the table
+took 1.064 and 0.938 s on CUDA, 0.343 and 0.789 s on Vulkan.
+
+Both accepted 5,616 outer and 1,016 inner steps, with 969 pressure
+solves and 6,785 iterations. Vulkan rejected 395 inner trials and no
+outer steps. The maximum pressure residual ratio was 0.985. Maximum
+sampled depth disagreement was 1.53e-13 m or less, with no difference
+in sampled extent. Peak sampled depth reached 1.904 m, with 38,325 m²
+of floodplain above 5 cm. The largest accumulated water budget error
+was below 2.4e-7 m³ on Vulkan. These comparisons measure implementation
+agreement at the output clock, without a timestep convergence claim.
+
+FloodWarp CUDA started at 7f4cab82, resumed between windows with the
+same local hydraulic kernels and the checkpoint driver subsequently
+published at d0dde786. Vulkan used 49d0621f and GPU-execution fb6718f8.
+First read, construction and warmup were 8.60, 2.02 and 0.47 s for CUDA
+and 6.10, 0.86 and 0.53 s for Vulkan. Separate Vulkan preparation took
+2.09 s including 1.74 s pipelines. Laptop cooling and checkpoint I/O
+were outside the measurements. Multiple CUDA processes preclude a
+continuous application wall comparison. Do not extrapolate these
+throughputs to an unattended run under thermal limits.

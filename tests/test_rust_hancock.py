@@ -618,13 +618,17 @@ def transfer_case():
     return options, depth
 
 
-@installed
-def test_native_links_graded_grid_and_pump_restart(tmp_path):
+@pytest.mark.parametrize("device,mode,restart", [
+    pytest.param("rust:cpu", "compact", dict(threads=1), marks=installed),
+    pytest.param("vulkan:0", "tiles", dict(execution_mode="dense"), marks=pytest.mark.skipif(
+        os.getenv("FLOODWARP_VULKAN") != "1", reason="requires direct Vulkan wheel")),
+])
+def test_native_links_graded_grid_and_pump_restart(tmp_path, device, mode, restart):
     options, depth = transfer_case()
     reference = create_overland_solver(device="cpu", **options)
     reference.set_water_depth(depth=depth)
     path = tmp_path/"links.npz"
-    with create_overland_solver(device="rust:cpu", execution_mode="compact", **options) as solver:
+    with create_overland_solver(device=device, execution_mode=mode, **options) as solver:
         solver.set_water_depth(depth=depth)
         expected = reference.run_device_loop(duration=.4)
         actual = solver.run_device_loop(duration=.4)
@@ -655,7 +659,7 @@ def test_native_links_graded_grid_and_pump_restart(tmp_path):
         final = solver.get_conservative_state()
         diagnostic = solver.get_structure_diagnostics()
 
-    with create_overland_solver(device="rust:cpu", threads=1, **options) as restored:
+    with create_overland_solver(device=device, **restart, **options) as restored:
         restored.load_checkpoint(path=path)
         restored.run_device_loop(duration=.1)
         np.testing.assert_array_equal(restored.get_conservative_state(), final)
