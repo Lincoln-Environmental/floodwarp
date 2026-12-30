@@ -665,6 +665,21 @@ def _sample(data: wp.array(dtype=wp.float64), ids: wp.array(dtype=wp.int32),
         wp.atomic_add(data, ids[j], factors[j] * values[start + j])
 
 
+def _observation_arrays(row, arr, width):
+    ids = np.atleast_1d(row.nodes)
+    if (ids.ndim != 1 or not len(ids) or ids.dtype.kind not in "iu"
+            or ids.min() < 0 or ids.max() >= arr.size or not np.isfinite(row.time)
+            or not isinstance(row.component, int) or not 0 <= row.component < width):
+        raise ValueError("Invalid hydraulic observation")
+    if arr.size * width > np.iinfo(np.int32).max:
+        raise ValueError("Observation index exceeds int32")
+    scale = np.broadcast_to(row.scale, ids.shape).astype(float)
+    offset = np.broadcast_to(row.offset, ids.shape).astype(float)
+    if not np.isfinite(scale).all() or not np.isfinite(offset).all():
+        raise ValueError("Nonfinite observation scale or offset")
+    return ids, scale, offset
+
+
 class _Samples:
     def __init__(self, fields, observations, *, extra_fields=()):
         self.rows = {}
@@ -676,18 +691,9 @@ class _Samples:
                 raise ValueError(f"Unsupported hydraulic observation {row.field}")
             arr = fields[key]
             width = 3 if arr.dtype == wp.vec3d else 1
-            ids = np.atleast_1d(row.nodes)
-            if (ids.ndim != 1 or not len(ids) or ids.dtype.kind not in "iu"
-                    or ids.min() < 0 or ids.max() >= arr.size or not np.isfinite(row.time)
-                    or not isinstance(row.component, int) or not 0 <= row.component < width):
-                raise ValueError("Invalid hydraulic observation")
-            if arr.size * width > np.iinfo(np.int32).max:
-                raise ValueError("Observation index exceeds int32")
+            ids, scale, offset = _observation_arrays(row, arr, width)
+            offsets.append(offset)
             nodes = wp.array(ids * width + row.component, dtype=wp.int32, device=arr.device)
-            scale = np.broadcast_to(row.scale, ids.shape).astype(float)
-            offsets.append(np.broadcast_to(row.offset, ids.shape).astype(float))
-            if not np.isfinite(scale).all() or not np.isfinite(offsets[-1]).all():
-                raise ValueError("Nonfinite observation scale or offset")
             factors = wp.array(scale, dtype=wp.float64, device=arr.device)
             self.rows.setdefault(float(row.time), []).append((row.field, nodes, factors, size))
             size += len(ids)

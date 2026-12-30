@@ -175,13 +175,15 @@ class VulkanHancock(HancockSolver):
         self._bind_inputs()
         super().set_exponential_infiltration(f0=f0, fd=fd, conductivity=conductivity)
 
-    def _advance(self, duration, max_steps, single):
+    def _advance(self, duration, max_steps, single, record_clock=False):
         setup = self._plan is None
         start = perf_counter()
         settings = self.prepare()
         setup_seconds = perf_counter() - start if setup else 0.
         if single:
             report = self._plan.step(duration)
+        elif record_clock:
+            report = self._plan.run(duration, max_steps=max_steps, record_clock=True)
         else:
             report = self._plan.run(duration, max_steps=max_steps, statistics=True)
         self.time = report["time_s"]
@@ -192,7 +194,7 @@ class VulkanHancock(HancockSolver):
         self._ledger = dict(rain=report["rain_m3"], infiltration=report["infiltration_m3"],
                             boundary_inflow=report["boundary_inflow_m3"], boundary_outflow=report["boundary_outflow_m3"],
                             storage=report["water_m3"], residual=-report["balance_error_m3"])
-        return dict(steps=report["steps"], time_s=self.time, loop_seconds=report["solve_s"],
+        result = dict(steps=report["steps"], time_s=self.time, loop_seconds=report["solve_s"],
                     compilation_seconds=0., graph_capture_seconds=0., setup_seconds=setup_seconds,
                     pipeline_seconds=settings["pipeline_s"] if setup else 0.,
                     balance_check_seconds=report["balance_check_s"], dt_min_s=report["minimum_dt"],
@@ -200,12 +202,21 @@ class VulkanHancock(HancockSolver):
                     dt_rms_s=float(report["dt_rms_s"]), host_state_syncs=report["batches"],
                     cuda_graph=False, cpu_graph=False, rejected_cfl_trials=report["rejected_cfl_trials"],
                     backend=self.backend, adapter=settings["device"])
+        if record_clock:
+            result["schedule"] = report["schedule"]
+        return result
 
     def run_device_loop(self, *, duration, use_cuda_graph=None, max_steps=10000000, track_flux=False,
-                        on_accepted_step=None, use_cpu_graph=False):
+                        on_accepted_step=None, use_cpu_graph=False, record_clock=False):
         if use_cpu_graph or use_cuda_graph or track_flux or on_accepted_step is not None:
             raise NotImplementedError("Vulkan uses recorded device batches without Warp graphs or host callbacks")
-        return self._advance(duration, max_steps, False)
+        if record_clock and not hasattr(self._surface, "gauges"):
+            raise RuntimeError("Update GPU Execution for accepted clocks and gauge reads")
+        return self._advance(duration, max_steps, False, record_clock)
+
+    def record_trajectory(self, observations, *, checkpoint_budget=1):
+        """Record accepted observations on this plan for bounded device replay."""
+        return VulkanTrajectory(self, observations, checkpoint_budget)
 
     def step(self, *, remaining_time=None, fixed_dt=None):
         cap = self.maximum_dt if fixed_dt is None else float(fixed_dt)
@@ -323,3 +334,121 @@ class VulkanHancock(HancockSolver):
 
     def _enqueue_step(self):
         raise NotImplementedError("Use Vulkan step or run_device_loop")
+
+
+def _gauge_rows(solver, observations):
+    from .hydraulic_adjoint import _observation_arrays
+
+    groups = {}
+    size = 0
+    for row in observations:
+        name = row.field
+        if name not in ("q", "soil", "volume_x", "volume_y", "flux_x", "flux_y"):
+            raise ValueError(f"Unsupported Vulkan observation {name}")
+        ids, scale, offset = _observation_arrays(row, solver._fields[name], 3 if name == "q" else 1)
+        if name == "q":
+            name = ("depth", "hu", "hv")[row.component]
+        dest = slice(size, size + len(ids))
+        groups.setdefault(float(row.time), []).append((name, ids.copy(), scale, offset, dest))
+        size += len(ids)
+    if not size:
+        raise ValueError("At least one observation is required")
+    return groups, np.empty(size)
+
+
+def _sample(plan, group, result):
+    values = plan.gauges([(name, ids) for name, ids, _, _, _ in group])
+    at = 0
+    for _, ids, scale, offset, dest in group:
+        result[dest] = scale * values[at:at+len(ids)] + offset
+        at += len(ids)
+
+
+class VulkanTrajectory:
+    """Accepted-clock forward trajectory. Keep the owning solver open and inputs fixed."""
+
+    def __init__(self, solver, observations, checkpoint_budget):
+        from .hydraulic_adjoint import _frontier
+
+        if type(checkpoint_budget) is not int or checkpoint_budget < 1:
+            raise ValueError("checkpoint_budget must be a positive integer")
+        if not hasattr(solver._surface, "gauges"):
+            raise RuntimeError("Update GPU Execution for accepted clocks and gauge reads")
+        self.solver = solver
+        self.rows, self.predictions = _gauge_rows(solver, observations)
+        self.targets = sorted(self.rows)
+        if self.targets[0] <= solver.time:
+            raise ValueError("Each observation must follow the initial time")
+        # Checkpoint only at accepted output boundaries. The native reverse
+        # schedule chooses the cuts, with the initial checkpoint in slot zero.
+        cuts = _frontier(len(self.targets), min(checkpoint_budget, len(self.targets)))
+        self.slots = {0: solver.capture_device_state()}
+        self.times = {}
+        self.diagnostics = dict(steps=0, rejected_cfl_trials=0, loop_seconds=0., balance_check_seconds=0.,
+                                host_state_syncs=0, replay_steps=0, gauge_bytes=self.predictions.nbytes)
+        clocks = []
+        try:
+            for index, target in enumerate(self.targets):
+                if index in cuts:
+                    self.slots[index] = solver.capture_device_state()
+                row = solver.run_device_loop(duration=target-solver.time, record_clock=True)
+                for key in ("steps", "rejected_cfl_trials", "loop_seconds", "balance_check_seconds", "host_state_syncs"):
+                    self.diagnostics[key] += row[key]
+                clocks.append(row["schedule"])
+                self.times[target] = self.diagnostics["steps"]
+                _sample(solver._plan, self.rows[target], self.predictions)
+            self.schedule = np.concatenate(clocks)
+            self.diagnostics.update(checkpoints=len(self.slots), schedule_bytes=self.schedule.nbytes)
+        except BaseException:
+            try:
+                solver.restore_device_state(state=self.slots[0])
+            finally:
+                self.close()
+            raise
+
+    def replay(self, observations=None):
+        """Sample at recorded times only. Preserve the live state even on error."""
+        if not self.slots:
+            raise RuntimeError("Vulkan trajectory is closed")
+        if observations is None:
+            rows, result = self.rows, np.empty_like(self.predictions)
+        else:
+            rows, result = _gauge_rows(self.solver, observations)
+            if not rows.keys() <= self.times.keys():
+                raise ValueError("Sampling must use existing output times")
+        solver = self.solver
+        live = solver.capture_device_state()
+        try:
+            first = self.targets.index(min(rows))
+            last = self.targets.index(max(rows))
+            start = max(index for index in self.slots if index <= first)
+            solver.restore_device_state(state=self.slots[start])
+            for index in range(start, last + 1):
+                target = self.targets[index]
+                if index + 1 in self.slots:
+                    solver.restore_device_state(state=self.slots[index + 1])
+                else:
+                    row = solver.run_device_loop(duration=target-solver.time, record_clock=True)
+                    begin = self.times[self.targets[index-1]] if index else 0
+                    if not np.array_equal(row["schedule"], self.schedule[begin:self.times[target]]):
+                        raise ArithmeticError("Hydraulic replay changed the accepted step schedule")
+                    self.diagnostics["replay_steps"] += row["steps"]
+                if target in rows:
+                    _sample(solver._plan, rows[target], result)
+        finally:
+            try:
+                solver.restore_device_state(state=live)
+            finally:
+                live["checkpoint"].release()
+        return result
+
+    def close(self):
+        for state in self.slots.values():
+            state["checkpoint"].release()
+        self.slots.clear()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()

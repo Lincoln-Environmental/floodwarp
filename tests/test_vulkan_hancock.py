@@ -150,3 +150,59 @@ def test_checkpoint_forcing_shares_only_unchanged_planes():
     for read in (solver.capture_state, solver.get_water_depth, solver.cumulative_accounting):
         with pytest.raises(RuntimeError, match="closed"):
             read()
+
+
+@hardware
+@pytest.mark.parametrize("budget", [1, 3])
+def test_bounded_observation_replay(budget):
+    from floodwarp.hydraulic_adjoint import Observation
+
+    rows = [
+        Observation(1.5, [1, 28], "q", component=1),
+        Observation(.2, [10, 4, 10], offset=[2., 3., 2.]),
+        Observation(.4, [2, 4], "soil"),
+        Observation(.8, [30, 50], "flux_x", scale=1.5),
+        Observation(1.2, [4, 8], "volume_y"),
+    ]
+    with storm("vulkan:0").solver as solver:
+        with pytest.raises(ValueError, match="observation"):
+            solver.record_trajectory([Observation(.2, [9999])])
+        assert solver.steps == 0
+        with solver.record_trajectory(rows, checkpoint_budget=budget) as track:
+            assert len(track.slots) == budget
+            assert track.schedule.shape == (solver.steps, 2)
+            assert sum(solver.get_timestep_histogram()["counts"]) == solver.steps
+            assert track.predictions[2] == track.predictions[4]
+            assert track.times[1.5] == solver.steps
+            np.testing.assert_allclose(track.predictions[:2], solver.get_momentum()[0].flat[[1, 28]])
+            solver.run_device_loop(duration=.125)
+            live = solver.capture_state()
+            np.testing.assert_array_equal(track.replay(), track.predictions)
+            other = track.replay([Observation(.2, [4]), Observation(1.2, [8], "volume_y")])
+            np.testing.assert_allclose(other, [track.predictions[3]-3., track.predictions[-1]], atol=1.e-14)
+            with pytest.raises(ValueError, match="existing output times"):
+                track.replay([Observation(.3, [1])])
+            assert solver.time == live["time"] and solver.steps == live["steps"]
+            current = solver.capture_state()
+            for name in ("q", "soil", "volume_x", "volume_y", "maximum", "dt_histogram", "fv2_cfl_predictor"):
+                np.testing.assert_array_equal(live["arrays"][name], current["arrays"][name])
+        with pytest.raises(RuntimeError, match="closed"):
+            track.replay()
+
+
+@hardware
+@pytest.mark.skipif(os.environ.get("FLOODWARP_CUDA_RESTART") != "1", reason="requires NVIDIA Warp")
+def test_gauges_against_native_hydraulic_observations():
+    from floodwarp.hydraulic_adjoint import HydraulicLinearization, Observation
+
+    rows = [
+        Observation(.9, [2, 6], "volume_x"),
+        Observation(.2, [6, 40], offset=[1., 2.]),
+        Observation(.9, [8, 42], "soil"),
+        Observation(.9, [1, 32], "q", 2),
+        Observation(.9, [6, 30], "flux_x", scale=1.5),
+    ]
+    native = HydraulicLinearization(storm("cuda:0").solver, rows, checkpoint_budget=2, device_loop=True)
+    with storm("vulkan:0").solver as solver, solver.record_trajectory(rows) as direct:
+        np.testing.assert_allclose(direct.predictions, native.predictions, atol=2.e-7)
+        np.testing.assert_allclose(direct.schedule, native.schedule, atol=2.e-7)

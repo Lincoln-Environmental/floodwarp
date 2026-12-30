@@ -365,3 +365,35 @@ limiting one twelve-link donor and a joint head limit at a twelve-link
 receiver. The combined state and transfer directional error was 3.40e−11
 at a perturbation of 1e−5. The test independently checks both limiter
 regimes and the transpose identity.
+
+## Direct Vulkan trajectory and gauges
+
+With a prepared Hancock model on `vulkan:0` and the GPU Execution
+release worker from 341606d or newer, use the existing observation
+format to record exact accepted clocks and sample only requested fields.
+
+```python
+from floodwarp.hydraulic_adjoint import Observation
+
+rows = [Observation(60., [45, 52]), Observation(120., [50], "flux_x", scale=solver.dy)]
+with solver.record_trajectory(rows, checkpoint_budget=2) as trajectory:
+    predictions = trajectory.predictions
+    accepted = trajectory.schedule
+    volumes = trajectory.replay([Observation(120., [50], "volume_x")])
+```
+
+Use a dedicated solver with fixed inputs. Output times are absolute.
+The accepted schedule contains the start time and duration of every
+accepted step in FP64. Rejected attempts remain in the diagnostics.
+The worker checks interval water balance before publishing observations.
+Depth, momentum and soil use cell indices. Signed mass flux per unit
+width and cumulative volume use face indices. Use the observation offset
+for stage and a scale for discharge. Momentum flux is unsupported.
+
+The checkpoint budget limits retained snapshots at interval boundaries.
+Replay temporarily needs one additional device snapshot to protect the
+live solver. It can resample at any recorded output time. Recomputed
+intervals must reproduce their original accepted clocks. Host storage
+includes 16 bytes per accepted step plus observation data. Release the
+trajectory before replacing the plan. This is forward replay only.
+Native Vulkan tangent and reverse passes are still outstanding.
