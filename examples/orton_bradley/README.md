@@ -143,3 +143,73 @@ change restart identity. The standalone script has no resume option.
 
 Elevation data credit and licence: [DATA_LICENSE.md](DATA_LICENSE.md).
 Software copyright Lincoln Agritech Ltd; developed by Patrick Durney. AGPL-3.0-only.
+
+## Hancock integration check on the 5 m grid
+
+Use the current checkout with the verified v0.1.0 archive as data. The
+short check starts with dry terrain and soil at the peak rainfall rate.
+It covers the full 843 × 1123 grid with 559,985 active cells. It omits
+the preceding storm and cannot predict the 72-hour event maxima. The
+original FV1 and LI replays retain their own settings.
+
+Run the following in separate processes, once per device. The recorded
+GTX 1050 run used Python 3.14.11, Warp 1.17.0, FloodWarp 04f3e74 with
+the input helper in this revision and GPU Execution 3be813c with the
+release hydrology worker. Both resolved to dense adaptive Hancock,
+contact HLL, velocity-extrapolated stages, FP64 states and fluxes, and
+FP32 Manning depth powers. Keep the spatial rainfall multiplier, coastal
+stages, exponential infiltration and sample times unchanged.
+
+```python
+from pathlib import Path
+from examples.orton_bradley.run_model import build_model
+from floodwarp.model import advance, diagnostics
+
+device = "vulkan:0"  # Repeat with "cuda:0" after closing the first process.
+model = build_model(directory=Path("orton_bradley_v0.1.0"), method="hancock",
+                    device=device, maximum_dt=1., rainfall_start_s=86250.)
+solver = model.solver
+if device == "vulkan:0":
+    print(solver.prepare())
+for target in (60., 120., 180.):
+    print(advance(model=model, end_time=target))
+    print(diagnostics(model=model))
+depth = solver.get_water_depth()
+peak = solver.get_max_water_depth()
+qy = solver.get_qy()
+volumes = solver.get_cumulative_face_volumes()
+if device == "vulkan:0":
+    solver.close()
+```
+
+| Measured scope in seconds | Direct Vulkan | Warp CUDA graphs |
+|---|---:|---:|
+| Input, model construction and initial CUDA uploads | 1.285 | 1.216 |
+| Direct preparation including upload and pipelines | 0.322 | — |
+| Cached CUDA module setup and graph capture | — | 0.094 + 0.021 |
+| Numerical loop, first 60 s | 12.138 | 12.893 |
+| Numerical loop, remaining 120 s | 22.758 | 21.260 |
+| Numerical loop, total | 34.896 | 34.153 |
+| Worker balance reduction outside loop | 0.007 | — |
+| Three host diagnostics including depth transfers | 0.032 | 0.018 |
+| Final field transfers | 0.039 | 0.020 |
+| Start of construction through final readback | 36.582 | 35.523 |
+
+The application totals exclude imports, saving arrays to disk and a
+separate 0.14 s comparison of saved fields. Initial upload was not
+isolated from setup. Vulkan reported 398,656,592 allocated bytes and
+77 progress reads. CUDA made three host progress checks. Samples showed
+at least 3,247 MiB free on Vulkan and 3,165 MiB free on CUDA. Observed
+temperatures reached 85 and 88 °C respectively. These are observations
+from a single sequential pair with different sampling intervals.
+
+Both accepted 756 steps and rejected 449 CFL trials. The maximum absolute
+storage residual across the three outputs was below 4e-10 m³. Cumulative
+coastal outflow reached 33.168115 and 33.168113 m³ respectively. The
+maximum depth over the grid reached 0.611695 m on both devices. Peak masks
+matched cell for cell at 1, 10 and 100 mm (462,921, 21,763 and 245 cells).
+Final depth RMS difference across the raster was 2.93e-6 m. Two cells
+differed by more than 1 mm, up to 1.84 mm at south-first row 134, column
+470. Maximum absolute differences were 0.00641 m²/s in final y discharge
+and 0.0197 and 0.0458 m³ in cumulative x and y face volumes. Check local
+fluxes separately before using this case for discharge sensitivities.
